@@ -31,17 +31,29 @@ import hardware  # noqa: E402
 import hfmodels  # noqa: E402
 import tokens as tokens_mod  # noqa: E402
 import storage  # noqa: E402
+import winplat  # noqa: E402
 from engine import Engine, NotInstalled  # noqa: E402
 from installer import Installer  # noqa: E402
 from updater import Updater  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
-CONF_DIR = Path(os.environ.get("SWAPPER_CONF", "/etc/spark-swapper"))
-STATE_DIR = Path(os.environ.get("SWAPPER_STATE", "/var/lib/spark-swapper"))
+# The Windows edition (Strix Halo PCs) keeps everything in the user's own %LOCALAPPDATA%\Spark Swapper, installed per
+# user by the MSI with nothing to run as administrator; the Linux one in /etc and /var/lib, as a root service.
+WINDOWS = winplat.IS_WINDOWS
+if WINDOWS:
+    CONF_DIR = Path(os.environ.get("SWAPPER_CONF") or winplat.app_home() / "config")
+    STATE_DIR = Path(os.environ.get("SWAPPER_STATE") or winplat.app_home() / "state")
+else:
+    CONF_DIR = Path(os.environ.get("SWAPPER_CONF", "/etc/spark-swapper"))
+    STATE_DIR = Path(os.environ.get("SWAPPER_STATE", "/var/lib/spark-swapper"))
 PORT = int(os.environ.get("SWAPPER_PORT", "8999"))
-BIND = os.environ.get("SWAPPER_BIND", "0.0.0.0")
+BIND = os.environ.get("SWAPPER_BIND", "127.0.0.1" if WINDOWS else "0.0.0.0")
 DEMO = os.environ.get("SWAPPER_DEMO", "") == "1"
+LOOPBACK = ("127.0.0.1", "localhost", "::1")
+# On Windows the page is this PC's own, on the loopback address: plain HTTP, with no certificate to trust (nothing
+# leaves the PC). Bound to the network it needs tls.crt and tls.key in the config folder, as on Linux.
+PLAIN_HTTP = WINDOWS and BIND in LOOPBACK
 SESSION_DAYS = 30
 
 CERT = CONF_DIR / "tls.crt"
@@ -329,13 +341,16 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return True
 
+    # "Secure" cookies are for HTTPS; the Windows edition's page is plain HTTP on the loopback address
+    _SECURE = "" if PLAIN_HTTP else " Secure;"
+
     def _set_session(self, username: str) -> dict:
         tok = make_session(username)
-        return {"Set-Cookie": f"swapper_session={tok}; Path=/; HttpOnly; Secure; SameSite=Strict; "
+        return {"Set-Cookie": f"swapper_session={tok}; Path=/; HttpOnly;{self._SECURE} SameSite=Strict; "
                               f"Max-Age={SESSION_DAYS * 86400}"}
 
     def _logout_cookie(self) -> dict:
-        return {"Set-Cookie": "swapper_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0"}
+        return {"Set-Cookie": f"swapper_session=; Path=/; HttpOnly;{self._SECURE} SameSite=Strict; Max-Age=0"}
 
     # ── routes ──
     def do_GET(self):
@@ -364,6 +379,7 @@ class Handler(BaseHTTPRequestHandler):
                 "via": u["via"] if u else None,
                 "demo": DEMO,
                 "version": VERSION,
+                "edition": "windows" if WINDOWS else "linux",
                 "platform": self.engine.platform,
                 "platform_label": hardware.label(self.engine.platform),
                 "hostname": self.engine.hostname(),
@@ -455,6 +471,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def engine_front_test(self) -> dict:
         """Ask the :11443 front for /v1/models with and without the key."""
+        if self.engine.windows_edition:
+            return self._local_api_test()
         ng = self.engine.cfg.get("nginx_port", 11443)
         url = f"https://127.0.0.1:{ng}/v1/models"
         if DEMO:
@@ -466,6 +484,23 @@ class Handler(BaseHTTPRequestHandler):
         without = engine.http_status(url, None)
         listing = engine.http_json(url, self.engine.key, timeout=5) or {}
         return {"port": ng, "with_key": with_key, "without_key": without,
+                "models": [m.get("id") for m in listing.get("data") or []],
+                "enforces_key": without == 401}
+
+    def _local_api_test(self) -> dict:
+        """The Windows edition's model API is llama-server itself on 127.0.0.1. Its model list is open to anyone
+        (llama-server never asks a key for /v1/models or /health), so whether it checks the key is asked of /props."""
+        port = self.engine.api_port
+        base = f"http://127.0.0.1:{port}"
+        if DEMO:
+            st = self.engine.status()
+            active = st["models"].get(st["active"] or "") or {}
+            return {"port": port, "with_key": 200, "without_key": 401, "enforces_key": True, "local": True,
+                    "models": [active["served_id"]] if active else []}
+        with_key = engine.http_status(f"{base}/props", self.engine.key)
+        without = engine.http_status(f"{base}/props", None)
+        listing = engine.http_json(f"{base}/v1/models", self.engine.key, timeout=5) or {}
+        return {"port": port, "with_key": with_key, "without_key": without, "local": True,
                 "models": [m.get("id") for m in listing.get("data") or []],
                 "enforces_key": without == 401}
 
@@ -579,6 +614,25 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as e:
                 return self._json(409, {"error": str(e)})
             return self._json(202, {"ok": True, "job": job.to_dict()})
+
+        if path == "/api/stop" and WINDOWS:
+            # the Windows edition's "Stop it": the PC gets its GPU memory back, and the model stays stopped
+            try:
+                title = self.engine.stop_serving()
+            except ValueError as e:
+                return self._json(409, {"error": str(e)})
+            except RuntimeError as e:
+                return self._json(409, {"error": str(e)})
+            return self._json(200, {"ok": True, "stopped": title})
+
+        if path == "/api/quit" and WINDOWS:
+            # the Windows edition runs in the background with no window: this is how it's closed (the model it
+            # serves keeps running; the Start menu starts the page again)
+            if role != "admin" or user["via"] != "cookie":
+                return self._json(403, {"error": "Admin only."})
+            print(f"{me} quit Spark Swapper from the page.", flush=True)
+            threading.Timer(0.5, lambda: os._exit(0)).start()
+            return self._json(200, {"ok": True})
 
         if path == "/api/measure":
             who = f"{me} on the page" if user["via"] == "cookie" else f"{me}'s app connection"
@@ -802,7 +856,15 @@ class Handler(BaseHTTPRequestHandler):
 
 class TLSServer(ThreadingHTTPServer):
     daemon_threads = True
-    allow_reuse_address = True
+    # On Windows SO_REUSEADDR would let a second server take the same port (and half the requests): there the port
+    # is held exclusively instead, so a second start finds it taken
+    allow_reuse_address = not winplat.ON_WINDOWS
+
+    def server_bind(self):
+        import socket
+        if winplat.ON_WINDOWS and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
     def handle_error(self, request, client_address):
         # Browsers probing a self-signed cert drop connections mid-handshake; not worth a traceback.
@@ -852,6 +914,35 @@ def _demo_config(base: Path) -> Path:
     return cfg
 
 
+def _windows_site(path: Path) -> None:
+    """The Windows edition's first start writes this PC's site config (install.sh renders it on Linux). The API key
+    is the PC's own: llama-server listens on 127.0.0.1, where a web page open in a browser could reach it with a key
+    everyone knows."""
+    site = {
+        "_comment": "This PC's Spark Swapper settings (the Windows edition), written on its first start and never "
+                    "overwritten. The models come from catalog.json, which ships with every release; an entry with the "
+                    "same key under \"models\" here is merged over the catalog's, and \"hidden_models\" hides catalog "
+                    "models. \"runtime_dir\" holds llama.cpp and the model files: to keep them on another drive, quit "
+                    "Spark Swapper, move the folder and change it here. Restart Spark Swapper after editing this file.",
+        "api_port": 8888,
+        "api_key": "sk-local-" + secrets.token_urlsafe(24),
+        "public_host": "127.0.0.1",
+        "boot_autostart": True,
+        "platform": "auto",
+        "hidden_models": [],
+        "runtime_dir": str(winplat.app_home() / "runtime"),
+        # no OpenClaw on Windows; the section stays because the config's loader asks for it
+        "openclaw": {"enabled": False, "user": os.environ.get("USERNAME") or "user", "home": str(Path.home()),
+                     "bin": "", "unit": ""},
+        "credential_sources": [],
+        "models": {},
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(site, indent=2), encoding="utf-8")
+    tmp.replace(path)
+
+
 def _make_httpd():
     CONF_DIR.mkdir(parents=True, exist_ok=True)
     if os.name == "posix" and not DEMO:
@@ -859,9 +950,15 @@ def _make_httpd():
             os.chmod(CONF_DIR, 0o700)
         except OSError:
             pass
-    if not (CERT.exists() and KEY.exists()):
+    if not PLAIN_HTTP and not (CERT.exists() and KEY.exists()):
+        if WINDOWS and not DEMO:
+            raise RuntimeError(f"Spark Swapper is set to listen on {BIND}, beyond this PC, which needs a "
+                               f"certificate: put tls.crt and tls.key in {CONF_DIR}, or remove SWAPPER_BIND so it "
+                               "serves this PC only.")
         _gen_cert()
     cfg = CONF_DIR / "models.json"
+    if WINDOWS and not DEMO and not cfg.exists():
+        _windows_site(cfg)
     if not cfg.exists():
         cfg = ROOT / "models.json"
     if DEMO:
@@ -877,7 +974,9 @@ def _make_httpd():
         threading.Thread(target=upd.loop, daemon=True).start()
 
     httpd = TLSServer((BIND, PORT), Handler)
-    if DEMO and os.environ.get("SWAPPER_DEMO_HTTP") == "1" and BIND in ("127.0.0.1", "localhost", "::1"):
+    if PLAIN_HTTP:
+        return httpd, eng
+    if DEMO and os.environ.get("SWAPPER_DEMO_HTTP") == "1" and BIND in LOOPBACK:
         # Local UI previews only: plain HTTP on loopback, never with real data.
         return httpd, eng
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -889,14 +988,89 @@ def _make_httpd():
 
 
 def main():
+    if WINDOWS and not DEMO:
+        return main_windows()
     CONF_DIR.mkdir(parents=True, exist_ok=True)
     httpd, eng = _make_httpd()
-    print(f"Spark Swapper {VERSION} listening on https://{BIND}:{PORT}  ({hardware.label(eng.platform)}: "
+    scheme = "http" if PLAIN_HTTP else "https"
+    print(f"Spark Swapper {VERSION} listening on {scheme}://{BIND}:{PORT}  ({hardware.label(eng.platform)}: "
           f"{eng.platform_evidence}; config {eng.config_path}, demo={DEMO})", flush=True)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
         pass
+
+
+# ─────────────────────────────── the Windows edition ───────────────────────────────
+
+def page_url() -> str:
+    host = "127.0.0.1" if BIND in ("0.0.0.0", "") or BIND in LOOPBACK else BIND
+    return f"{'http' if PLAIN_HTTP else 'https'}://{host}:{PORT}/"
+
+
+def _windows_log() -> Path:
+    """pythonw has no console: what the Linux service prints to its journal goes to state\\logs\\spark-swapper.log
+    (the previous one is kept as .old once it passes 5 MB)."""
+    logs = STATE_DIR / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    log = logs / "spark-swapper.log"
+    try:
+        if log.stat().st_size > 5 * 2**20:
+            log.replace(log.with_name(log.name + ".old"))
+    except OSError:
+        pass
+    if sys.stdout is None or sys.stderr is None:
+        fh = open(log, "a", encoding="utf-8", errors="replace", buffering=1)
+        if sys.stdout is None:
+            sys.stdout = fh
+        if sys.stderr is None:
+            sys.stderr = fh
+    return log
+
+
+def _already_serving() -> bool:
+    """Is a Spark Swapper already serving this PC's page (an earlier start, from the Start menu or at sign-in)?"""
+    st = engine.http_json(page_url() + "api/session", timeout=3)
+    return isinstance(st, dict) and "setup_needed" in st and "version" in st
+
+
+def _open_page():
+    import webbrowser
+    try:
+        webbrowser.open(page_url())
+    except Exception as e:  # noqa: BLE001 — the page is still there to open by hand
+        print(f"Couldn't open the browser: {e}", flush=True)
+
+
+def main_windows() -> int:
+    """The Windows edition: one Spark Swapper per user, started from the Start menu (--open: and show the page) or
+    at sign-in. A second start only opens the page of the one that runs."""
+    log = _windows_log()
+    show = "--open" in sys.argv[1:]
+    if engine.port_open(PORT):
+        if _already_serving():
+            if show:
+                _open_page()
+            return 0
+        winplat.message_box(f"Another program on this PC already uses port {PORT}, so Spark Swapper can't start.\n\n"
+                            "Close that program, or set SWAPPER_PORT to a free port, then start Spark Swapper again.")
+        return 1
+    try:
+        httpd, eng = _make_httpd()
+    except Exception as e:  # noqa: BLE001 — say why, then stop
+        import traceback
+        traceback.print_exc()
+        winplat.message_box(f"Spark Swapper couldn't start:\n\n{e}\n\nDetails are in {log}")
+        return 1
+    print(f"Spark Swapper {VERSION} (Windows edition) on {page_url()}  ({hardware.label(eng.platform)}: "
+          f"{eng.platform_evidence}; config {eng.config_path})", flush=True)
+    if show:
+        threading.Timer(0.3, _open_page).start()
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    return 0
 
 
 def setup_front() -> int:
@@ -920,7 +1094,20 @@ def setup_front() -> int:
         return 1
 
 
+def stop_models() -> int:
+    """`app.py --stop-models`: stop the llama-server processes the Windows edition started (the uninstaller runs it,
+    so no model is left holding the GPU's memory). Only processes recorded in processes.json are touched."""
+    import procs
+    runner = procs.ProcessRunner(STATE_DIR)
+    left = [unit for unit in sorted(runner.active()) if not runner.stop(unit, timeout=30)]
+    for unit in left:
+        print(f"{unit} didn't stop.", file=sys.stderr)
+    return 1 if left else 0
+
+
 if __name__ == "__main__":
     if "--setup-front" in sys.argv[1:]:
         sys.exit(setup_front())
-    main()
+    if "--stop-models" in sys.argv[1:]:
+        sys.exit(stop_models())
+    sys.exit(main())

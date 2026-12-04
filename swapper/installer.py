@@ -27,6 +27,7 @@ from pathlib import Path
 
 import fetch
 import hardware
+import winplat
 from engine import DEMO, FRONT_CONF, FRONT_MARK, Job, SwapFailed, key_digest, meminfo, port_open, sh
 from storage import Storage, StorageError
 
@@ -47,13 +48,23 @@ INFRA = {
 
 ORDER = ["git", "docker", "vulkan", "llamacpp", "gpumem", "sglang_recipe", "flash_recipe", "openclaw", "ssl"]
 
+# The Windows edition: what each of its actions is called on the Provisioning tab
+INFRA_WINDOWS = {
+    "vulkan": ("AMD graphics driver (Vulkan)", "AMD Software: Adrenalin Edition, whose Vulkan driver llama.cpp runs "
+                                                "models on. Install or update it from amd.com/support."),
+    "llamacpp": ("llama.cpp (Vulkan, with MTP drafts)", "Unsloth's prebuilt llama.cpp for Windows — it has the MTP "
+                                                        "drafting the Qwen models use. Checksum-verified."),
+    "gpumem": ("GPU memory", "How much memory the GPU may use: its dedicated memory (Variable Graphics Memory, set in "
+                             "AMD Software) plus the shared memory Windows lends it."),
+}
+
 
 class InstallFailed(Exception):
     pass
 
 
 def _is_root() -> bool:
-    return os.geteuid() == 0
+    return hasattr(os, "geteuid") and os.geteuid() == 0
 
 
 def _host_apk() -> str:
@@ -151,8 +162,9 @@ def grub_with_gpu_limit(text: str, pages: int) -> str:
 
 def world_readable(root: Path):
     """Directories 0755 and files at least 0644 under `root`: the sandboxed
-    llama-server (a throwaway user) has to read the weights and the build."""
-    if not root.exists():
+    llama-server (a throwaway user) has to read the weights and the build. (Windows
+    has no such sandbox: llama-server runs as the signed-in user.)"""
+    if winplat.ON_WINDOWS or not root.exists():
         return
     for dirpath, dirnames, filenames in os.walk(root):
         os.chmod(dirpath, 0o755)
@@ -176,6 +188,9 @@ class Installer:
 
     @property
     def infra_actions(self) -> list[str]:
+        if winplat.IS_WINDOWS:
+            # no git, Docker, nginx front or OpenClaw on Windows: the driver, llama.cpp and the GPU's memory
+            return ["vulkan", "llamacpp", "gpumem"]
         if self.platform == hardware.AMD_STRIX_HALO:
             keep = {"git", "vulkan", "llamacpp", "gpumem", "openclaw", "ssl"}
         else:
@@ -228,7 +243,7 @@ class Installer:
                 except Exception as e:  # noqa: BLE001 — one broken probe must not hide the rest
                     out[a] = {"present": False, "detail": f"couldn't check: {e}"}
         for i, a in enumerate(self.infra_actions):
-            label, desc = INFRA[a]
+            label, desc = (INFRA_WINDOWS if winplat.IS_WINDOWS else {}).get(a) or INFRA[a]
             out[a].setdefault("label", label)
             out[a].setdefault("desc", desc)
             out[a]["order"] = i
@@ -339,6 +354,8 @@ class Installer:
         return False
 
     def _state_vulkan(self) -> dict:
+        if winplat.ON_WINDOWS:
+            return winplat.vulkan_state()
         rc, out = sh(["vulkaninfo", "--summary"], timeout=30)
         if rc == 0:
             names = [n.strip() for n in re.findall(r"deviceName\s*=\s*(.+)", out)]
@@ -371,6 +388,22 @@ class Installer:
     def _state_gpumem(self) -> dict:
         gpu = hardware.amd_gpu_memory()
         need = self._biggest_gpu_need()
+        if winplat.IS_WINDOWS:
+            if not gpu:
+                return {"present": False, "detail": "couldn't read the GPU's memory (no AMD GPU driver?)"}
+            smallest = min([int(m.get("gpu_gib") or 0) for m in self.engine.models.values()
+                            if m["kind"] == "llamacpp" and m.get("gpu_gib")] or [0])
+            detail = (f"The GPU may use {gpu['total_gib']:.0f} GiB: {gpu['vram_gib']:.0f} GiB dedicated + "
+                      f"{gpu['shared_gib']:.0f} GiB shared")
+            if gpu["total_gib"] >= need:
+                detail += " (enough for every model here)."
+            elif gpu["total_gib"] >= smallest:
+                detail += (f"; the biggest model here needs about {need} GiB. For it, raise Variable Graphics "
+                           "Memory in AMD Software (Performance › Tuning) and restart Windows.")
+            else:
+                detail += (f"; the models here need {smallest}–{need} GiB. Raise Variable Graphics Memory in AMD "
+                           "Software (Performance › Tuning) and restart Windows.")
+            return {"present": gpu["total_gib"] >= smallest, "detail": detail, "pending_reboot": False, **gpu}
         pending = False
         try:
             grub = Path("/etc/default/grub").read_text()
@@ -509,8 +542,9 @@ class Installer:
         throttled to one line every 10 s). Kills the process group on timeout."""
         try:
             proc = subprocess.Popen(argv, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                    stdin=subprocess.DEVNULL, text=True, errors="replace", bufsize=1,
-                                    start_new_session=True)
+                                    stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", bufsize=1,
+                                    **({"creationflags": winplat.CREATE_NO_WINDOW | winplat.CREATE_NEW_PROCESS_GROUP}
+                                       if winplat.ON_WINDOWS else {"start_new_session": True}))
         except (FileNotFoundError, NotADirectoryError, PermissionError) as e:
             raise InstallFailed(f"couldn't run {argv[0]}: {e}") from e
         timed_out = threading.Event()
@@ -520,6 +554,9 @@ class Installer:
                 proc.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
                 timed_out.set()
+                if winplat.ON_WINDOWS:
+                    proc.kill()
+                    return
                 try:
                     os.killpg(proc.pid, signal.SIGTERM)
                     time.sleep(10)
@@ -756,6 +793,14 @@ class Installer:
         return http_status(url, key)
 
     def _do_vulkan(self, job: Job):
+        if winplat.IS_WINDOWS:
+            st = winplat.vulkan_state()
+            job.say(f"AMD graphics driver: {st['detail']}")
+            if not st["present"]:
+                raise InstallFailed("Spark Swapper can't install graphics drivers on Windows. Install AMD Software: "
+                                    "Adrenalin Edition from amd.com/support (it brings the Vulkan driver), restart "
+                                    "Windows, then check again.")
+            return
         job.say("Installing Mesa's Vulkan driver (RADV), the Vulkan loader and vulkaninfo…")
         self._apt(job, "mesa-vulkan-drivers", "libvulkan1", "vulkan-tools")
         st = self._state_vulkan()
@@ -772,7 +817,7 @@ class Installer:
         rel = fetch.gh_latest_release(repo)
         tag = rel.get("tag_name") or "?"
         assets = {a["name"]: a for a in rel.get("assets") or []}
-        suffix = f"-linux-{arch}-{backend}.tar.gz"
+        suffix = (f"-windows-{arch}-{backend}.zip" if winplat.IS_WINDOWS else f"-linux-{arch}-{backend}.tar.gz")
         name = next((n for n in assets if n.startswith("app-") and n.endswith(suffix)), None)
         if not name:
             raise InstallFailed(f"Release {tag} has no {suffix} build.")
@@ -797,12 +842,14 @@ class Installer:
         job.say(f"Unpacking into {dest}…")
         fetch.safe_extract(archive, dest)
         world_readable(self.engine.runtime_dir)
-        exe = next((p for p in dest.rglob("llama-server") if p.is_file()), None)
+        server = "llama-server.exe" if winplat.IS_WINDOWS else "llama-server"
+        exe = next((p for p in dest.rglob(server) if p.is_file()), None)
         if not exe:
-            raise InstallFailed("The archive has no llama-server.")
-        for p in exe.parent.iterdir():
-            if p.is_file() and (p.name.startswith("llama-") or p.suffix == ""):
-                p.chmod(0o755)
+            raise InstallFailed(f"The archive has no {server}.")
+        if not winplat.IS_WINDOWS:
+            for p in exe.parent.iterdir():
+                if p.is_file() and (p.name.startswith("llama-") or p.suffix == ""):
+                    p.chmod(0o755)
         rc, out = sh([str(exe), "--version"], timeout=60, env={**os.environ, "LD_LIBRARY_PATH": str(exe.parent)})
         job.say(out[-600:])
         if rc != 0:
@@ -822,6 +869,14 @@ class Installer:
         job.say(f"Done: llama.cpp {tag}. Running models pick it up the next time they start.")
 
     def _do_gpumem(self, job: Job):
+        if winplat.IS_WINDOWS:
+            st = self._state_gpumem()
+            job.say(st["detail"])
+            raise InstallFailed(
+                "On Windows the GPU's memory is set in AMD Software: Adrenalin Edition, not here: open it, go to "
+                "Performance › Tuning › Variable Graphics Memory, pick the most it offers (96 GB on a 128 GB Strix "
+                "Halo; 64 GB is enough for Qwen4 35B-A3B), restart Windows, then check again. Some PCs set it in the "
+                "firmware instead (UMA Frame Buffer Size).")
         if not _is_root():
             raise InstallFailed("Changing the boot settings needs root.")
         total = meminfo()["total"]

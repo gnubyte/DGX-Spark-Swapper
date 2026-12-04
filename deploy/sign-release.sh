@@ -3,9 +3,10 @@
 #
 #   deploy/sign-release.sh 2.0.1 ~/.ssh/spark-swapper-release
 #
-# Downloads spark-swapper-<version>.tar.gz from the release, checks it against the
-# release's SHA256SUMS, signs it with `ssh-keygen -Y sign` and uploads the .sig.
-# Boxes whose installed copy has swapper/release-signers refuse releases without
+# Downloads the release's packages (spark-swapper-<version>.tar.gz and, from 2.8.0,
+# the Windows edition's SparkSwapper-<version>-win-x64.msi), checks them against the
+# release's SHA256SUMS, signs each with `ssh-keygen -Y sign` and uploads the .sig files.
+# Copies whose installed files include swapper/release-signers refuse releases without
 # a valid signature from a key listed there.
 #
 # One-time setup:
@@ -18,16 +19,19 @@ set -euo pipefail
 VER="${1:?usage: sign-release.sh <version> <private key>}"
 KEY="${2:?usage: sign-release.sh <version> <private key>}"
 REPO="${SWAPPER_REPO:-gnubyte/DGX-Spark-Swapper}"
-NAME="spark-swapper-$VER.tar.gz"
+NAMES=("spark-swapper-$VER.tar.gz" "SparkSwapper-$VER-win-x64.msi")
 DIR="$(mktemp -d)"
 trap 'rm -rf "$DIR"' EXIT
 cd "$DIR"
-gh release download "v$VER" -R "$REPO" -p "$NAME" -p SHA256SUMS
+gh release download "v$VER" -R "$REPO" -p "${NAMES[0]}" -p "${NAMES[1]}" -p SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS
-ssh-keygen -Y sign -f "$KEY" -n spark-swapper-release "$NAME"
-if [[ -f "$OLDPWD/swapper/release-signers" ]]; then
-  ssh-keygen -Y verify -f "$OLDPWD/swapper/release-signers" -I spark-swapper-release \
-    -n spark-swapper-release -s "$NAME.sig" < "$NAME"
-fi
-gh release upload "v$VER" -R "$REPO" "$NAME.sig" --clobber
-echo "Signed and uploaded $NAME.sig"
+for NAME in "${NAMES[@]}"; do
+  [[ -f "$NAME" ]] || continue          # releases before 2.8.0 have no MSI
+  ssh-keygen -Y sign -f "$KEY" -n spark-swapper-release "$NAME"
+  if [[ -f "$OLDPWD/swapper/release-signers" ]]; then
+    ssh-keygen -Y verify -f "$OLDPWD/swapper/release-signers" -I spark-swapper-release \
+      -n spark-swapper-release -s "$NAME.sig" < "$NAME"
+  fi
+  gh release upload "v$VER" -R "$REPO" "$NAME.sig" --clobber
+  echo "Signed and uploaded $NAME.sig"
+done

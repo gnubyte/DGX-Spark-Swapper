@@ -1227,7 +1227,7 @@
       "platforms": ["amd-strix-halo"],
       "family": "qwen4-35b-a3b",
       "title": "Qwen4 35B-A3B",
-      "tagline": "Qwen's new 35B mixture of experts (3B active) in Unsloth's 5-bit GGUF: images in, thinking and tool calling, with its own MTP drafts.",
+      "tagline": "Qwen's new 35B mixture of experts (3B active) in Unsloth's GGUFs, 4- to 8-bit: images in, thinking and tool calling, with its own MTP drafts.",
       "engine": "llama.cpp · Vulkan · UD-Q5_K_M · MTP drafts",
       "kind": "llamacpp",
       "unit": "swapper-llama-haloqwen4",
@@ -1241,13 +1241,145 @@
         { "repo": "unsloth/Qwen4-35B-A3B-GGUF", "revision": "85a51187d937d87d799be9a10fa30732ee31432c", "path": "mmproj-BF16.gguf" }
       ],
       "args": [
-        "--ctx-size", "131072", "--n-gpu-layers", "999", "--parallel", "1", "--threads", "12",
+        "{{ARGS:ctx}}", "--n-gpu-layers", "999", "--parallel", "1", "--threads", "12",
         "--batch-size", "512", "--ubatch-size", "512", "--flash-attn", "on", "--kv-unified", "--jinja",
         "--load-mode", "mmap", "--lazy-mode", "on", "--override-tensor", "per_layer_token_embd=CPU",
         "--temp", "1.0", "--top-p", "0.95", "--top-k", "20", "--min-p", "0.0"
       ],
-      "spec_args": ["--spec-type", "draft-mtp", "--spec-draft-n-max", "2"],
+      "spec_args": ["{{ARGS:spec}}"],
+      "arg_slots": {
+        "ctx": ["--ctx-size", "131072"],
+        "spec": ["--spec-type", "draft-mtp", "--spec-draft-n-max", "2"]
+      },
       "context": 131072,
+      "contexts": [
+        { "tokens": 131072, "label": "128K", "pictures": true,
+          "detail": "a 128K window (KV cache ~3 GiB): the least memory, the default",
+          "args": { "ctx": ["--ctx-size", "131072"] } },
+        { "tokens": 262144, "label": "256K", "pictures": true, "add_free_gib": 3, "add_gpu_gib": 3,
+          "detail": "a 256K window (KV cache ~5.5 GiB)",
+          "args": { "ctx": ["--ctx-size", "262144"] } },
+        { "tokens": 524288, "label": "512K", "pictures": true, "add_free_gib": 8, "add_gpu_gib": 8,
+          "detail": "a 512K window (KV cache ~11 GiB)",
+          "args": { "ctx": ["--ctx-size", "524288"] } },
+        { "tokens": 1048576, "label": "1M", "pictures": true, "add_free_gib": 19, "add_gpu_gib": 19,
+          "detail": "the model's native 1,048,576 tokens (KV cache ~22 GiB): long prompts take minutes to read in",
+          "args": { "ctx": ["--ctx-size", "1048576"] } }
+      ],
+      "builds_label": "Quantization",
+      "own_build": {
+        "name": "q5",
+        "label": "UD-Q5_K_M",
+        "size_gb": 45,
+        "time": "15–40 minutes: downloads ~43 GB",
+        "detail": "5-bit, 43 GB (27 GB in GPU memory, the 15 GB engram read from the disk): close to the full model and quick, the default"
+      },
+      "variants": {
+        "q4": {
+          "label": "UD-Q4_K_XL",
+          "choosable": true,
+          "size_gb": 40,
+          "time": "10–35 minutes: downloads ~37 GB",
+          "detail": "4-bit, 37 GB (25 GB in GPU memory, an 11.5 GB engram read from the disk): the fastest, a little less exact",
+          "fields": {
+            "engine": "llama.cpp · Vulkan · UD-Q4_K_XL · MTP drafts",
+            "model_file": "unsloth/Qwen4-35B-A3B-GGUF/UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
+            "files": [
+              { "repo": "unsloth/Qwen4-35B-A3B-GGUF", "revision": "85a51187d937d87d799be9a10fa30732ee31432c", "path": "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf" },
+              { "repo": "unsloth/Qwen4-35B-A3B-GGUF", "revision": "85a51187d937d87d799be9a10fa30732ee31432c", "path": "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf" },
+              { "repo": "unsloth/Qwen4-35B-A3B-GGUF", "revision": "85a51187d937d87d799be9a10fa30732ee31432c", "path": "mmproj-BF16.gguf" }
+            ],
+            "gpu_gib": 34,
+            "min_free_gib": 45,
+            "openclaw_model_name": "Qwen4 35B-A3B UD-Q4_K_XL (llama.cpp Vulkan, MTP, images, 128K ctx)",
+            "perf": {
+              "decode": 55, "range": "45–65", "estimate": true,
+              "source": "estimate from the box's memory bandwidth (25 GB of weights, 3B active parameters a token, MTP drafts); no published Strix Halo measurement yet — the Swapper measures it after the first load"
+            },
+            "install": {
+              "requires": ["vulkan", "llamacpp"],
+              "size_gb": 40,
+              "time": "10–35 minutes: downloads ~37 GB",
+              "note": "Only the UD-Q4_K_XL files and the vision projector are downloaded.",
+              "steps": [ { "do": "hf_files" } ],
+              "ready": [ { "hf_files": true } ]
+            }
+          }
+        },
+        "q6": {
+          "label": "UD-Q6_K",
+          "choosable": true,
+          "size_gb": 55,
+          "time": "15–50 minutes: downloads ~52 GB",
+          "detail": "6-bit, 52 GB (29 GB in GPU memory, a 22 GB 8-bit engram): nearer the full model, a little slower",
+          "fields": {
+            "engine": "llama.cpp · Vulkan · UD-Q6_K · MTP drafts",
+            "model_file": "unsloth/Qwen4-35B-A3B-GGUF/UD-Q6_K/Qwen4-35B-A3B-UD-Q6_K-00001-of-00002.gguf",
+            "files": [
+              { "repo": "unsloth/Qwen4-35B-A3B-GGUF", "revision": "85a51187d937d87d799be9a10fa30732ee31432c", "path": "UD-Q6_K/Qwen4-35B-A3B-UD-Q6_K-00001-of-00002.gguf" },
+              { "repo": "unsloth/Qwen4-35B-A3B-GGUF", "revision": "85a51187d937d87d799be9a10fa30732ee31432c", "path": "UD-Q6_K/Qwen4-35B-A3B-UD-Q6_K-00002-of-00002.gguf" },
+              { "repo": "unsloth/Qwen4-35B-A3B-GGUF", "revision": "85a51187d937d87d799be9a10fa30732ee31432c", "path": "mmproj-BF16.gguf" }
+            ],
+            "gpu_gib": 38,
+            "min_free_gib": 55,
+            "openclaw_model_name": "Qwen4 35B-A3B UD-Q6_K (llama.cpp Vulkan, MTP, images, 128K ctx)",
+            "perf": {
+              "decode": 46, "range": "38–54", "estimate": true,
+              "source": "estimate from the box's memory bandwidth (29 GB of weights, 3B active parameters a token, MTP drafts); no published Strix Halo measurement yet — the Swapper measures it after the first load"
+            },
+            "install": {
+              "requires": ["vulkan", "llamacpp"],
+              "size_gb": 55,
+              "time": "15–50 minutes: downloads ~52 GB",
+              "note": "Only the UD-Q6_K files and the vision projector are downloaded.",
+              "steps": [ { "do": "hf_files" } ],
+              "ready": [ { "hf_files": true } ]
+            }
+          }
+        },
+        "q8": {
+          "label": "UD-Q8_K_XL",
+          "choosable": true,
+          "size_gb": 66,
+          "time": "20–60 minutes: downloads ~63 GB",
+          "detail": "8-bit, 63 GB (41 GB in GPU memory, a 22 GB engram): as close to the original as a GGUF gets, the slowest",
+          "fields": {
+            "engine": "llama.cpp · Vulkan · UD-Q8_K_XL · MTP drafts",
+            "model_file": "unsloth/Qwen4-35B-A3B-GGUF/UD-Q8_K_XL/Qwen4-35B-A3B-UD-Q8_K_XL-00001-of-00002.gguf",
+            "files": [
+              { "repo": "unsloth/Qwen4-35B-A3B-GGUF", "revision": "85a51187d937d87d799be9a10fa30732ee31432c", "path": "UD-Q8_K_XL/Qwen4-35B-A3B-UD-Q8_K_XL-00001-of-00002.gguf" },
+              { "repo": "unsloth/Qwen4-35B-A3B-GGUF", "revision": "85a51187d937d87d799be9a10fa30732ee31432c", "path": "UD-Q8_K_XL/Qwen4-35B-A3B-UD-Q8_K_XL-00002-of-00002.gguf" },
+              { "repo": "unsloth/Qwen4-35B-A3B-GGUF", "revision": "85a51187d937d87d799be9a10fa30732ee31432c", "path": "mmproj-BF16.gguf" }
+            ],
+            "gpu_gib": 49,
+            "min_free_gib": 66,
+            "openclaw_model_name": "Qwen4 35B-A3B UD-Q8_K_XL (llama.cpp Vulkan, MTP, images, 128K ctx)",
+            "perf": {
+              "decode": 36, "range": "30–42", "estimate": true,
+              "source": "estimate from the box's memory bandwidth (41 GB of weights, 3B active parameters a token, MTP drafts); no published Strix Halo measurement yet — the Swapper measures it after the first load"
+            },
+            "install": {
+              "requires": ["vulkan", "llamacpp"],
+              "size_gb": 66,
+              "time": "20–60 minutes: downloads ~63 GB",
+              "note": "Only the UD-Q8_K_XL files and the vision projector are downloaded.",
+              "steps": [ { "do": "hf_files" } ],
+              "ready": [ { "hf_files": true } ]
+            }
+          }
+        }
+      },
+      "switches": [
+        {
+          "name": "mtp",
+          "label": "MTP drafts",
+          "off_label": "No MTP drafts",
+          "default": true,
+          "detail": "Qwen4's own multi-token-prediction head drafts two tokens a step and llama.cpp checks them, so the answers are the same, only quicker. Off: plain decoding.",
+          "on_args": { "spec": ["--spec-type", "draft-mtp", "--spec-draft-n-max", "2"] },
+          "off_args": { "spec": [] }
+        }
+      ],
       "vision": true,
       "inputs": ["images"],
       "anthropic_api": true,
@@ -1260,12 +1392,13 @@
       "openclaw_context": 131072,
       "perf": {
         "decode": 50, "range": "40–60", "estimate": true,
-        "source": "estimate from the box's memory bandwidth (3B active parameters at ~5.5 bits, MTP drafts); no published Strix Halo measurement yet — the Swapper measures it after the first load"
+        "source": "estimate from the box's memory bandwidth (27 GB of weights, 3B active parameters a token, MTP drafts); no published Strix Halo measurement yet — the Swapper measures it after the first load"
       },
       "repo": "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF",
       "notes": [
-        "Needs llama.cpp b12969 or newer, the first build with Qwen4 support (3 December 2026). Update llama.cpp on the Provisioning tab before switching to it; if the newest Unsloth build is still older, it hasn't been published yet.",
-        "The 15 GB engram (the quantization's second file) stays on the CPU side and is read from the disk as it's needed, so the first prompts after a start are slower. Images go in as image_url parts."
+        "Needs Unsloth's llama.cpp b12966-mix-e49c75f or newer, the first build with Qwen4 support (it merges ggml-org/llama.cpp#33626, ahead of upstream's b12969). Update llama.cpp on the Provisioning tab if this box has an older one.",
+        "Options… on the card picks the quantization (UD-Q4_K_XL to UD-Q8_K_XL), the window (128K to 1M) and MTP drafts. Each quantization downloads on its own; installed ones switch over in a minute.",
+        "The engram (each quantization's second file) stays on the CPU side and is read from the disk as it's needed, so the first prompts after a start are slower. Images go in as image_url parts."
       ],
       "install": {
         "requires": ["vulkan", "llamacpp"],

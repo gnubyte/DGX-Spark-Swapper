@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Spark Swapper, Windows edition: a per-user MSI. It needs no administrator rights and shows no UAC prompt.
+
+  build-msi.ps1 builds it (WiX v5). It harvests what that script stages:
+    SparkSwapper.exe       pythonw.exe from python.org's embeddable Python (pinned by SHA-256), renamed
+    python3*.dll, *.pyd,   the rest of that embeddable Python; its python3*._pth keeps it from reading
+    python3*.zip, ._pth    PYTHONPATH, the registry or any other Python on the PC
+    swapper\               the app: swapper/ of this repository
+
+  Where things go:
+    %LOCALAPPDATA%\Programs\Spark Swapper   the program; replaced by every update, removed on uninstall
+    %LOCALAPPDATA%\Spark Swapper            settings, llama.cpp builds, downloaded models: written by the app,
+                                            never by this package, so an uninstall leaves them
+  Shortcuts: Start menu (starts Spark Swapper and opens its page) and Startup (starts it at sign-in).
+
+  Properties:
+    SPARKSWAPPER_UPDATE=1   don't start Spark Swapper after the install; the in-app updater and CI set it
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Spark Swapper"
+           Manufacturer="Spark Swapper"
+           Version="$(var.Version)"
+           UpgradeCode="28DCDA6E-96A7-4BEB-9929-C4DE224008BD"
+           Scope="perUser"
+           Compressed="yes"
+           Language="1033">
+    <SummaryInformation Description="Spark Swapper $(var.Version), Windows edition" Manufacturer="Spark Swapper" />
+
+    <MajorUpgrade DowngradeErrorMessage="A newer Spark Swapper is already installed. Uninstall it first to go back to this one." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="SparkSwapper.ico" SourceFile="$(var.Icon)" />
+    <Property Id="ARPPRODUCTICON" Value="SparkSwapper.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/gnubyte/DGX-Spark-Swapper" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/gnubyte/DGX-Spark-Swapper#windows-edition-amd-strix-halo" />
+    <Property Id="ARPCOMMENTS" Value="Chooses, installs and runs local AI models with llama.cpp. Its settings and models stay in %LOCALAPPDATA%\Spark Swapper." />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="SPARKSWAPPER_UPDATE" Secure="yes" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="LocalPrograms" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="Spark Swapper" />
+      </Directory>
+    </StandardDirectory>
+
+    <!-- Everything build-msi.ps1 staged: the Python runtime and the app. -->
+    <Files Include="!(bindpath.stage)**" Directory="INSTALLFOLDER" />
+
+    <Component Id="Shortcuts" Directory="INSTALLFOLDER">
+      <RegistryValue Root="HKCU" Key="Software\Spark Swapper" Name="InstallFolder" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+      <Shortcut Id="StartMenuShortcut"
+                Directory="ProgramMenuFolder"
+                Name="Spark Swapper"
+                Description="Choose, install and run local AI models"
+                Target="[INSTALLFOLDER]SparkSwapper.exe"
+                Arguments="-B -X utf8 &quot;[INSTALLFOLDER]swapper\app.py&quot; --open"
+                WorkingDirectory="INSTALLFOLDER"
+                Icon="SparkSwapper.ico" />
+      <Shortcut Id="StartupShortcut"
+                Directory="StartupFolder"
+                Name="Spark Swapper"
+                Description="Starts Spark Swapper when you sign in, without opening its page"
+                Target="[INSTALLFOLDER]SparkSwapper.exe"
+                Arguments="-B -X utf8 &quot;[INSTALLFOLDER]swapper\app.py&quot;"
+                WorkingDirectory="INSTALLFOLDER"
+                Icon="SparkSwapper.ico" />
+      <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
+    </Component>
+
+    <!-- A running Spark Swapper holds its Python's files open: stop it before they're replaced or removed. Models
+         it started keep running through an update; the new version picks them up again. -->
+    <SetProperty Id="WixQuietExecCmdLine"
+                 Value="&quot;[System64Folder]taskkill.exe&quot; /F /IM SparkSwapper.exe"
+                 Before="StopSwapper"
+                 Sequence="execute" />
+    <CustomAction Id="StopSwapper"
+                  BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+                  DllEntry="WixQuietExec"
+                  Execute="immediate"
+                  Return="ignore" />
+
+    <!-- Uninstalling (not upgrading): stop the models it started, so no llama-server is left running. -->
+    <SetProperty Id="StopModels"
+                 Value="&quot;[INSTALLFOLDER]SparkSwapper.exe&quot; -B -X utf8 &quot;[INSTALLFOLDER]swapper\app.py&quot; --stop-models"
+                 Before="StopModels"
+                 Sequence="execute" />
+    <CustomAction Id="StopModels"
+                  BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+                  DllEntry="WixQuietExec"
+                  Execute="deferred"
+                  Impersonate="yes"
+                  Return="ignore" />
+
+    <!-- After an install from the MSI's own window, open the Start menu shortcut: it starts Spark Swapper and
+         opens its page. This runs in the installer's user-interface sequence, so quiet installs (/qn) don't start
+         it. (An EXE custom action in that sequence ends with error 1631 and starts nothing; the shell does.) -->
+    <SetProperty Id="WixShellExecTarget"
+                 Value="[ProgramMenuFolder]Spark Swapper.lnk"
+                 Before="LaunchSwapper"
+                 Sequence="ui" />
+    <CustomAction Id="LaunchSwapper"
+                  BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+                  DllEntry="WixShellExec"
+                  Execute="immediate"
+                  Return="ignore" />
+
+    <InstallExecuteSequence>
+      <Custom Action="StopSwapper" Before="InstallValidate" />
+      <Custom Action="StopModels" Before="RemoveFiles" Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+    <InstallUISequence>
+      <Custom Action="LaunchSwapper" After="ExecuteAction" Condition="NOT Installed AND NOT REMOVE AND NOT SPARKSWAPPER_UPDATE" />
+    </InstallUISequence>
+  </Package>
+</Wix>
