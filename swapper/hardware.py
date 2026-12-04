@@ -11,6 +11,8 @@ import os
 import re
 from pathlib import Path
 
+import winplat
+
 NVIDIA_GB10 = "nvidia-gb10"
 AMD_STRIX_HALO = "amd-strix-halo"
 
@@ -63,6 +65,11 @@ def detect(sh, forced: str | None = None) -> tuple[str, str]:
     forced = (os.environ.get("SWAPPER_PLATFORM") or forced or "").strip()
     if forced and forced != "auto":
         return forced, "set in the configuration"
+    if winplat.IS_WINDOWS:
+        # The Windows edition runs llama.cpp on Vulkan: the Strix Halo catalog, whatever the PC (the CPU and GPU
+        # names come from the registry, so elsewhere — a test of the edition — they read as unknown)
+        strix, what = winplat.is_strix_halo()
+        return AMD_STRIX_HALO, what if strix else f"{what} — not a Strix Halo; its models are shown anyway"
     rc, out = sh(["nvidia-smi", "-L"], timeout=10)
     if rc == 0 and "GPU" in out:
         first = out.splitlines()[0].strip()
@@ -83,7 +90,10 @@ def detect(sh, forced: str | None = None) -> tuple[str, str]:
 def amd_gpu_memory() -> dict | None:
     """How much memory the AMD GPU may use: the carved-out VRAM plus GTT (system
     memory the GPU can map). On a Strix Halo GTT is the part that matters; the
-    kernel's ttm.pages_limit caps it."""
+    kernel's ttm.pages_limit caps it. On Windows: the dedicated memory (Variable
+    Graphics Memory) plus the shared GPU memory Windows lends it."""
+    if winplat.ON_WINDOWS:
+        return winplat.gpu_memory()
     for card in sorted(Path("/sys/class/drm").glob("card[0-9]*")):
         dev = card / "device"
         if _read(dev / "vendor") != "0x1002":

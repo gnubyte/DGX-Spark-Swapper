@@ -1,5 +1,33 @@
 # Changelog
 
+## 2.8.0
+
+- **Spark Swapper for Windows: an MSI for AMD Strix Halo PCs.** `SparkSwapper-2.8.0-win-x64.msi` installs the
+  same app for one Windows account, with no administrator rights, and brings its own Python (python.org's 3.15.2
+  embeddable). When the install finishes it starts and opens http://127.0.0.1:8999; after that it starts at
+  sign-in. The README's *Windows edition* section has the steps.
+  - **What it shows:** the Strix Halo's llama.cpp cards (Qwen4 35B-A3B, Qwen3.8 27B, Qwen3.8 Flash Next) and GGUFs
+    added from Hugging Face. Docker, vLLM and SGLang cards and the NVIDIA voices stay Linux-only.
+  - **Provisioning** checks the AMD graphics driver's Vulkan, installs Unsloth's llama.cpp for Windows (Vulkan, MTP
+    drafts, checked against its SHA-256) and shows how much memory the GPU may use, with where to raise Variable
+    Graphics Memory in AMD Software.
+  - **Serving:** `llama-server.exe` runs in the background at http://127.0.0.1:8888/v1 with its own `sk-local-…` key.
+    **Stop it** on the dashboard stops it; quitting or updating Spark Swapper leaves it serving, and the next start
+    picks it up again.
+  - **Updates** come as the release's MSI, checked against `SHA256SUMS` (and a signature once a copy ships
+    `release-signers`) and installed quietly; the page is back within seconds and models keep serving.
+  - **Uninstalling** stops the models it started and removes the program. Settings and models stay in
+    `%LOCALAPPDATA%\Spark Swapper`.
+  - Tested on Windows 11 with a Radeon RX 6800 XT: the install, llama.cpp b12966 over Vulkan, a GGUF from Hugging
+    Face (Qwen3 0.6B, 284 tok/s), an update from 2.7.0 with the model serving, and the uninstall. Not yet run on a
+    Strix Halo.
+- **Qwen4 35B-A3B on the Strix Halo: choose the quantization, the window and MTP drafts**, on Linux and Windows,
+  as on the Spark's card. **Options…** offers `UD-Q4_K_XL`, `UD-Q5_K_M` (the default, as before), `UD-Q6_K` and
+  `UD-Q8_K_XL`, windows of 128K, 256K, 512K or 1M, and MTP drafts on or off. A larger window raises the GPU memory
+  the card asks for. The speeds stay estimates until Spark Swapper measures your box.
+- Releases carry the MSI as well, built and smoke-tested (install, start, update in place, uninstall) on a Windows
+  runner, and `SHA256SUMS` covers both packages. `deploy/sign-release.sh` signs both.
+
 ## 2.7.0
 
 - **A new card: Qwen4 35B-A3B NVFP4 on vLLM with MTP drafts**, the setup tonyd2wild's DGX Spark runs call the best

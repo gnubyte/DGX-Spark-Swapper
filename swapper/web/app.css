@@ -391,3 +391,7 @@ label.check.opt .tag { font-size: 11px; padding: 1px 7px; border-radius: 999px; 
 .vgroup { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin: 4px 2px 10px; }
 .vgroup .eyebrow { font-weight: 600; }
 .card .tag.nv { background: color-mix(in srgb, #76b900 18%, transparent); color: color-mix(in srgb, #76b900 60%, var(--ink)); }
+
+/* the Windows edition (body.win) and the Linux one show their own wording */
+body.win .linux-only, body:not(.win) .win-only { display: none !important; }
+.now .now-stop { margin-left: auto; align-self: center; }

@@ -38,6 +38,8 @@ from pathlib import Path
 import config as config_mod
 import fetch
 import hardware
+import procs as procs_mod
+import winplat
 
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 DEMO = os.environ.get("SWAPPER_DEMO", "") == "1"
@@ -92,8 +94,10 @@ def sh(cmd: list[str], timeout: float = 60, env: dict | None = None,
        input_text: str | None = None, cwd: str | None = None) -> tuple[int, str]:
     """Run a command, return (rc, combined output). Never raises on failure."""
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
-                           env=env, input=input_text, cwd=cwd)
+        p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
+                           env=env, input=input_text, cwd=cwd,
+                           # no console window flashes up when the Windows app (which has none) runs a command
+                           creationflags=winplat.CREATE_NO_WINDOW if winplat.ON_WINDOWS else 0)
         return p.returncode, (p.stdout + p.stderr).strip()
     except subprocess.TimeoutExpired:
         return 124, f"timed out after {timeout:.0f}s: {' '.join(cmd[:3])}"
@@ -101,7 +105,14 @@ def sh(cmd: list[str], timeout: float = 60, env: dict | None = None,
         return 127, str(e)
 
 
+def is_root() -> bool:
+    """Whether this process runs as root (never on Windows, which has no euid)."""
+    return hasattr(os, "geteuid") and os.geteuid() == 0
+
+
 def meminfo() -> dict:
+    if winplat.ON_WINDOWS:
+        return winplat.meminfo()
     out = {}
     try:
         for line in Path("/proc/meminfo").read_text().splitlines():
@@ -193,10 +204,11 @@ STEP_LABELS = {
 }
 
 # What a card lets you change on the page comes from its catalog entry, never from code:
-#   "contexts": [{"tokens", "label", "detail", "pictures", "env", "args"?, "min_free_gib"?, "add_free_gib"?}, …] — the
-#       windows it can be served at, each with the recipe settings that window needs ("pictures": whether Qwen-Image
-#       fits beside it; "add_free_gib": memory its KV cache needs on top of the build's "min_free_gib"). The card's
-#       "context" is the default.
+#   "contexts": [{"tokens", "label", "detail", "pictures", "env", "args"?, "min_free_gib"?, "add_free_gib"?,
+#       "add_gpu_gib"?}, …] — the windows it can be served at, each with the recipe settings that window needs
+#       ("pictures": whether Qwen-Image fits beside it; "add_free_gib": memory its KV cache needs on top of the build's
+#       "min_free_gib"; "add_gpu_gib": the same on top of a Strix Halo card's "gpu_gib"). The card's "context" is the
+#       default.
 #   "switches": [{"name", "label", "detail", "default", "on": {env}, "off": {env}, "on_args"?, "off_args"?, "warn"?,
 #       "needs_hf_token"?, "gated_repo"?, "requires_file"?, "adds_input"?, "experimental"?}, …] — on/off settings, each
 #       a set of env values (a recipe) or of arguments (a container).
@@ -294,15 +306,16 @@ class Engine:
         self._site = site                               # reloads reuse it: edits to the file apply on restart
         # Model weights and llama.cpp builds live outside the 0700 state dir so a
         # sandboxed (unprivileged) llama-server can read them.
-        self.runtime_dir = Path(os.environ.get("SWAPPER_RUNTIME") or (
+        self.runtime_dir = Path(os.environ.get("SWAPPER_RUNTIME") or site.get("runtime_dir") or (
             "/var/lib/spark-swapper-runtime" if self.state_dir == DEFAULT_STATE else self.state_dir / "runtime"))
+        # llama.cpp cards run as systemd units on Linux; as detached processes on Windows (procs.py)
+        self.procs = procs_mod.ProcessRunner(self.state_dir)
         if DEMO:
             self.platform = os.environ.get("SWAPPER_DEMO_PLATFORM", hardware.NVIDIA_GB10)
             self.platform_evidence = "demo"
         else:
             self.platform, self.platform_evidence = hardware.detect(sh, site.get("platform"))
-        self.cfg = self._with_choices(config_mod.merge(site, config_mod.load_json(self.catalog_path, {}) or {},
-                                                       self.platform, self.load_custom()))
+        self.cfg = self._merged(self.load_custom())
         self.job: Job | None = None
         self._swap_lock = threading.Lock()
         self._state_lock = threading.Lock()
@@ -362,8 +375,20 @@ class Engine:
     def _merged(self, custom: dict) -> dict:
         """The effective config for `custom` models, from the site config this process started with (so a
         half-edited file, or a changed API key, never takes effect behind a running Swapper's back)."""
-        return self._with_choices(config_mod.merge(self._site, config_mod.load_json(self.catalog_path, {}) or {},
-                                                   self.platform, custom))
+        return self._with_choices(self._for_edition(config_mod.merge(
+            self._site, config_mod.load_json(self.catalog_path, {}) or {}, self.platform, custom)))
+
+    def _for_edition(self, cfg: dict) -> dict:
+        """The Windows edition runs llama.cpp cards only (no Docker, recipes or vLLM there), and of the voices only
+        the ones inside Vision Server: a downloaded one goes into the Hugging Face cache's symlinked layout, which
+        Windows refuses without Developer Mode."""
+        if not self.windows_edition:
+            return cfg
+        cfg["models"] = {k: m for k, m in (cfg.get("models") or {}).items() if m.get("kind") == "llamacpp"}
+        cfg["voices"] = {k: v for k, v in (cfg.get("voices") or {}).items() if v.get("kind") == "builtin"}
+        cfg["profiles"] = {k: p for k, p in (cfg.get("profiles") or {}).items()
+                           if (p.get("entry") or {}).get("kind") == "llamacpp"}
+        return cfg
 
     # ── context windows and switches chosen on the page ──
     def context_choices(self) -> dict:
@@ -484,6 +509,9 @@ class Engine:
                 # a longer window needs room for its KV cache on top of what the build needs (llama.cpp's windows)
                 if isinstance(profile.get("add_free_gib"), (int, float)) and isinstance(m.get("min_free_gib"), (int, float)):
                     m["min_free_gib"] = m["min_free_gib"] + profile["add_free_gib"]
+                # …and on a Strix Halo, GPU memory for it (the check before a llama.cpp card starts)
+                if isinstance(profile.get("add_gpu_gib"), (int, float)) and isinstance(m.get("gpu_gib"), (int, float)):
+                    m["gpu_gib"] = m["gpu_gib"] + profile["add_gpu_gib"]
                 # a window that serves fewer chats at once than the published "across N" figure drops it
                 perf = m.get("perf")
                 if isinstance(profile.get("streams"), int) and isinstance(perf, dict) \
@@ -799,7 +827,7 @@ class Engine:
     def box_owner(self) -> tuple[int, int] | None:
         """(uid, gid) of the box's user when the Swapper runs as root: files it puts in that
         user's home are handed to them, so the recipes (which run as them) can use them."""
-        if self.user == "root" or not hasattr(os, "geteuid") or os.geteuid() != 0:
+        if self.user == "root" or not is_root():
             return None
         try:
             import pwd
@@ -853,6 +881,8 @@ class Engine:
 
     # ── observation ──
     def running_containers(self) -> set[str]:
+        if self.windows_edition:     # no Docker: and a stopped Docker Desktop would hold up every poll
+            return set()
         rc, out = sh(["docker", "ps", "--format", "{{.Names}}"], timeout=15)
         return set(out.split()) if rc == 0 else set()
 
@@ -860,6 +890,8 @@ class Engine:
         """Our llama.cpp units that systemd says are running (or starting)."""
         if not any(m["kind"] == "llamacpp" for m in self.models.values()):
             return set()
+        if self.llama_runner == "process":
+            return self.procs.active()
         rc, out = sh(["systemctl", "list-units", "--type=service", "--all", "--no-legend", "--plain",
                       "swapper-llama-*"], timeout=10)
         units = set()
@@ -947,6 +979,20 @@ class Engine:
         except (OSError, ValueError):
             return False
 
+    @property
+    def windows_edition(self) -> bool:
+        """The Windows edition: llama.cpp only, the page and the model API on this PC (127.0.0.1, plain HTTP), no
+        nginx front or OpenClaw. SWAPPER_EDITION=windows shows it on another OS (the demo and the tests)."""
+        return winplat.IS_WINDOWS
+
+    @property
+    def llama_runner(self) -> str:
+        """How llama.cpp cards run: "systemd" (transient units, Linux) or "process" (detached processes: Windows,
+        or "llamacpp_runner": "process" in the site config)."""
+        if winplat.IS_WINDOWS or self.cfg.get("llamacpp_runner") == "process":
+            return "process"
+        return "systemd"
+
     def llama_server(self) -> Path | None:
         info = self.load_state().get("llamacpp") or {}
         p = Path(info.get("bin") or "/nonexistent")
@@ -1025,6 +1071,10 @@ class Engine:
     def front_state(self) -> dict:
         """Is the :11443 HTTPS front up, did Spark Swapper write it, and does it
         check the API key this box uses now (it records a hash of the key)."""
+        if self.windows_edition:
+            # no nginx front on Windows: the model API is llama-server itself, on this PC only, checking the key
+            return {"up": True if DEMO else port_open(self.api_port), "ours": True, "enforces_key": bool(self.key),
+                    "local": True, "port": self.api_port}
         if DEMO:
             return {"up": True, "ours": True, "enforces_key": True}
         try:
@@ -1219,7 +1269,7 @@ class Engine:
 
     def _as_oc_user(self, cmd: list[str]) -> list[str]:
         oc = self.cfg["openclaw"]
-        if os.geteuid() == 0:
+        if is_root():
             envs = [f"{k}={v}" for k, v in self._oc_env().items()]
             return ["runuser", "-u", oc["user"], "--", "env", *envs, *cmd]
         return cmd
@@ -1352,7 +1402,7 @@ class Engine:
         environment is passed directly, so values like API keys never show up
         in `ps`."""
         envd = self.user_env(env)
-        if os.geteuid() == 0 and self.user != "root":
+        if is_root() and self.user != "root":
             import pwd
             import shutil
             pw = pwd.getpwnam(self.user)
@@ -1370,7 +1420,7 @@ class Engine:
 
     def ensure_docker_group(self, job: Job):
         """Recipes run their containers as the box's user, who must be in the docker group."""
-        if DEMO or self.user == "root" or os.geteuid() != 0:
+        if DEMO or self.user == "root" or not is_root():
             return
         rc, out = sh(["id", "-nG", self.user], timeout=10)
         if rc == 0 and "docker" not in out.split():
@@ -1403,6 +1453,9 @@ class Engine:
             job.say(out)
             if m["container"] in self.running_containers():
                 sh(["docker", "rm", "-f", m["container"]], timeout=60)
+        elif kind == "llamacpp" and self.llama_runner == "process":
+            job.say(f"Stopping llama-server ({m['unit']})")
+            self.procs.stop(m["unit"], timeout=60)
         elif kind == "llamacpp":
             job.say(f"systemctl stop {m['unit']}")
             rc, out = sh(["systemctl", "stop", m["unit"]], timeout=60)
@@ -1415,6 +1468,8 @@ class Engine:
         raise SwapFailed(f"{m['title']} would not stop.")
 
     def gpu_tenants(self) -> list[str]:
+        if self.platform != hardware.NVIDIA_GB10:
+            return []
         rc, out = sh(["nvidia-smi", "--query-compute-apps=pid,process_name,used_memory",
                       "--format=csv,noheader"], timeout=20)
         return [l.strip() for l in out.splitlines() if l.strip()] if rc == 0 else []
@@ -1505,6 +1560,12 @@ class Engine:
             gpu = hardware.amd_gpu_memory()
             need = m.get("gpu_gib")
             if gpu and need and gpu["total_gib"] < need:
+                if winplat.ON_WINDOWS:
+                    raise SwapFailed(
+                        f"{m['title']} needs about {need} GiB of GPU memory, but the GPU may only use "
+                        f"{gpu['total_gib']:.0f} GiB right now ({gpu['vram_gib']:.0f} GiB dedicated + "
+                        f"{gpu['shared_gib']:.0f} GiB shared). Raise Variable Graphics Memory in AMD Software: "
+                        "Adrenalin Edition (Performance › Tuning), restart Windows, then try again.")
                 raise SwapFailed(
                     f"{m['title']} needs about {need} GiB of GPU memory, but the GPU may only use "
                     f"{gpu['total_gib']:.0f} GiB right now. Raise the limit on the Provisioning tab "
@@ -1598,6 +1659,16 @@ class Engine:
                 job.say("This llama.cpp build has no MTP drafts (--spec-type draft-mtp), so the model runs "
                         "without them — about half the speed. Update llama.cpp on the Provisioning tab.")
             unit = m["unit"]
+            if self.llama_runner == "process":
+                shown = ["•••" if a == self.key else a for a in argv[1:]]
+                job.say(f"{exe.name} " + " ".join(shown))
+                try:
+                    pid = self.procs.start(unit, argv, cwd=str(exe.parent))
+                except OSError as e:
+                    raise SwapFailed(f"llama-server wouldn't start: {e}") from e
+                job.say(f"Started as process {pid}; its log is {self.procs.log_path(unit)}.")
+                self._wait_healthy(key, job, timeout, proc=None, logfile=None, unit=unit)
+                return
             sh(["systemctl", "stop", unit], timeout=30)
             sh(["systemctl", "reset-failed", unit], timeout=10)
             cmd = ["systemd-run", f"--unit={unit}", "--collect", "--quiet",
@@ -1634,6 +1705,8 @@ class Engine:
         return opts
 
     def _journal(self, unit: str, since: float) -> list[str]:
+        if self.llama_runner == "process":
+            return self.procs.log_lines(unit, since)
         rc, out = sh(["journalctl", "-u", unit, "--since", f"@{int(since)}", "-o", "cat", "--no-pager"], timeout=15)
         return out.splitlines() if rc == 0 else []
 
@@ -1687,8 +1760,13 @@ class Engine:
                 if unit:
                     tail = self._journal(unit, t0 - 5)[-25:]
                     job.say("\n".join(tail))
-                    if any(w in " ".join(tail).lower() for w in ("permission denied", "vk_error_initialization_failed",
-                                                                 "no vulkan devices")):
+                    if self.llama_runner == "process":
+                        if any(w in " ".join(tail).lower() for w in ("vk_error", "no vulkan devices",
+                                                                     "failed to allocate", "out of memory")):
+                            job.say("llama-server couldn't get the GPU or enough of its memory. Check the AMD driver "
+                                    "and the GPU memory on the Provisioning tab.")
+                    elif any(w in " ".join(tail).lower() for w in ("permission denied", "vk_error_initialization_failed",
+                                                                   "no vulkan devices")):
                         job.say("If llama-server couldn't open the GPU from its sandbox, set "
                                 "\"llamacpp_sandbox\": false in /etc/spark-swapper/models.json and switch again.")
                 else:
@@ -1916,6 +1994,28 @@ class Engine:
         except Exception:
             self._swap_lock.release()
             raise
+
+    def stop_serving(self) -> str:
+        """Stop the model that is serving (or loading) and keep it stopped: it isn't brought back when Spark Swapper
+        next starts. The Windows edition's "Stop it", which gives the PC its GPU memory back. Returns its title."""
+        if self.updating():
+            raise RuntimeError("Spark Swapper is updating itself — try again in a minute.")
+        if not self._swap_lock.acquire(blocking=False):
+            raise RuntimeError("A swap is in progress: cancel it, or wait for it to finish.")
+        try:
+            st = self.status(fresh=True)
+            key = st["active"] or st["loading"]
+            if not key:
+                raise ValueError("No model is running.")
+            title = self.models[key]["title"]
+            job = Job("stop", key, ["stop"])
+            self.stop_model(key, job)
+            self.save_state(desired=None)
+            self._status_cache = None
+            self.activity(f"Stopped {title}; it stays stopped until a model is switched to.")
+            return title
+        finally:
+            self._swap_lock.release()
 
     def _run_swap(self, job: Job):
         target, source = job.target, job.source
@@ -2376,7 +2476,7 @@ class Engine:
             tmp = path.with_suffix(".tmp")
             tmp.write_text(json.dumps(flag) + "\n")
             owner = self.box_owner()
-            if owner and os.geteuid() == 0:
+            if owner and is_root():
                 os.chown(tmp, *owner)
             tmp.replace(path)
             if not enabled and self.pictures_running():
@@ -2463,17 +2563,24 @@ class Engine:
         st = self.status()
         active = st["models"].get(st["active"] or "") or {}
         kind = hardware.short(self.platform)
+        if self.windows_edition:
+            # this PC only, over plain HTTP: the page and llama-server listen on 127.0.0.1
+            swapper_url, api_base = f"http://127.0.0.1:{port}", f"http://127.0.0.1:{self.api_port}/v1"
+        else:
+            swapper_url, api_base = f"https://{hp}:{port}", f"https://{hp}:{ng}/v1"
         return {
             "name": f"{kind} ({self.hostname()})",
             "hostname": self.hostname(),
             "platform": self.platform,
+            "edition": "windows" if self.windows_edition else "linux",
             "version": self.version,
-            "swapper_url": f"https://{hp}:{port}",
-            "api_base": f"https://{hp}:{ng}/v1",
+            "swapper_url": swapper_url,
+            "api_base": api_base,
             "api_key": self.key,
             "model": active.get("served_id"),
             "context": active.get("served_context") or active.get("context"),
-            "fingerprint": cert_fingerprint(cert_path) or (":".join(["00"] * 32) if DEMO else None),
+            "fingerprint": None if self.windows_edition else
+                cert_fingerprint(cert_path) or (":".join(["00"] * 32) if DEMO else None),
             "anthropic_api": bool(active.get("anthropic_api")),
             "title": active.get("title"),
             # what the serving model takes besides text, for the image example on the Connect tab
@@ -2492,6 +2599,15 @@ class Engine:
         host = self.public_host(request_host)
         hp = f"[{host}]" if ":" in host else host
         ng = self.cfg.get("nginx_port", 11443)
+        if self.windows_edition:
+            st = self.status()
+            return {
+                "openclaw": {"token": None, "password": None, "auth_mode": None, "dashboard_url": None},
+                "api": {"key": self.key, "base_url": f"http://127.0.0.1:{self.api_port}/v1",
+                        "model": st["models"].get(st["active"] or "", {}).get("served_id"),
+                        "found_in": [], "other_keys": {}, "openclaw_provider_keys": []},
+                "windows": True, "demo": DEMO,
+            }
         if DEMO:
             return {
                 "openclaw": {"token": None, "password": None, "auth_mode": None,

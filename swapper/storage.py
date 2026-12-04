@@ -184,6 +184,8 @@ class Storage:
     def docker_images(self) -> list[dict]:
         """Images with their sizes. `unique` is what removing the image alone would free
         (layers shared with other images stay)."""
+        if self.engine.windows_edition:   # the Windows edition never uses Docker
+            return []
         rc, out = sh(["docker", "system", "df", "-v", "--format", "json"], timeout=90)
         rows = None
         if rc == 0:
@@ -213,6 +215,8 @@ class Storage:
         return images
 
     def docker_usage(self) -> dict:
+        if self.engine.windows_edition:   # the Windows edition never uses Docker
+            return {}
         rc, out = sh(["docker", "system", "df", "--format", "{{.Type}}|{{.TotalCount}}|{{.Size}}|{{.Reclaimable}}"],
                      timeout=60)
         use = {}
@@ -226,6 +230,8 @@ class Storage:
 
     def container_images(self) -> dict[str, str]:
         """{container name: image reference it was made from}, running or not."""
+        if self.engine.windows_edition:   # the Windows edition never uses Docker
+            return {}
         rc, out = sh(["docker", "ps", "-a", "--format", "{{.Names}}|{{.Image}}"], timeout=30)
         res = {}
         if rc == 0:
@@ -236,17 +242,25 @@ class Storage:
         return res
 
     def docker_root(self) -> Path | None:
+        if self.engine.windows_edition:   # the Windows edition never uses Docker
+            return None
         rc, out = sh(["docker", "info", "--format", "{{.DockerRootDir}}"], timeout=20)
         return Path(out.strip()) if rc == 0 and out.strip().startswith("/") else None
 
     # ── disks ──
     def disks(self) -> list[dict]:
         eng = self.engine
-        roles = [("Models, recipes and caches (home)", Path(eng.home)),
-                 ("Hugging Face downloads", eng.hf_hub()),
-                 ("Docker images", self.docker_root() or Path("/var/lib/docker")),
-                 ("Swapper downloads (GGUF files, llama.cpp)", eng.runtime_dir),
-                 ("Swapper's own data", eng.state_dir)]
+        if eng.windows_edition:
+            # no Docker on Windows, and the home folder only holds the Hugging Face cache (Parakeet v3)
+            roles = [("Swapper downloads (GGUF files, llama.cpp)", eng.runtime_dir),
+                     ("Hugging Face downloads", eng.hf_hub()),
+                     ("Swapper's own data", eng.state_dir)]
+        else:
+            roles = [("Models, recipes and caches (home)", Path(eng.home)),
+                     ("Hugging Face downloads", eng.hf_hub()),
+                     ("Docker images", self.docker_root() or Path("/var/lib/docker")),
+                     ("Swapper downloads (GGUF files, llama.cpp)", eng.runtime_dir),
+                     ("Swapper's own data", eng.state_dir)]
         groups: dict[int, dict] = {}
         for label, path in roles:
             real = nearest_existing(path)
@@ -546,7 +560,9 @@ class Storage:
         job.step("scan", "done")
 
         job.step("remove", "running")
-        if m["kind"] == "llamacpp" and m.get("unit"):
+        if m["kind"] == "llamacpp" and m.get("unit") and eng.llama_runner == "process":
+            eng.procs.stop(m["unit"], timeout=60)
+        elif m["kind"] == "llamacpp" and m.get("unit"):
             sh(["systemctl", "stop", m["unit"]], timeout=60)
             sh(["systemctl", "reset-failed", m["unit"]], timeout=10)
         if m.get("container") and eng.container_exists(m["container"]):

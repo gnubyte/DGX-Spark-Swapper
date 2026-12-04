@@ -66,6 +66,7 @@
             <div class="now-title" id="now-title">Checking…</div>
             <div class="muted small" id="now-sub"></div>
           </div>
+          <button class="btn ghost small win-only now-stop" id="btn-stop-model" hidden title="Stop the model and give the PC its GPU memory back">Stop it</button>
         </div>
 
         <div class="toolbar" id="models-toolbar" hidden>
@@ -148,7 +149,7 @@
             <button class="btn ghost small" id="btn-creds">Show</button>
           </div>
           <div id="creds" hidden></div>
-          <p class="muted small" id="creds-hint">Your OpenClaw token and model API key, read from the box itself. Setting up Vision or a coding tool? The <a href="#connect" data-goto="connect">Connect</a> tab walks you through it.</p>
+          <p class="muted small" id="creds-hint"><span class="linux-only">Your OpenClaw token and model API key, read from the box itself.</span><span class="win-only">The model API's address and key on this PC.</span> Setting up Vision or a coding tool? The <a href="#connect" data-goto="connect">Connect</a> tab walks you through it.</p>
         </section>
 
         <footer class="foot">
@@ -167,9 +168,9 @@
           <div class="health">
             <span id="h-gpu" class="muted" hidden></span>
             <span><i class="dot" id="h-nginx"></i><span id="h-nginx-label">HTTPS front :11443</span></span>
-            <span id="h-gw-wrap"><i class="dot" id="h-gw"></i>OpenClaw gateway</span>
+            <span id="h-gw-wrap" class="linux-only"><i class="dot" id="h-gw"></i>OpenClaw gateway</span>
             <a id="h-vision-wrap" class="health-link" target="_blank" rel="noopener" hidden><i class="dot" id="h-vision"></i><span id="h-vision-label">Vision Server</span></a>
-            <span id="h-oc" class="muted"></span>
+            <span id="h-oc" class="muted linux-only"></span>
           </div>
         </footer>
       </div>
@@ -255,7 +256,7 @@
             <h2>Your model API</h2>
             <button class="btn ghost small" id="btn-test">Test it</button>
           </div>
-          <p class="muted small">Any OpenAI-compatible app can use the model this box is serving. It's the same address and key whichever model you switch to; only the model ID changes.</p>
+          <p class="muted small"><span class="linux-only">Any OpenAI-compatible app can use the model this box is serving.</span><span class="win-only">Any OpenAI-compatible app on this PC can use the model it's serving: the API listens on 127.0.0.1, so it can't be reached from other computers.</span> It's the same address and key whichever model you switch to; only the model ID changes.</p>
           <div id="api-rows"></div>
           <p class="note slim" id="test-result" hidden></p>
         </section>
@@ -269,7 +270,7 @@
           <p class="muted small" id="vision-formerly">Your app says <strong>Connect DSH</strong>? That's this section: Vision was previously called DSH.</p>
           <ol class="howto">
             <li>In Vision, open the setup wizard (or <em>Settings ▸ AI Models ▸ Add</em>) and choose <strong>My Spark Swapper</strong>.</li>
-            <li>Create a connection code here, copy it, and paste it there. Vision sets up the model, model switching and this box's security certificate in one go.</li>
+            <li>Create a connection code here, copy it, and paste it there. Vision sets up the model<span class="linux-only">, model switching and this box's security certificate</span><span class="win-only"> and model switching</span> in one go.</li>
           </ol>
           <div class="row wrap">
             <input id="tok-label" maxlength="80" placeholder="Name it, e.g. Vision on my laptop" aria-label="Name for this connection">
@@ -291,12 +292,12 @@
 
         <section class="panel">
           <div class="panel-head"><h2>Use it from a coding tool</h2></div>
-          <p class="muted small">Pick your tool. Every snippet already has this box's address, key and current model filled in. Trust the certificate first (below) — then most tools need nothing else.</p>
+          <p class="muted small">Pick your tool. Every snippet already has <span class="linux-only">this box's</span><span class="win-only">this PC's</span> address, key and current model filled in.<span class="linux-only"> Trust the certificate first (below) — then most tools need nothing else.</span></p>
           <div class="pills" id="tool-pills" role="tablist" aria-label="Tools"></div>
           <div id="tool-body"></div>
         </section>
 
-        <section class="panel" id="trust">
+        <section class="panel linux-only" id="trust">
           <div class="panel-head"><h2>Trust this box's certificate</h2><a href="/cert.crt" download class="btn ghost small">Download the certificate</a></div>
           <p class="muted small">This page and the model API use a self-signed certificate. Apps refuse it until your computer trusts it. Check the fingerprint after downloading — it should match: <code id="fp" class="fp"></code></p>
           <ol class="aws">
@@ -312,7 +313,7 @@
 
       <!-- ── Provisioning tab ── -->
       <div id="pane-provision" hidden>
-        <p class="muted" style="margin-top:4px" id="prov-intro">Everything that's already on the box is detected for you; each button installs what's missing and just re-checks what isn't. Installs run as root and stream their log here. Models install from the <a href="#models" data-goto="models">Models</a> tab.</p>
+        <p class="muted" style="margin-top:4px" id="prov-intro">Everything that's already on <span class="linux-only">the box</span><span class="win-only">this PC</span> is detected for you; each button installs what's missing and just re-checks what isn't. <span class="linux-only">Installs run as root and stream their log here.</span><span class="win-only">Nothing here needs administrator rights: llama.cpp and the models go into your own AppData folder.</span> Models install from the <a href="#models" data-goto="models">Models</a> tab.</p>
         <div class="prov" id="prov"></div>
         <section class="panel" id="prov-job" hidden>
           <div class="panel-head">
@@ -326,7 +327,7 @@
             <pre id="prov-log" class="log"></pre>
           </details>
         </section>
-        <p class="muted small">Trusting the certificate on your computers and in AWS: see the <a href="#trust" data-goto="connect">Connect</a> tab.</p>
+        <p class="muted small linux-only">Trusting the certificate on your computers and in AWS: see the <a href="#trust" data-goto="connect">Connect</a> tab.</p>
       </div>
 
       <!-- ── Users tab (admin) ── -->
@@ -371,7 +372,7 @@
             <button class="btn ghost danger" id="btn-hf-token-clear" hidden>Remove</button>
           </div>
         </section>
-        <section class="panel">
+        <section class="panel linux-only">
           <div class="panel-head"><h2>NVIDIA NGC</h2></div>
           <p class="muted small">Needed for NVIDIA's speech models on the <a href="#voice" data-goto="voice">Voice</a> tab (Magpie TTS): they come from NVIDIA's registry, nvcr.io. Create a free key at org.ngc.nvidia.com/setup/api-keys with <em>NGC Catalog</em> access. It is kept on this box and sent only to NVIDIA (to download the container and its model).</p>
           <p id="ngc-key-status" class="small"></p>
@@ -382,8 +383,12 @@
           </div>
         </section>
         <section class="panel">
-          <div class="panel-head"><h2>This box</h2></div>
+          <div class="panel-head"><h2><span class="linux-only">This box</span><span class="win-only">This PC</span></h2></div>
           <div id="about"></div>
+          <div class="row win-only">
+            <button class="btn ghost danger" id="btn-quit">Quit Spark Swapper</button>
+            <span class="muted small">It runs in the background with no window. The model keeps serving; the Start menu brings the page back.</span>
+          </div>
         </section>
       </div>
     </main>

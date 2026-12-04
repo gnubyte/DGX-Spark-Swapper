@@ -20,6 +20,11 @@ How an update runs:
      for the page to answer, and puts the copy back if it doesn't.
   4. The restarted service reads update-result.json and shows how it went.
 Models keep serving throughout: only the web service restarts.
+
+The Windows edition updates from the release's SparkSwapper-<version>-win-x64.msi instead (same checksum and
+signature checks): a PowerShell script started outside this app stops it, installs the MSI over it (per user, so
+without administrator rights; Windows Installer puts the old version back if the install fails), starts it again and
+writes update-result.json. llama-server keeps serving throughout.
 """
 from __future__ import annotations
 
@@ -39,13 +44,71 @@ from pathlib import Path
 
 import fetch
 import hardware
-from engine import DEMO, ROOT, sh
+import winplat
+from engine import DEMO, ROOT, is_root, sh
 
 DEFAULT_REPO = "gnubyte/DGX-Spark-Swapper"
 SETTINGS = {"check": True, "auto_install": True, "hour": 3}
 SIGNERS = ROOT / "release-signers"
 SIG_NAMESPACE = "spark-swapper-release"
 STALE_AFTER = 1800   # a "running" update that hasn't reported back after 30 min failed
+# The Windows edition's install folder: the MSI puts SparkSwapper.exe (the embedded Python) next to swapper\
+WIN_INSTALL_DIR = ROOT.parent
+
+# Run detached by the Windows edition to update itself (see the module's docstring). Its values come as parameters,
+# so no path is ever pasted into the script's text.
+WIN_UPDATE_PS1 = r"""param(
+  [Parameter(Mandatory=$true)][string]$Msi,
+  [Parameter(Mandatory=$true)][string]$Exe,
+  [Parameter(Mandatory=$true)][string]$App,
+  [Parameter(Mandatory=$true)][string]$Result,
+  [Parameter(Mandatory=$true)][string]$MsiLog,
+  [int]$AppPid = 0,
+  [int]$Port = 8999,
+  [string]$From = '',
+  [string]$To = ''
+)
+# Spark Swapper's Windows update, started by the copy it replaces. It stops that copy, installs the new MSI over it
+# (per user, no administrator rights), starts Spark Swapper again and writes how it went to update-result.json.
+$ErrorActionPreference = 'Continue'
+function Write-Result([string]$State, [string]$Message) {
+  $finished = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000.0
+  $obj = [ordered]@{ state = $State; from = $From; to = $To; finished = $finished; message = $Message }
+  [IO.File]::WriteAllText($Result, ($obj | ConvertTo-Json -Compress))
+}
+Start-Sleep -Seconds 2
+if ($AppPid -gt 0) {
+  Stop-Process -Id $AppPid -Force -ErrorAction SilentlyContinue
+  Wait-Process -Id $AppPid -Timeout 30 -ErrorAction SilentlyContinue
+}
+$msiexec = Join-Path $env:SystemRoot 'System32\msiexec.exe'
+$msiArgs = @('/i', ('"{0}"' -f $Msi), '/qn', '/norestart', '/l*v', ('"{0}"' -f $MsiLog), 'SPARKSWAPPER_UPDATE=1')
+$state = 'ok'; $message = ''
+try {
+  $p = Start-Process -FilePath $msiexec -ArgumentList $msiArgs -Wait -PassThru -WindowStyle Hidden
+  if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) {
+    $state = 'failed'; $message = "The Windows installer ended with code $($p.ExitCode); $From is still installed. Its log: $MsiLog"
+  }
+} catch {
+  $state = 'failed'; $message = "The Windows installer didn't run: $($_.Exception.Message)"
+}
+Start-Process -FilePath $Exe -ArgumentList @('-B', '-X', 'utf8', ('"{0}"' -f $App)) -WindowStyle Hidden
+if ($state -eq 'ok') {
+  $up = $false
+  for ($i = 0; $i -lt 60 -and -not $up; $i++) {
+    Start-Sleep -Seconds 2
+    try {
+      $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 -Uri "http://127.0.0.1:$Port/api/session"
+      $up = ($r.StatusCode -eq 200)
+    } catch { }
+  }
+  if (-not $up) {
+    $state = 'failed'
+    $message = "$To was installed, but its page didn't answer within 2 minutes. Start Spark Swapper from the Start menu."
+  }
+}
+Write-Result $state $message
+"""
 
 
 def verify_signature(archive: Path, signature: Path, signers: Path = SIGNERS) -> tuple[bool, str]:
@@ -133,14 +196,27 @@ class Updater:
             return cur
         self.engine.update_state("updates", put)
 
+    def package_name(self, ver: str) -> str:
+        """The release asset this edition installs."""
+        if self.engine.windows_edition:
+            return f"SparkSwapper-{ver}-win-x64.msi"
+        return f"spark-swapper-{ver}.tar.gz"
+
     def can_install(self) -> tuple[bool, str]:
         if DEMO:
+            return True, ""
+        if self.engine.windows_edition:
+            if not winplat.ON_WINDOWS:
+                return False, "The Windows edition installs its updates on Windows only."
+            if not (WIN_INSTALL_DIR / "SparkSwapper.exe").is_file():
+                return False, (f"This copy runs from {ROOT}, not from the Spark Swapper installer's folder: update it "
+                               "by installing the new SparkSwapper-<version>-win-x64.msi from GitHub.")
             return True, ""
         if hardware.in_container():
             return False, "Spark Swapper runs in a container here: update it by pulling a newer image (pull-docker.sh)."
         if ROOT != self.app_dir.resolve():
             return False, f"This copy runs from {ROOT}, not the installed service in {self.app_dir}."
-        if os.geteuid() != 0:
+        if not is_root():
             return False, "Updating needs the service to run as root."
         if not shutil.which("systemd-run"):
             return False, "systemd-run isn't available."
@@ -247,9 +323,9 @@ class Updater:
         tag = rel.get("tag_name") or ""
         ver = tag.lstrip("vV")
         assets = {a["name"]: a for a in rel.get("assets") or []}
-        tarball = assets.get(f"spark-swapper-{ver}.tar.gz")
+        tarball = assets.get(self.package_name(ver))
         sums = assets.get("SHA256SUMS")
-        sig = assets.get(f"spark-swapper-{ver}.tar.gz.sig")
+        sig = assets.get(f"{self.package_name(ver)}.sig")
 
         def put(c):
             c = dict(c or {})
@@ -284,7 +360,7 @@ class Updater:
                 raise RuntimeError("Spark Swapper is already up to date.")
             if not DEMO and not st.get("asset"):
                 raise RuntimeError(f"Release {st.get('latest')} has no installable package "
-                                   f"(spark-swapper-{st.get('latest')}.tar.gz).")
+                                   f"({self.package_name(st.get('latest') or '?')}).")
             self.busy = True
         threading.Thread(target=self._install, args=(st,), daemon=True).start()
 
@@ -292,13 +368,13 @@ class Updater:
         ver = st["latest"]
         try:
             if DEMO:
-                for line in (f"Downloading spark-swapper-{ver}.tar.gz…", "Checksum OK.",
+                for line in (f"Downloading {self.package_name(ver)}…", "Checksum OK.",
                              "Demo mode: nothing is installed."):
                     self.say(line)
                     time.sleep(1)
                 return
             asset = st["asset"]
-            name = f"spark-swapper-{ver}.tar.gz"
+            name = self.package_name(ver)
             sha = None
             if asset.get("sums"):
                 with urllib.request.urlopen(fetch._request(asset["sums"]), timeout=30) as r:
@@ -324,6 +400,9 @@ class Updater:
                 if not ok:
                     raise fetch.FetchError(f"The release's signature didn't check out: {detail[-300:]}")
                 self.say("Signature OK.")
+            if self.engine.windows_edition:
+                self._install_msi(archive, ver)
+                return
             # A fresh directory per attempt: an earlier installer may still be reading the last one.
             updates = self.engine.state_dir / "updates"
             staging = updates / f"{ver}-{int(time.time())}"
@@ -359,3 +438,29 @@ class Updater:
                                                     "finished": time.time(), "message": str(e)}))
         finally:
             self.busy = False
+
+    def _install_msi(self, msi: Path, ver: str):
+        """Hand the checked MSI to WIN_UPDATE_PS1, started detached (no window, out of this app's job) so it outlives
+        this process: it stops it first."""
+        state = self.engine.state_dir
+        for old in list(msi.parent.glob("SparkSwapper-*-win-x64.msi")) + list(msi.parent.glob("update-*.ps1")):
+            if old != msi:
+                old.unlink(missing_ok=True)      # an earlier update's
+        script = msi.with_name(f"update-{ver}.ps1")
+        # with a byte-order mark: Windows PowerShell reads a script without one in the ANSI code page
+        script.write_text(WIN_UPDATE_PS1, encoding="utf-8-sig")
+        self.result_file.write_text(json.dumps({"state": "running", "from": self.engine.version, "to": ver,
+                                                "started": time.time()}))
+        self.say("Handing over to the Windows installer. The page restarts in a minute; models keep serving.")
+        powershell = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "WindowsPowerShell" / "v1.0" \
+            / "powershell.exe"
+        argv = [str(powershell), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                "-WindowStyle", "Hidden", "-File", str(script),
+                "-Msi", str(msi), "-Exe", str(WIN_INSTALL_DIR / "SparkSwapper.exe"), "-App", str(ROOT / "app.py"),
+                "-Result", str(self.result_file), "-MsiLog", str(state / "update-msi.log"),
+                "-AppPid", str(os.getpid()), "-Port", os.environ.get("SWAPPER_PORT", "8999"),
+                "-From", self.engine.version, "-To", ver]
+        try:
+            winplat.spawn_detached(argv, state / "logs" / "update-script.log", cwd=str(state))
+        except OSError as e:
+            raise fetch.FetchError(f"Couldn't start the Windows installer: {e}") from e

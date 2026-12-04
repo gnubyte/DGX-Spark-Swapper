@@ -87,7 +87,10 @@ const fmtBytes = (n) => {
 };
 
 let me = null;        // {username, role}
-let session = {};     // version, platform, platform_label, hostname, demo
+let session = {};     // version, edition, platform, platform_label, hostname, demo
+// The Windows edition (a Strix Halo PC): the page and the model API are this PC's own, on 127.0.0.1
+const isWin = () => session.edition === "windows";
+const apiPort = () => (status && status.front && status.front.port) || 8888;
 let isDemo = false;
 let activeTab = "models";
 
@@ -100,6 +103,7 @@ async function boot() {
   try { s = await api("/api/session"); } catch (e) { return showGateError(e.message); }
   session = s;
   isDemo = !!s.demo;
+  document.body.classList.toggle("win", isWin());
   if (s.user) { me = { username: s.user, role: s.role }; return showDash(); }
   setupMode = s.setup_needed;
   $("gate").hidden = false;
@@ -156,7 +160,7 @@ function showDash() {
   $("who").textContent = `${me.username}${admin ? " · admin" : ""}`;
   $("tab-users").hidden = !admin;
   $("tab-settings").hidden = !admin;
-  $("plat").textContent = session.platform_label || "";
+  $("plat").textContent = `${session.platform_label || ""}${isWin() ? " · Windows" : ""}`;
   $("ver").textContent = `Spark Swapper ${session.version || ""}${session.hostname ? ` · ${session.hostname}` : ""}`;
   const wanted = sectionId((location.hash || "").slice(1));
   if (SECTION_TABS.has(wanted)) switchTab(SECTION_TABS.get(wanted), wanted);
@@ -313,6 +317,8 @@ function render() {
     $("now-title").textContent = "No model is running";
     $("now-sub").textContent = models.some((m) => m.installed) ? "Pick one below to start it." : "Install a model below to get started.";
   }
+  // the Windows edition can stop the model outright, to give the PC its GPU memory back
+  $("btn-stop-model").hidden = !(isWin() && !running && (s.active || s.loading));
 
   const cards = $("cards");
   cards.replaceChildren();
@@ -349,7 +355,9 @@ function render() {
   $("mem-text").textContent = `${(mem.total - mem.available).toFixed(0)} / ${mem.total.toFixed(0)} GiB`;
   const front = s.front || { up: s.nginx, enforces_key: false };
   $("h-nginx").className = `dot ${front.up ? (front.enforces_key ? "ok" : "warn") : "bad"}`;
-  $("h-nginx-label").textContent = front.up && !front.enforces_key ? "HTTPS front :11443 (doesn't check the key)" : "HTTPS front :11443";
+  $("h-nginx-label").textContent = isWin()
+    ? `Model API 127.0.0.1:${front.port || 8888}${front.up ? "" : " (no model serving)"}`
+    : front.up && !front.enforces_key ? "HTTPS front :11443 (doesn't check the key)" : "HTTPS front :11443";
   $("h-gw").className = `dot ${s.gateway ? "ok" : "bad"}`;
   // A box whose OpenClaw was replaced by Vision Server shows Vision Server instead of the gateway.
   const retired = s.openclaw_in_use === false;
@@ -871,7 +879,9 @@ async function confirmSwap(m) {
     ? ` It starts${build ? ` as ${build.label}` : ""} with a ${fmtCtx(m.context)} window${opts.length ? `, ${opts.map(lc1).join(", ")}` : ""} (Options… on its card changes that).` : "";
   const ok = await ask(`Switch to ${m.title}?`,
     (cur ? `${cur} will stop, then ` : "") +
-    `${m.title} loads (${m.eta || "a few minutes"}).${withOpts} OpenClaw is repointed automatically, and the API at :11443 keeps the same address and key. ` +
+    `${m.title} loads (${m.eta || "a few minutes"}).${withOpts} ` +
+    (isWin() ? `The API at http://127.0.0.1:${apiPort()}/v1 keeps the same address and key. `
+      : "OpenClaw is repointed automatically, and the API at :11443 keeps the same address and key. ") +
     "If the new model fails to start, the previous one is brought back.", "Switch");
   if (!ok) return;
   try {
@@ -1319,7 +1329,7 @@ async function deleteModel(m) {
   $("del-title").textContent = `${files || plan.installed ? "Delete" : "Remove"} ${plan.title}?`;
   $("del-blockers").replaceChildren(...plan.blockers.map((b) => el("p", "note bad slim", b)));
   $("del-intro").textContent = files
-    ? `This takes it off the box and frees about ${fmtBytes(plan.bytes)}. Its measured speed is forgotten${plan.custom ? ", it leaves the list of models," : ""} and its entry in OpenClaw's config is tidied. You can install it again later.`
+    ? `This takes it off the ${isWin() ? "PC" : "box"} and frees about ${fmtBytes(plan.bytes)}. Its measured speed is forgotten${plan.custom ? ", it leaves the list of models," : ""}${isWin() ? "" : " and its entry in OpenClaw's config is tidied"}. You can install it again later.`
     : plan.custom ? "Nothing is downloaded for it; it only leaves the list of models." : "None of its files are on the disk, so there's nothing to free.";
   listInto($("del-remove"), "Will be removed", plan.remove, false);
   listInto($("del-keep"), "Stays, because another installed model uses it", plan.keep, true);
@@ -1569,11 +1579,14 @@ function renderApiRows(info) {
   const weak = info.api_key === "vllm-local";
   const warn = el("p", "note slim warn");
   warn.hidden = !weak;
-  warn.textContent = "This box uses the default API key, vllm-local, which anyone can guess. Set your own \"api_key\" in " +
-    "/etc/spark-swapper/models.json, restart Spark Swapper (sudo systemctl restart spark-swapper), run Provisioning ▸ " +
-    "HTTPS front again, then switch models once.";
+  warn.textContent = isWin()
+    ? "This PC uses the default API key, vllm-local, which any web page you open could use. Set your own \"api_key\" in " +
+      "%LOCALAPPDATA%\\Spark Swapper\\config\\models.json, quit Spark Swapper (Settings tab) and start it again, then switch models once."
+    : "This box uses the default API key, vllm-local, which anyone can guess. Set your own \"api_key\" in " +
+      "/etc/spark-swapper/models.json, restart Spark Swapper (sudo systemctl restart spark-swapper), run Provisioning ▸ " +
+      "HTTPS front again, then switch models once.";
   $("api-rows").replaceChildren(warn,
-    credRow("Base URL", info.api_base, { src: "OpenAI-compatible · HTTPS with this box's certificate" }),
+    credRow("Base URL", info.api_base, { src: isWin() ? "OpenAI-compatible · this PC only (127.0.0.1), plain HTTP: no certificate to trust" : "OpenAI-compatible · HTTPS with this box's certificate" }),
     credRow("API key", info.api_key, { src: "Required on every request (Authorization: Bearer …)" }),
     credRow("Model ID", info.model || "", { src: info.model ? `Serving now${info.context ? ` · ${fmtCtx(info.context)} context` : ""} — it changes when you switch models` : "No model is serving right now" }),
   );
@@ -1589,10 +1602,12 @@ $("btn-test").addEventListener("click", async () => {
     const parts = [];
     if (r.with_key === 200) parts.push(`✓ With the key it answers${r.models.length ? ` (${r.models.join(", ")})` : ""}.`);
     else if (r.with_key === 502 || r.with_key === 503) parts.push("The front answers, but no model is serving right now.");
-    else if (r.with_key == null) parts.push(`✗ Nothing answers on :${r.port}. Set up the HTTPS front on the Provisioning tab.`);
+    else if (r.with_key == null) parts.push(r.local ? `✗ Nothing answers on 127.0.0.1:${r.port}: no model is serving. Switch to one on the Models tab.`
+      : `✗ Nothing answers on :${r.port}. Set up the HTTPS front on the Provisioning tab.`);
     else parts.push(`✗ With the key it answered ${r.with_key}.`);
     if (r.without_key === 401) parts.push("✓ Without the key it's refused, as it should be.");
-    else if (r.without_key != null) parts.push(`⚠ Without the key it answered ${r.without_key} — anyone on your network can use it. Run Provisioning ▸ HTTPS front.`);
+    else if (r.without_key != null) parts.push(r.local ? `⚠ Without the key it answered ${r.without_key} — any program on this PC can use it. Switch models once so it starts with the key.`
+      : `⚠ Without the key it answered ${r.without_key} — anyone on your network can use it. Run Provisioning ▸ HTTPS front.`);
     box.className = `note slim${parts.some((p) => p.startsWith("✗") || p.startsWith("⚠")) ? " warn" : ""}`;
     box.textContent = parts.join(" ");
   } catch (e) { box.className = "note slim bad"; box.textContent = e.message; }
@@ -1656,29 +1671,38 @@ const TOOLS = [
     rich("p", "Most tools ask for the same three things. Paste these where the tool asks for an **OpenAI-compatible** provider:"),
     snip(`Base URL:  ${v.base}\nAPI key:   ${v.key}\nModel:     ${v.model}`),
     rich("p", "Tools that read the standard environment variables pick them up from your shell:"),
-    snip(`export OPENAI_BASE_URL="${v.base}"\nexport OPENAI_API_KEY="${v.key}"\nexport OPENAI_MODEL="${v.model}"`, "macOS / Linux"),
+    ...(v.win ? [] : [snip(`export OPENAI_BASE_URL="${v.base}"\nexport OPENAI_API_KEY="${v.key}"\nexport OPENAI_MODEL="${v.model}"`, "macOS / Linux")]),
     snip(`setx OPENAI_BASE_URL "${v.base}"\nsetx OPENAI_API_KEY "${v.key}"\nsetx OPENAI_MODEL "${v.model}"`, "Windows (new terminals pick these up)"),
   ] },
   { key: "vision", label: "Vision", build: () => [
-    rich("p", "Vision for Mac and Vision for Windows connect with a **connection code** — no copying of addresses or keys, and they can switch models on this box for you."),
+    rich("p", v.win ? "Vision Server on this PC connects with a **connection code** — no copying of addresses or keys, and it can switch models for you."
+      : "Vision for Mac and Vision for Windows connect with a **connection code** — no copying of addresses or keys, and they can switch models on this box for you."),
     (() => { const p = el("p"); const a = el("a", "", "Create a connection code ↑"); a.href = "#vision"; a.dataset.goto = "connect"; p.append(a); return p; })(),
   ] },
-  { key: "curl", label: "curl", build: (v) => [
+  { key: "curl", label: "curl", build: (v) => v.win ? [
+    snip(`$body = @{ model = "${v.model}"; messages = @(@{ role = "user"; content = "Hello!" }) } | ConvertTo-Json -Depth 5\n` +
+      `Invoke-RestMethod -Method Post -Uri "${v.base}/chat/completions" -ContentType "application/json" \`\n` +
+      `  -Headers @{ Authorization = "Bearer ${v.key}" } -Body $body`, "PowerShell"),
+    snip(`curl.exe ${v.base}/models -H "Authorization: Bearer ${v.key}"`, "curl.exe (in Windows since Windows 10)"),
+  ] : [
     snip(`curl --cacert spark-swapper.crt ${v.base}/chat/completions \\\n  -H "Authorization: Bearer ${v.key}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model": "${v.model}", "messages": [{"role": "user", "content": "Hello!"}]}'`),
     rich("p", "Download the certificate first (button at the bottom of this page), or leave out `--cacert` once your computer trusts it."),
   ] },
-  { key: "python", label: "Python", build: (v) => [
+  { key: "python", label: "Python", build: (v) => v.win ? [
+    snip("pip install openai", "Install"),
+    snip(`from openai import OpenAI\n\nclient = OpenAI(base_url="${v.base}", api_key="${v.key}")\nreply = client.chat.completions.create(\n    model="${v.model}",\n    messages=[{"role": "user", "content": "Hello!"}],\n)\nprint(reply.choices[0].message.content)`),
+  ] : [
     snip("pip install openai httpx", "Install"),
     snip(`import httpx\nfrom openai import OpenAI\n\nclient = OpenAI(\n    base_url="${v.base}",\n    api_key="${v.key}",\n    http_client=httpx.Client(verify="spark-swapper.crt"),  # this box's certificate\n)\nreply = client.chat.completions.create(\n    model="${v.model}",\n    messages=[{"role": "user", "content": "Hello!"}],\n)\nprint(reply.choices[0].message.content)`),
   ] },
   { key: "node", label: "JavaScript", build: (v) => [
     snip("npm install openai", "Install"),
     snip(`import OpenAI from "openai";\n\nconst client = new OpenAI({\n  baseURL: "${v.base}",\n  apiKey: "${v.key}",\n});\nconst reply = await client.chat.completions.create({\n  model: "${v.model}",\n  messages: [{ role: "user", content: "Hello!" }],\n});\nconsole.log(reply.choices[0].message.content);`, "app.mjs"),
-    snip("NODE_EXTRA_CA_CERTS=./spark-swapper.crt node app.mjs", "Run it (Node keeps its own certificate list)"),
+    v.win ? snip("node app.mjs", "Run it") : snip("NODE_EXTRA_CA_CERTS=./spark-swapper.crt node app.mjs", "Run it (Node keeps its own certificate list)"),
   ] },
   { key: "continue", label: "Continue", build: (v) => [
     rich("p", "In VS Code or JetBrains, open Continue's **config.yaml** (the gear icon ▸ Open configuration file) and add:"),
-    snip(`models:\n  - name: ${v.model} on ${v.boxName}\n    provider: openai\n    model: ${v.model}\n    apiBase: ${v.base}\n    apiKey: ${v.key}\n    roles: [chat, edit, apply]\n    requestOptions:\n      caBundlePath: /path/to/spark-swapper.crt`),
+    snip(`models:\n  - name: ${v.model} on ${v.boxName}\n    provider: openai\n    model: ${v.model}\n    apiBase: ${v.base}\n    apiKey: ${v.key}\n    roles: [chat, edit, apply]${v.win ? "" : "\n    requestOptions:\n      caBundlePath: /path/to/spark-swapper.crt"}`),
   ] },
   { key: "cline", label: "Cline · Roo · Kilo", build: (v) => [
     steps([
@@ -1688,11 +1712,12 @@ const TOOLS = [
       `API Key: \`${v.key}\``,
       `Model ID: \`${v.model}\``,
       v.context ? `Context window: \`${v.context}\`` : "Context window: the model's, from the Models tab.",
-      "Trust this box's certificate on your computer (below) — VS Code extensions use the system's trusted certificates.",
+      ...(v.win ? [] : ["Trust this box's certificate on your computer (below) — VS Code extensions use the system's trusted certificates."]),
     ]),
   ] },
   { key: "aider", label: "Aider", build: (v) => [
-    snip(`export SSL_CERT_FILE="$HOME/spark-swapper.crt"   # or trust it system-wide\naider --openai-api-base ${v.base} \\\n      --openai-api-key ${v.key} \\\n      --model openai/${v.model}`),
+    v.win ? snip(`aider --openai-api-base ${v.base} --openai-api-key ${v.key} --model openai/${v.model}`)
+      : snip(`export SSL_CERT_FILE="$HOME/spark-swapper.crt"   # or trust it system-wide\naider --openai-api-base ${v.base} \\\n      --openai-api-key ${v.key} \\\n      --model openai/${v.model}`),
   ] },
   { key: "opencode", label: "OpenCode", build: (v) => [
     rich("p", "Add a provider to **opencode.json** (in your project or `~/.config/opencode/`):"),
@@ -1701,22 +1726,25 @@ const TOOLS = [
       provider: { spark: { npm: "@ai-sdk/openai-compatible", name: v.boxName, options: { baseURL: v.base, apiKey: v.key },
         models: { [v.model]: { name: v.model } } } },
     }, null, 2)),
-    snip(`export NODE_EXTRA_CA_CERTS="$HOME/spark-swapper.crt"\nopencode`, "Then start it and pick the model with /models"),
+    v.win ? snip("opencode", "Then start it and pick the model with /models")
+      : snip(`export NODE_EXTRA_CA_CERTS="$HOME/spark-swapper.crt"\nopencode`, "Then start it and pick the model with /models"),
   ] },
   { key: "qwen", label: "Qwen Code", build: (v) => [
-    snip(`export OPENAI_BASE_URL="${v.base}"\nexport OPENAI_API_KEY="${v.key}"\nexport OPENAI_MODEL="${v.model}"\nexport NODE_EXTRA_CA_CERTS="$HOME/spark-swapper.crt"\nqwen`),
+    v.win ? snip(`$env:OPENAI_BASE_URL = "${v.base}"\n$env:OPENAI_API_KEY = "${v.key}"\n$env:OPENAI_MODEL = "${v.model}"\nqwen`, "PowerShell")
+      : snip(`export OPENAI_BASE_URL="${v.base}"\nexport OPENAI_API_KEY="${v.key}"\nexport OPENAI_MODEL="${v.model}"\nexport NODE_EXTRA_CA_CERTS="$HOME/spark-swapper.crt"\nqwen`),
   ] },
   { key: "claude", label: "Claude Code", build: (v) => v.anthropic ? [
     rich("p", `The model serving now also speaks the Anthropic Messages API, so Claude Code can use it:`),
-    snip(`export ANTHROPIC_BASE_URL="${v.base.replace(/\/v1$/, "")}"\nexport ANTHROPIC_AUTH_TOKEN="${v.key}"\nexport ANTHROPIC_MODEL="${v.model}"\nexport NODE_EXTRA_CA_CERTS="$HOME/spark-swapper.crt"\nclaude`),
+    v.win ? snip(`$env:ANTHROPIC_BASE_URL = "${v.base.replace(/\/v1$/, "")}"\n$env:ANTHROPIC_AUTH_TOKEN = "${v.key}"\n$env:ANTHROPIC_MODEL = "${v.model}"\nclaude`, "PowerShell")
+      : snip(`export ANTHROPIC_BASE_URL="${v.base.replace(/\/v1$/, "")}"\nexport ANTHROPIC_AUTH_TOKEN="${v.key}"\nexport ANTHROPIC_MODEL="${v.model}"\nexport NODE_EXTRA_CA_CERTS="$HOME/spark-swapper.crt"\nclaude`),
     rich("p", `This works only while a model that speaks that API is serving (${v.anthropicModels.map((t) => `**${t}**`).join(" or ") || "see the Models tab"}). With other models, use an OpenAI-compatible tool.`),
   ] : [
     rich("p", `Claude Code speaks the Anthropic Messages API. Of the models here, ${v.anthropicModels.map((t) => `**${t}**`).join(" and ") || "none"} serve${v.anthropicModels.length === 1 ? "s" : ""} it — switch to ${v.anthropicModels.length === 1 ? "it" : "one of them"} on the Models tab and this shows the settings.`),
   ] },
   { key: "images", label: "Images", build: (v) => v.inputs.includes("images") ? [
     rich("p", `**${v.title}** reads ${lc1(inputsLabel(v.inputs))}. Send a picture as an \`image_url\` part with a base64 \`data:\` URL — every model here takes that, while some refuse links to public images:`),
-    snip(`import base64\nimport httpx\nfrom openai import OpenAI\n\nclient = OpenAI(\n    base_url="${v.base}",\n    api_key="${v.key}",\n    http_client=httpx.Client(verify="spark-swapper.crt"),\n)\nwith open("photo.jpg", "rb") as f:\n    image = base64.b64encode(f.read()).decode()\nreply = client.chat.completions.create(\n    model="${v.model}",\n    messages=[{"role": "user", "content": [\n        {"type": "text", "text": "What's in this picture?"},\n        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{image}"}},\n    ]}],\n)\nprint(reply.choices[0].message.content)`, "Python"),
-    snip(`printf '{"model": "${v.model}", "messages": [{"role": "user", "content": [{"type": "text", "text": "What is in this picture?"}, {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,%s"}}]}]}' "$(base64 < photo.jpg | tr -d '\\n')" > body.json\ncurl --cacert spark-swapper.crt ${v.base}/chat/completions \\\n  -H "Authorization: Bearer ${v.key}" -H "Content-Type: application/json" --data @body.json`, "curl (macOS / Linux) — the image goes through a file, since a big one is too long for a command line"),
+    snip(`import base64\n${v.win ? "" : "import httpx\n"}from openai import OpenAI\n\nclient = OpenAI(\n    base_url="${v.base}",\n    api_key="${v.key}",\n${v.win ? "" : "    http_client=httpx.Client(verify=\"spark-swapper.crt\"),\n"})\nwith open("photo.jpg", "rb") as f:\n    image = base64.b64encode(f.read()).decode()\nreply = client.chat.completions.create(\n    model="${v.model}",\n    messages=[{"role": "user", "content": [\n        {"type": "text", "text": "What's in this picture?"},\n        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{image}"}},\n    ]}],\n)\nprint(reply.choices[0].message.content)`, "Python"),
+    ...(v.win ? [] : [snip(`printf '{"model": "${v.model}", "messages": [{"role": "user", "content": [{"type": "text", "text": "What is in this picture?"}, {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,%s"}}]}]}' "$(base64 < photo.jpg | tr -d '\\n')" > body.json\ncurl --cacert spark-swapper.crt ${v.base}/chat/completions \\\n  -H "Authorization: Bearer ${v.key}" -H "Content-Type: application/json" --data @body.json`, "curl (macOS / Linux) — the image goes through a file, since a big one is too long for a command line")]),
     ...(v.inputs.includes("PDFs") ? [rich("p", "PDFs go in the same way, as an `image_url` with a `data:application/pdf;base64,…` URL (up to 16 pages; the pages count as images).")] : []),
     ...(v.inputs.includes("video") ? [rich("p", "Video: a `video_url` part with a `data:video/mp4;base64,…` URL. Frames count against the same image budget, so keep clips short.")] : []),
   ] : [
@@ -1735,12 +1763,12 @@ function renderTools() {
   if (!info) return;
   const v = {
     base: info.api_base, key: info.api_key, model: info.model || "<model id>", context: info.context,
-    boxName: info.name || "Spark", anthropic: !!info.anthropic_api, title: info.title || "",
+    boxName: info.name || "Spark", anthropic: !!info.anthropic_api, title: info.title || "", win: isWin(),
     inputs: info.inputs || [], anthropicModels: info.anthropic_models || [], visionModels: info.vision_models || [],
   };
   const pills = $("tool-pills");
   pills.replaceChildren();
-  for (const t of TOOLS) {
+  for (const t of TOOLS.filter((x) => !(v.win && x.key === "openclaw"))) {
     const b = el("button", `pill${t.key === toolKey ? " on" : ""}`, t.label);
     b.setAttribute("role", "tab");
     b.setAttribute("aria-selected", t.key === toolKey ? "true" : "false");
@@ -1762,6 +1790,12 @@ const CONFIRM = {
   vulkan: "Installs Mesa's Vulkan driver (RADV), the Vulkan loader and vulkaninfo from Ubuntu's packages.",
   llamacpp: "Downloads the latest llama.cpp Vulkan build from Unsloth's GitHub releases, checks its SHA-256 and installs it under /var/lib/spark-swapper. Running models switch to it the next time they start.",
   gpumem: "Adds ttm.pages_limit to the kernel's boot settings (GRUB) so the GPU may map up to ~108 GiB of the 128 GB. The original file is kept as /etc/default/grub.spark-swapper.bak. It takes effect after you reboot the box.",
+};
+// the Windows edition's: nothing is installed system-wide, and the GPU's memory is set in AMD's own app
+const CONFIRM_WIN = {
+  vulkan: "Checks for the Vulkan driver that comes with AMD Software: Adrenalin Edition. If it's missing, it tells you where to get the driver: Windows drivers are installed by AMD's installer, not from here.",
+  llamacpp: "Downloads the latest llama.cpp Vulkan build for Windows from Unsloth's GitHub releases, checks its SHA-256 and unpacks it into your AppData folder. Running models switch to it the next time they start.",
+  gpumem: "Checks how much memory the GPU may use. On a Strix Halo that's set in AMD Software: Adrenalin Edition (Performance ▸ Tuning ▸ Variable Graphics Memory) and takes effect after a restart; this says what to choose.",
 };
 
 let provTimer = null;
@@ -1798,7 +1832,10 @@ function renderProv(rep, job) {
     left.append(chip);
     if (st.detail) left.append(el("div", "muted small", st.detail));
     row.append(left);
-    const btn = el("button", "btn " + (present ? "ghost" : "primary"), present ? (key === "llamacpp" ? "Update" : "Re-run / verify") : "Install");
+    // on Windows the driver and the GPU's memory are AMD's to set: those two only check, and say what to do
+    const checkOnly = isWin() && (key === "vulkan" || key === "gpumem");
+    const btn = el("button", "btn " + (present ? "ghost" : "primary"),
+      checkOnly ? (present ? "Check again" : "Check") : present ? (key === "llamacpp" ? "Update" : "Re-run / verify") : "Install");
     btn.disabled = running || me.role !== "admin";
     if (me.role !== "admin") btn.title = "Only an admin can run provisioning.";
     btn.addEventListener("click", () => startInstall(key, st));
@@ -1809,8 +1846,10 @@ function renderProv(rep, job) {
 }
 
 async function startInstall(key, st) {
-  const ok = await ask(`${st.present ? "Re-run" : "Install"}: ${st.label || key}?`,
-    CONFIRM[key] || "Runs the install steps and streams the log here.", key === "gpumem" ? "Change the boot setting" : "Go");
+  const win = isWin() && CONFIRM_WIN[key];
+  const ok = await ask(`${win && key !== "llamacpp" ? "Check" : st.present ? "Re-run" : "Install"}: ${st.label || key}?`,
+    (win ? CONFIRM_WIN[key] : CONFIRM[key]) || "Runs the install steps and streams the log here.",
+    key === "gpumem" && !win ? "Change the boot setting" : "Go");
   if (!ok) return;
   try {
     await api("/api/install", { action: key });
@@ -1906,6 +1945,7 @@ function renderUpdates(u) {
 function renderAbout() {
   const rows = [
     ["Hardware", session.platform_label || session.platform || "?"],
+    ...(isWin() ? [["Edition", "Windows (this PC only, on 127.0.0.1)"]] : []),
     ["Host name", session.hostname || "?"],
     ["Version", session.version || "?"],
     ["Models offered", status ? `${Object.keys(status.models).length} (for this hardware)` : "—"],
@@ -2036,6 +2076,39 @@ async function confirmRemove(u) {
   } catch (e) { toast(e.message); }
 }
 
+/* ───────────── the Windows edition: stop the model, quit ───────────── */
+
+$("btn-stop-model").addEventListener("click", async () => {
+  const key = status && (status.active || status.loading);
+  const m = key && status.models[key];
+  if (!m) return;
+  const ok = await ask(`Stop ${m.title}?`,
+    "The PC gets its GPU memory back, and apps using the model API lose it until you switch to a model again. " +
+    "It stays stopped: Spark Swapper won't start it again on its own.", "Stop it");
+  if (!ok) return;
+  const btn = $("btn-stop-model");
+  btn.disabled = true;
+  try {
+    const r = await api("/api/stop", {});
+    toast(`${r.stopped} stopped.`);
+  } catch (e) { toast(e.message); }
+  btn.disabled = false;
+  poll();
+});
+
+$("btn-quit").addEventListener("click", async () => {
+  const ok = await ask("Quit Spark Swapper?",
+    "This page stops answering until you start Spark Swapper again from the Start menu (it also starts when you sign in " +
+    "to Windows). The model keeps serving: stop it on the Models tab first to give the PC its GPU memory back.", "Quit");
+  if (!ok) return;
+  try {
+    await api("/api/quit", {});
+    stopPoll();
+    document.body.replaceChildren(Object.assign(el("p", "note", "Spark Swapper has quit. Start it again from the Start menu."),
+      { style: "max-width:520px;margin:15vh auto" }));
+  } catch (e) { toast(e.message); }
+});
+
 /* ───────────── credentials ───────────── */
 
 $("btn-creds").addEventListener("click", async () => {
@@ -2047,14 +2120,18 @@ $("btn-creds").addEventListener("click", async () => {
   }
   try {
     const c = await api("/api/credentials");
+    const win = !!c.windows;
     box.replaceChildren(
-      credRow("OpenClaw token", c.openclaw.token, { src: "gateway.auth.token in ~/.openclaw/openclaw.json" }),
-      ...(c.openclaw.password ? [credRow("OpenClaw password", c.openclaw.password)] : []),
-      credRow("OpenClaw dashboard", c.openclaw.dashboard_url, { link: true, src: "Signs you straight in with the token" }),
+      ...(win ? [] : [
+        credRow("OpenClaw token", c.openclaw.token, { src: "gateway.auth.token in ~/.openclaw/openclaw.json" }),
+        ...(c.openclaw.password ? [credRow("OpenClaw password", c.openclaw.password)] : []),
+        credRow("OpenClaw dashboard", c.openclaw.dashboard_url, { link: true, src: "Signs you straight in with the token" }),
+      ]),
       credRow("Model API key", c.api.key, {
-        src: c.api.found_in.length ? `Same key in: ${c.api.found_in.join(", ")}` : "Required by the HTTPS front on :11443",
+        src: win ? "Required on every request (Authorization: Bearer …)"
+          : c.api.found_in.length ? `Same key in: ${c.api.found_in.join(", ")}` : "Required by the HTTPS front on :11443",
       }),
-      credRow("API base URL", c.api.base_url, { src: "OpenAI-compatible · self-signed TLS via nginx" }),
+      credRow("API base URL", c.api.base_url, { src: win ? "OpenAI-compatible · this PC only (127.0.0.1)" : "OpenAI-compatible · self-signed TLS via nginx" }),
       credRow("Model ID", c.api.model || "(no model running)"),
       ...Object.entries(c.api.other_keys || {}).map(([k, files]) =>
         credRow("Other key seen", k, { src: `in ${files.join(", ")}` })),

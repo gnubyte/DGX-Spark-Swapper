@@ -6,6 +6,9 @@ serves with one click, install new ones with their published speed and context i
 front of you, connect Vision and your coding tools, and let it keep itself up to date —
 all over HTTPS with a self-signed certificate.
 
+On a Strix Halo PC running **Windows**, the [Windows edition](#windows-edition-amd-strix-halo) does the
+same from an MSI: no administrator rights, nothing to set up but the AMD graphics driver.
+
 Built with Python (standard library only) + a small vanilla-JS frontend. No pip,
 no npm on the host.
 
@@ -208,7 +211,7 @@ llama.cpp's `llama-server` with the Vulkan backend, run as a systemd unit
 | **Qwen3.8 27B** Q4_K_M | [lmstudio-community/Qwen3.8-27B-GGUF](https://huggingface.co/lmstudio-community/Qwen3.8-27B-GGUF) (16.8 GB) | 131,072 | 26.5 ([yandaq/qwen3.8-27b-strix-halo](https://github.com/yandaq/qwen3.8-27b-strix-halo)) |
 | Qwen3.8 27B UD-Q8_K_XL | [unsloth/Qwen3.8-27B-GGUF](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF) (31.5 GB) | 131,072 | 15.2 (same source) |
 | Qwen3.8 Flash Next UD-Q3_K_XL + MTP head | [unsloth/Qwen3.8-Flash-Next-GGUF](https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF) (~93 GB) | 131,072 | not published — estimated 30–50; measured on your box after the first load |
-| Qwen4 35B-A3B UD-Q5_K_M (built-in MTP head) — takes images | [unsloth/Qwen4-35B-A3B-GGUF](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) (~43 GB with the vision projector) | 131,072 | not published — estimated 40–60; measured on your box after the first load |
+| Qwen4 35B-A3B UD-Q5_K_M (built-in MTP head) — takes images; **Options…** picks UD-Q4_K_XL to UD-Q8_K_XL | [unsloth/Qwen4-35B-A3B-GGUF](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) (37–63 GB with the vision projector; UD-Q5_K_M ~43 GB) | 131,072 to 1,048,576 | not published — estimated 40–60 for UD-Q5_K_M; measured on your box after the first load |
 
 Flash Next needs the GPU to map ~96 GiB: run **Provisioning ▸ GPU memory limit** once
 and reboot. llama.cpp comes from [unslothai/llama.cpp](https://github.com/unslothai/llama.cpp)
@@ -318,6 +321,10 @@ config isn't touched. The card's chips and the *Now serving* line say what's set
   and any one of them can use all of it. 1M (~22 GiB of cache) leaves no room for Qwen-Image.
 - **MTP drafts**: on, Qwen4's own head drafts two tokens a step (`--spec-type draft-mtp`); off
   decodes plainly.
+
+The Strix Halo's **Qwen4 35B-A3B** card (Linux and the Windows edition) offers the same
+quantizations, windows and MTP switch. One chat at a time; a larger window needs more GPU
+memory (256K +3 GiB, 512K +8, 1M +19 over the 34–49 GiB the quantization needs at 128K).
 
 **Qwen4 35B-A3B NVFP4** (vLLM):
 
@@ -486,6 +493,80 @@ and the GPU memory limit), then install a model on the Models tab.
 
 ---
 
+## Windows edition (AMD Strix Halo)
+
+The same app for a **Strix Halo PC that runs Windows 11** (Ryzen AI Max+ 395, 128 GB), packaged as
+an MSI. It shows the models this hardware can run — the Strix Halo's llama.cpp cards (Qwen4
+35B-A3B with its quantizations, windows and MTP drafts, Qwen3.8 27B, Qwen3.8 Flash Next) and GGUFs
+added from Hugging Face — installs and runs them, and keeps itself up to date.
+
+**Install**
+
+1. Download `SparkSwapper-<version>-win-x64.msi` from the
+   [latest release](https://github.com/gnubyte/DGX-Spark-Swapper/releases/latest) and open it.
+   It installs for your Windows account only: no administrator rights, no UAC prompt. The MSI
+   isn't code-signed, so SmartScreen may ask first (*More info* ▸ *Run anyway*); its SHA-256 is
+   in the release's `SHA256SUMS`.
+2. When it finishes, Spark Swapper starts and opens **http://127.0.0.1:8999**. Create the admin
+   login.
+3. **Provisioning:** it checks the AMD graphics driver's Vulkan (install or update *AMD Software:
+   Adrenalin Edition* from amd.com/support if it's missing), installs llama.cpp (Unsloth's Vulkan
+   build for Windows, with MTP drafting, checked against its SHA-256) and shows how much memory
+   the GPU may use. Raise it in *AMD Software* ▸ *Performance* ▸ *Tuning* ▸ **Variable Graphics
+   Memory** and restart Windows. **64 GB** holds every Qwen4 quantization and window but
+   UD-Q8_K_XL at 1M; **96 GB** holds all of them and Qwen3.8 Flash Next, and leaves Windows 32 GB.
+4. **Models:** on **Qwen4 35B-A3B**, open **Options…**, pick the quantization, window and MTP
+   drafts, press **Install**, then **Switch to this**.
+
+| Qwen4 35B-A3B | Download | GPU memory at 128K | Speed (estimate) |
+|---|---:|---:|---|
+| UD-Q4_K_XL | 37 GB | 34 GiB | 45–65 tok/s: the fastest, a little less exact |
+| **UD-Q5_K_M** (default) | 43 GB | 36 GiB | 40–60 tok/s: close to the full model and quick |
+| UD-Q6_K | 52 GB | 38 GiB | 38–54 tok/s |
+| UD-Q8_K_XL | 63 GB | 49 GiB | 30–42 tok/s: as close to the original as a GGUF gets |
+
+The speeds are estimates from the memory bandwidth, not measurements; Spark Swapper measures
+the real one after the first load. Start with UD-Q5_K_M, MTP drafts on and 128K or 256K.
+
+**How it differs from Linux**
+
+- Everything stays on this PC: the page is plain HTTP on 127.0.0.1:8999 (no certificate needed),
+  and the model is an OpenAI-compatible API at **http://127.0.0.1:8888/v1** with its own key
+  (`sk-local-…`, on the Connect tab, where the snippets are written for PowerShell). No nginx,
+  no OpenClaw, no Docker cards (vLLM, SGLang, NIM voices); the built-in voices only.
+- `llama-server.exe` runs in the background, not as a service. The dashboard's **Stop it** stops
+  the model; **Settings ▸ Quit Spark Swapper** closes the page and leaves the model serving.
+  Spark Swapper starts at sign-in (turn that off in Task Manager ▸ *Startup apps*); the Start
+  menu's *Spark Swapper* starts it and opens the page.
+- **Updates:** the same weekly check. The Windows edition downloads the release's MSI, checks it
+  against `SHA256SUMS` (and a signature, as on Linux, once the copy ships `release-signers`)
+  and installs it quietly; the page is back in a few seconds and models keep serving.
+- **Where things are:** the program in `%LOCALAPPDATA%\Programs\Spark Swapper`; settings,
+  logins, llama.cpp builds and models in `%LOCALAPPDATA%\Spark Swapper` (point the user
+  environment variable `SWAPPER_HOME` elsewhere, e.g. a bigger drive, and restart Spark Swapper to
+  move it). Logs: `state\logs\spark-swapper.log` and `state\logs\<model>.log` there.
+- **Uninstall:** *Settings* ▸ *Apps* ▸ *Installed apps* ▸ *Spark Swapper* ▸ *Uninstall*. It stops
+  the models it started and removes the program; delete `%LOCALAPPDATA%\Spark Swapper` to remove
+  the models and settings too.
+- It also runs on other Windows PCs with an AMD Radeon GPU (it was tested on a Radeon RX 6800 XT);
+  on one that isn't a Strix Halo it says so and still shows the models, though the big ones won't
+  fit.
+
+**Building the MSI** (PowerShell, from the repository; needs the .NET SDK 6 or newer):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\windows\build-msi.ps1
+```
+
+It downloads python.org's embeddable Python 3.15.2 (checked against its SHA-256) and WiX 5 (a
+local dotnet tool, `packaging/windows/.config`), stages `SparkSwapper.exe` (Python's
+`pythonw.exe`, renamed) beside the app in `swapper\`, and writes
+`dist\SparkSwapper-<version>-win-x64.msi`. `packaging\windows\smoke-test.ps1 -Msi <msi>` installs,
+starts and uninstalls it (with `-Old <older msi>`, it also updates in place, as the app does);
+CI runs both on a Windows runner for every push, and releases carry the MSI.
+
+---
+
 ## Updates
 
 Spark Swapper keeps itself current. Every **Sunday** (at a minute after 03:00 local
@@ -520,8 +601,9 @@ newer one it **installs it automatically** — unless you opt out.
 
 **Publishing a release** (maintainers): bump `swapper/VERSION` and add a `## <version>`
 section to `CHANGELOG.md`, then merge to `main`. `.github/workflows/release.yml` runs the
-tests, builds `spark-swapper-<version>.tar.gz` (`git archive`) plus `SHA256SUMS`, and
-publishes release `v<version>` with that changelog section as its notes.
+tests, builds `spark-swapper-<version>.tar.gz` (`git archive`), builds and smoke-tests the Windows
+edition's `SparkSwapper-<version>-win-x64.msi` on a Windows runner, writes `SHA256SUMS` for both,
+and publishes release `v<version>` with that changelog section as its notes.
 
 To update by hand: `git -C ~/spark-swapper pull && sudo bash ~/spark-swapper/deploy/install.sh`.
 
@@ -696,9 +778,13 @@ check its fingerprint against the one the Connect tab shows
   install, self-update with rollback, systemd unit.
 - `install-swapper.sh` — the one-click bootstrap (installs git, clones, runs install).
 - `pull-docker.sh` — pull the container from GitHub Artifacts and run it.
+- `swapper/winplat.py`, `procs.py` — the Windows edition: its folders, the GPU and driver from the
+  registry, and the background `llama-server.exe` processes (`processes.json`).
+- `packaging/windows/` — the Windows edition's MSI: `SparkSwapper.wxs` (WiX 5), `build-msi.ps1`,
+  `smoke-test.ps1`, `make-icon.py`.
 - `tests/` — unit tests: `python3 -m unittest discover -s tests`.
-- `.github/workflows/` — `test.yml` (tests), `release.yml` (releases on a VERSION
-  bump), `docker.yml` (container artifact).
+- `.github/workflows/` — `test.yml` (tests, and the MSI built and smoke-tested on Windows),
+  `release.yml` (releases on a VERSION bump), `docker.yml` (container artifact).
 
 Local UI preview with sample data (no root needed):
 

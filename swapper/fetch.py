@@ -16,6 +16,7 @@ import platform as _platform
 import re
 import shutil
 import tarfile
+import zipfile
 import time
 import urllib.error
 import urllib.parse
@@ -691,9 +692,18 @@ def machine() -> str:
 
 
 def safe_extract(archive: Path, dest: Path) -> None:
-    """Extract a .tar.gz refusing absolute paths, `..`, devices and links that
-    point outside `dest`."""
+    """Extract a .tar.gz (or a .zip: llama.cpp's Windows builds) refusing absolute
+    paths, `..`, devices and links that point outside `dest`."""
     dest.mkdir(parents=True, exist_ok=True)
+    if zipfile.is_zipfile(archive):
+        root = dest.resolve()
+        with zipfile.ZipFile(archive) as zf:
+            for name in zf.namelist():
+                target = (dest / name).resolve()
+                if name.startswith(("/", "\\")) or (root != target and root not in target.parents):
+                    raise FetchError(f"refusing to extract {name!r} outside {dest}")
+            zf.extractall(dest)  # noqa: S202 — names checked above
+        return
     with tarfile.open(archive, "r:*") as tf:
         if hasattr(tarfile, "data_filter"):
             tf.extractall(dest, filter="data")

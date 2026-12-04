@@ -1,17 +1,16 @@
 name: release
 
-# Publishes a GitHub release whenever swapper/VERSION changes on main: a
-# spark-swapper-<version>.tar.gz (git archive of that commit) plus SHA256SUMS.
-# Installed Swappers look for this every Sunday and install it unless an admin
-# turned automatic updates off. Bump swapper/VERSION and add a CHANGELOG.md
-# section for the version to ship one.
+# Publishes a GitHub release whenever swapper/VERSION changes on main:
+#   spark-swapper-<version>.tar.gz       git archive of that commit: the Linux install (DGX Spark, Strix Halo)
+#   SparkSwapper-<version>-win-x64.msi   the Windows edition's installer (packaging/windows/build-msi.ps1)
+#   SHA256SUMS                           both
+# Installed Swappers look for this every Sunday and install it unless an admin turned automatic updates off; the
+# Windows edition installs the MSI. Bump swapper/VERSION and add a CHANGELOG.md section for the version to ship one.
 #
-# Signing: boxes whose installed copy ships swapper/release-signers only install
-# releases carrying a matching spark-swapper-<version>.tar.gz.sig. Sign with a
-# key that never touches GitHub (deploy/sign-release.sh, run by a maintainer) —
-# or, weaker but automatic, put the private key in the RELEASE_SIGNING_KEY secret
-# and this workflow signs (that protects against tampered downloads, not against
-# someone who can push to main).
+# Signing: copies whose installed files include swapper/release-signers only install releases carrying a matching
+# .sig for their package. Sign with a key that never touches GitHub (deploy/sign-release.sh, run by a maintainer,
+# signs both packages) — or, weaker but automatic, put the private key in the RELEASE_SIGNING_KEY secret and this
+# workflow signs (that protects against tampered downloads, not against someone who can push to main).
 
 on:
   push:
@@ -28,10 +27,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  version:
     # Only ever from main, also when started by hand.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      exists: ${{ steps.v.outputs.exists }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -60,37 +62,80 @@ jobs:
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
 
+  msi:
+    needs: version
+    if: needs.version.outputs.exists == 'false'
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.15"
+
+      - name: Windows edition unit tests
+        run: python -m unittest discover -s tests -p "test_windows.py" -v
+
+      - name: Build the MSI
+        shell: pwsh
+        run: packaging/windows/build-msi.ps1 -Version ${{ needs.version.outputs.version }}
+
+      - name: Install, start, uninstall
+        shell: pwsh
+        run: packaging/windows/smoke-test.ps1 -Msi dist/SparkSwapper-${{ needs.version.outputs.version }}-win-x64.msi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: msi
+          path: dist/SparkSwapper-${{ needs.version.outputs.version }}-win-x64.msi
+          if-no-files-found: error
+
+  release:
+    needs: [version, msi]
+    if: needs.version.outputs.exists == 'false'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: msi
+          path: .
+
       - name: Package
-        if: steps.v.outputs.exists == 'false'
         run: |
-          ver=${{ steps.v.outputs.version }}
+          ver=${{ needs.version.outputs.version }}
           git archive --format=tar.gz --prefix="spark-swapper-$ver/" -o "spark-swapper-$ver.tar.gz" HEAD
-          sha256sum "spark-swapper-$ver.tar.gz" > SHA256SUMS
+          sha256sum "spark-swapper-$ver.tar.gz" "SparkSwapper-$ver-win-x64.msi" > SHA256SUMS
           cat SHA256SUMS
           # Release notes: this version's section of CHANGELOG.md.
           awk -v v="$ver" '$0 ~ "^## " v "( |$)" {on=1; next} on && /^## / {exit} on {print}' CHANGELOG.md > notes.md || true
           [[ -s notes.md ]] || echo "Spark Swapper $ver." > notes.md
 
       - name: Sign (when RELEASE_SIGNING_KEY is set)
-        if: steps.v.outputs.exists == 'false'
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
         run: |
-          ver=${{ steps.v.outputs.version }}
+          ver=${{ needs.version.outputs.version }}
           if [[ -n "$RELEASE_SIGNING_KEY" ]]; then
             umask 077
             printf '%s\n' "$RELEASE_SIGNING_KEY" > "$RUNNER_TEMP/release-key"
-            ssh-keygen -Y sign -f "$RUNNER_TEMP/release-key" -n spark-swapper-release "spark-swapper-$ver.tar.gz"
+            for f in "spark-swapper-$ver.tar.gz" "SparkSwapper-$ver-win-x64.msi"; do
+              ssh-keygen -Y sign -f "$RUNNER_TEMP/release-key" -n spark-swapper-release "$f"
+            done
             rm -f "$RUNNER_TEMP/release-key"
           fi
 
       - name: Publish
-        if: steps.v.outputs.exists == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ver=${{ steps.v.outputs.version }}
-          files=("spark-swapper-$ver.tar.gz" SHA256SUMS)
-          [[ -f "spark-swapper-$ver.tar.gz.sig" ]] && files+=("spark-swapper-$ver.tar.gz.sig")
+          ver=${{ needs.version.outputs.version }}
+          files=("spark-swapper-$ver.tar.gz" "SparkSwapper-$ver-win-x64.msi" SHA256SUMS)
+          for f in "spark-swapper-$ver.tar.gz.sig" "SparkSwapper-$ver-win-x64.msi.sig"; do
+            [[ -f "$f" ]] && files+=("$f")
+          done
           gh release create "v$ver" "${files[@]}" \
             --title "Spark Swapper $ver" --notes-file notes.md --target "$GITHUB_SHA"
