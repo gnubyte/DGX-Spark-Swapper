@@ -109,6 +109,9 @@ def merge(site: dict, catalog: dict, platform: str, custom: dict | None = None) 
     out = {k: v for k, v in site.items() if k not in ("models", "recipes")}
     out["models"] = models
     out["recipes"] = {**cat_recipes, **(site.get("recipes") or {})}
+    # The speech models Vision Server talks with (the Voice tab), for this platform. "_comment" and the like aren't entries.
+    voices = render({k: v for k, v in ((catalog or {}).get("voices") or {}).items() if isinstance(v, dict)}, values)
+    out["voices"] = {k: {**v, "key": k} for k, v in voices.items() if platform in (v.get("platforms") or [platform])}
     out["profiles"] = (catalog or {}).get("profiles") or {}   # engine templates for "Add from Hugging Face"
     out["builds"] = (catalog or {}).get("builds") or {}       # Dockerfiles for images built on the box
     out["catalog_version"] = (catalog or {}).get("catalog_version", 1)

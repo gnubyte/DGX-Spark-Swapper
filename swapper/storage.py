@@ -321,6 +321,10 @@ class Storage:
                            "bytes_freed": sum(p["bytes"] for p in parts if p["exclusive"]),
                            "parts": parts})
         eng.disk_sizes = {x["key"]: x["bytes"] for x in models}
+        # the voice models' downloads (the Voice tab) are theirs too, not leftovers
+        voice_hf, voice_images = self._voice_claims()
+        claimed_hf.update(voice_hf)
+        claimed_images.extend(voice_images)
         # Things on the disk that no catalog entry accounts for: shown so they can be cleaned up.
         other = []
         for hub in eng.hf_hubs():
@@ -347,6 +351,11 @@ class Storage:
         return {"at": time.time(), "disks": self.disks(), "models": models, "other": other,
                 "docker": {k: v for k, v in usage.items()},
                 "models_total": sum(x["bytes"] for x in models)}
+
+    def _voice_claims(self) -> tuple[set[str], list[str]]:
+        """(Hugging Face repos, docker images) of the speech models on the Voice tab."""
+        voice = getattr(self.engine, "voice", None)
+        return voice.claimed() if voice is not None else (set(), [])
 
     def _demo(self) -> dict:
         eng = self.engine
@@ -629,6 +638,8 @@ class Storage:
             fetch.check_repo_id(name)
             if any(name in self.footprint(m)["hf"] for m in eng.models.values()):
                 raise StorageError(f"{name} belongs to a model in the list; delete that model instead.")
+            if name in self._voice_claims()[0]:
+                raise StorageError(f"{name} belongs to a voice model; remove it on the Voice tab.")
             roots = [fetch.hf_repo_dir(h, name) for h in eng.hf_hubs()]
             roots = [r for r in roots if fetch.is_dir(r) or os.path.islink(r)]
             for root in roots:                       # check everything first: no half-done removal
@@ -652,6 +663,8 @@ class Storage:
             if any(image_matches(ref, repo, tag) for m in eng.models.values() for ref in self.footprint(m)["images"]
                    for repo, tag in claimed):
                 raise StorageError(f"{name} belongs to a model in the list; delete that model instead.")
+            if any(image_matches(ref, repo, tag) for ref in self._voice_claims()[1] for repo, tag in claimed):
+                raise StorageError(f"{name} belongs to a voice model; remove it on the Voice tab.")
             used = set(self.container_images().values())
             if ref_used(name, used) or any(ref_used(i["ref"], used) for i in related):
                 raise StorageError(f"{name} is used by a container; remove the container first.")

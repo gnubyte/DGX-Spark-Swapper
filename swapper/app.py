@@ -72,7 +72,8 @@ TOKENS = tokens_mod.TokenStore(CONF_DIR / "tokens.json", persist=not DEMO)
 # model from Hugging Face (/api/hf/inspect, /api/hf/add) — Vision Server's Models page does — but never with extra
 # launch arguments or remote code (TOKEN_UNSAFE_HF), and it can't set the Hugging Face token.
 TOKEN_FORBIDDEN = ("/api/users", "/api/tokens", "/api/updates", "/api/password", "/api/setup",
-                   "/api/hf/token", "/api/models/delete", "/api/storage")
+                   "/api/hf/token", "/api/models/delete", "/api/storage", "/api/ngc/token", "/api/voice/remove")
+NGC_KEY = re.compile(r"[A-Za-z0-9_\-=+/.:]{20,400}")
 TOKEN_UNSAFE_HF = ("extra_args", "trust_remote_code")
 
 
@@ -390,10 +391,13 @@ class Handler(BaseHTTPRequestHandler):
                 "update": {"available": upd["available"], "latest": upd["latest"],
                            "auto_install": upd["auto_install"]} if upd else None,
                 "pictures": self.engine.pictures_status(),
+                "voice": self.voice_contract(),
             })
         if path == "/api/pictures":
             # the checks, the service's own log and what changed lately
             return self._json(200, self.engine.pictures_status(log=True))
+        if path == "/api/voice":
+            return self._json(200, self.engine.voice.status())
         if path == "/api/activity":
             return self._json(200, {"lines": self.engine.activity_tail(200)})
         if path == "/api/credentials":
@@ -424,6 +428,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(403, {"error": "Admin only."})
             _, source = self.engine.hf_token_source()
             return self._json(200, {"set": bool(source), "source": source})
+        if path == "/api/ngc/token":
+            if not is_admin:
+                return self._json(403, {"error": "Admin only."})
+            _, source = self.engine.ngc_key_source()
+            return self._json(200, {"set": bool(source), "source": source})
         if path == "/api/tokens":
             return self._json(200, {"tokens": TOKENS.list(None if is_admin else user["username"])})
         if path == "/api/updates":
@@ -435,6 +444,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, {"users": list_users()})
             return self._json(403, {"error": "Admin only."})
         return self._json(404, {"error": "not found"})
+
+    def voice_contract(self) -> dict | None:
+        """The "voice" block of /api/status, which Vision Server follows. A problem here never breaks the status."""
+        try:
+            return self.engine.voice.for_vision()
+        except Exception as e:  # noqa: BLE001
+            print(f"voice status failed: {type(e).__name__}: {e}", file=sys.stderr)
+            return None
 
     def engine_front_test(self) -> dict:
         """Ask the :11443 front for /v1/models with and without the key."""
@@ -516,6 +533,27 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(400, {"error": str(e)})
             except RuntimeError as e:
                 return self._json(409, {"error": str(e)})
+
+        if path == "/api/voice":
+            who = f"{me} on the page" if user["via"] == "cookie" else f"{me}'s app connection"
+            try:
+                return self._json(200, {"ok": True, **self.engine.voice.choose(str(body.get("role", "")),
+                                                                                str(body.get("key", "")), by=who)})
+            except ValueError as e:
+                return self._json(400, {"error": str(e)})
+            except engine.SwapFailed as e:
+                return self._json(409, {"error": str(e)})
+
+        if path == "/api/voice/install":
+            # like a model's install: anyone signed in; only an admin on the page may install Docker for it
+            try:
+                job = self.engine.voice.begin_install(self.installer, str(body.get("key", "")),
+                                                      allow_infra=role == "admin" and user.get("via") == "cookie")
+            except ValueError as e:
+                return self._json(400, {"error": str(e)})
+            except (RuntimeError, engine.SwapFailed) as e:
+                return self._json(409, {"error": str(e)})
+            return self._json(202, {"ok": True, "job": job.to_dict()})
 
         if path == "/api/context":
             key = str(body.get("key", ""))
@@ -676,6 +714,24 @@ class Handler(BaseHTTPRequestHandler):
                                                  "Press Install on its card when the other job has finished.",
                                         "key": key, "added": True})
             return self._json(202, {"ok": True, "key": key, "job": job.to_dict()})
+
+        if path == "/api/voice/remove":
+            try:
+                job = self.engine.voice.begin_remove(self.installer, str(body.get("key", "")))
+            except ValueError as e:
+                return self._json(400, {"error": str(e)})
+            except (RuntimeError, engine.SwapFailed) as e:
+                return self._json(409, {"error": str(e)})
+            return self._json(202, {"ok": True, "job": job.to_dict()})
+
+        if path == "/api/ngc/token":
+            key = str(body.get("key", "")).strip()
+            if key and not NGC_KEY.fullmatch(key):
+                return self._json(400, {"error": "That doesn't look like an NGC API key. Paste the key itself "
+                                                 "(it often starts with nvapi-), from org.ngc.nvidia.com/setup/api-keys."})
+            self.engine.save_state(ngc_api_key=key or None)
+            _, source = self.engine.ngc_key_source()
+            return self._json(200, {"set": bool(source), "source": source})
 
         if path == "/api/hf/token":
             tok = str(body.get("token", "")).strip()

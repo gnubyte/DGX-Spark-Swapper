@@ -1,0 +1,601 @@
+"""Tests for the Voice tab (2.5): the speech models Vision Server talks with, which Spark Swapper installs,
+starts, pauses around model switches and tells Vision Server about (/api/status "voice").
+
+    python3 -m unittest discover -s tests -v
+"""
+from __future__ import annotations
+
+import http.server
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "swapper"))
+
+import config  # noqa: E402
+import fetch  # noqa: E402
+import storage  # noqa: E402
+import voice as voice_mod  # noqa: E402
+from engine import Engine, Job  # noqa: E402
+from installer import Installer  # noqa: E402
+from test_swapper import TempDir, free_port, site  # noqa: E402
+
+CATALOG_PATH = ROOT / "swapper" / "catalog.json"
+CATALOG = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
+KEY = "nvapi-" + "k" * 64
+KEY2 = "nvapi-" + "z" * 64
+MAGPIE = "swapper-voice-magpie"
+
+
+def wait(job, timeout=30.0):
+    end = time.time() + timeout
+    while job.state == "running" and time.time() < end:
+        time.sleep(0.05)
+    return job
+
+
+def log_of(job) -> str:
+    return "\n".join(m for _, m in job.log)
+
+
+# ─────────────────────────────── the catalog ───────────────────────────────
+
+class VoiceCatalogTests(unittest.TestCase):
+    def test_entries_are_well_formed(self):
+        voices = {k: v for k, v in CATALOG["voices"].items() if isinstance(v, dict)}
+        self.assertEqual(set(voices), {"kokoro", "magpie", "parakeet-v2", "parakeet-v3"})
+        for key, v in voices.items():
+            self.assertIn(v["role"], voice_mod.ROLES, key)
+            self.assertIn(v["kind"], voice_mod.CONTRACT, key)
+            for f in ("title", "engine", "tagline", "platforms", "order"):
+                self.assertIn(f, v, f"{key} lacks {f}")
+            if v["kind"] == "nim":
+                for f in ("image", "profile", "container", "port", "cache", "need_gib", "default_voice",
+                          "start_timeout_s", "install"):
+                    self.assertIn(f, v, f"{key} lacks {f}")
+                self.assertTrue(v["image"].startswith("nvcr.io/nim/nvidia/"))
+                self.assertTrue(v["container"].startswith("swapper-voice-"))
+                self.assertTrue(v["cache"].startswith("{{HOME}}/"), "the NIM's cache lives in the box user's home")
+                self.assertIn("docker", v["install"]["requires"])
+            if v["kind"] == "hf-transducer":
+                fetch.check_repo_id(v["repo_id"])
+                self.assertRegex(v["revision"], r"^[0-9a-f]{40}$", "pinned to a commit")
+                self.assertEqual(sorted(v["include"]), sorted(voice_mod.TRANSDUCER_FILES))
+        for role, key in voice_mod.DEFAULTS.items():
+            self.assertEqual((voices[key]["role"], voices[key]["kind"]), (role, "builtin"))
+            self.assertEqual(sorted(voices[key]["platforms"]), ["amd-strix-halo", "nvidia-gb10"])
+
+    def test_each_platform_gets_its_own_voices(self):
+        gb10 = config.merge(site(), CATALOG, "nvidia-gb10")["voices"]
+        halo = config.merge(site(), CATALOG, "amd-strix-halo")["voices"]
+        self.assertIn("magpie", gb10)
+        self.assertNotIn("magpie", halo, "the speech NIM is a DGX Spark (CUDA) container")
+        self.assertIn("parakeet-v3", halo)
+        self.assertNotIn("_comment", gb10)
+        self.assertEqual(gb10["magpie"]["key"], "magpie")
+        self.assertEqual(gb10["magpie"]["cache"], "/home/pat/.cache/nim/magpie-tts-multilingual")
+        self.assertEqual(config.merge(site(), {"models": {}}, "nvidia-gb10")["voices"], {})
+
+
+# ─────────────────────────────── a box with docker, faked ───────────────────────────────
+
+class FakeDocker:
+    """Just enough of the docker CLI for a speech NIM: inspect, image inspect, login, run, start, stop, rm, rmi, logs."""
+
+    def __init__(self, good_key):
+        self.good_key = good_key
+        self.images: set[str] = set()
+        self.containers: dict[str, dict] = {}
+        self.calls: list[list[str]] = []
+        self.logins: list[dict] = []
+        self.crash = False
+
+    def __call__(self, cmd, timeout=60, env=None, input_text=None, cwd=None):
+        self.calls.append(list(cmd))
+        if cmd[:2] == ["docker", "inspect"]:
+            c = self.containers.get(cmd[-1])
+            return (0, f"{c['status']}|{c['restarts']}|{c['label']}") if c else (1, "Error: No such object")
+        if cmd[:3] == ["docker", "image", "inspect"]:
+            return (0, "[]") if cmd[3] in self.images else (1, "Error: No such image")
+        if cmd[:2] == ["docker", "login"]:
+            conf = Path(env["DOCKER_CONFIG"])
+            self.logins.append({"argv": list(cmd), "password": input_text, "config": conf, "existed": conf.is_dir()})
+            return (0, "Login Succeeded") if input_text == self.good_key else (1, "unauthorized: authentication required")
+        if cmd[:2] == ["docker", "run"]:
+            name = cmd[cmd.index("--name") + 1]
+            label = next(a.split("=", 1)[1] for a in cmd if a.startswith("swapper.args="))
+            self.containers[name] = {"status": "restarting" if self.crash else "running", "label": label,
+                                     "restarts": 5 if self.crash else 0, "env": dict(env or {}), "argv": list(cmd)}
+            return 0, "abc123"
+        if cmd[:2] == ["docker", "start"]:
+            self.containers[cmd[2]]["status"] = "running"
+            return 0, cmd[2]
+        if cmd[:2] == ["docker", "stop"]:
+            if cmd[-1] in self.containers:
+                self.containers[cmd[-1]]["status"] = "exited"
+            return 0, cmd[-1]
+        if cmd[:3] == ["docker", "rm", "-f"]:
+            self.containers.pop(cmd[3], None)
+            return 0, cmd[3]
+        if cmd[:2] == ["docker", "rmi"]:
+            self.images.discard(cmd[2])
+            return 0, f"Untagged: {cmd[2]}"
+        if cmd[:2] == ["docker", "logs"]:
+            return 0, "line one\nline two"
+        return 127, f"unexpected command: {cmd}"
+
+
+class HealthBase(http.server.BaseHTTPRequestHandler):
+    """The NIM's readiness check: 503 while it loads, 200 once it's ready."""
+    ready = False
+
+    def do_GET(self):
+        ok = self.path == "/v1/health/ready" and type(self).ready
+        body = json.dumps({"object": "health.response", "status": "ready" if ok else "not ready"}).encode()
+        self.send_response(200 if ok else 503)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *a):
+        pass
+
+
+class VoiceBase(TempDir):
+    def make(self, available=60.0, key=KEY):
+        os.environ["SWAPPER_PLATFORM"] = "nvidia-gb10"
+        self.addCleanup(os.environ.pop, "SWAPPER_PLATFORM", None)
+        self.home = self.tmp / "home"
+        self.home.mkdir(exist_ok=True)
+        cfg = self.tmp / "models.json"
+        cfg.write_text(json.dumps(site(openclaw={"user": "pat", "home": str(self.home)})))
+        eng = Engine(cfg, self.tmp / "state", catalog_path=CATALOG_PATH, conf_dir=self.tmp)
+        eng.status = lambda fresh=False: {"active": None, "loading": None}
+        if key:
+            eng.save_state(ngc_api_key=key)
+        self.docker = FakeDocker(key)
+        self.mem = {"total": 121.0, "available": available, "free": 10.0}
+        for name, value in (("sh", self.docker), ("meminfo", lambda: dict(self.mem))):
+            old = getattr(voice_mod, name)
+            setattr(voice_mod, name, value)
+            self.addCleanup(setattr, voice_mod, name, old)
+        # Magpie's HTTP API: a stand-in on a free port
+        self.Health = type("Health", (HealthBase,), {"ready": False})
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), self.Health)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        self.magpie = eng.cfg["voices"]["magpie"]
+        self.magpie["port"] = srv.server_address[1]
+        self.magpie["start_timeout_s"] = 5
+        self.eng, self.v = eng, eng.voice
+        return eng
+
+    def installer(self) -> Installer:
+        ins = Installer(self.eng)
+        ins.check = lambda req: {"present": True, "detail": "26.1.0"}
+        return ins
+
+    def pulled(self):
+        """Magpie as it is once installed: its image here and the install recorded."""
+        self.docker.images.add(self.magpie["image"])
+        self.v._update(installed={"magpie": time.time()})
+
+    def fresh(self):
+        self.v._cache = None
+        self.v._health.clear()
+
+
+class VoiceTests(VoiceBase):
+    def test_the_built_in_models_until_something_else_is_chosen(self):
+        self.make()
+        self.assertEqual(self.v.chosen(), {"speak": "kokoro", "hear": "parakeet-v2"})
+        fv = self.v.for_vision()
+        self.assertEqual((fv["speak"]["key"], fv["speak"]["kind"], fv["speak"]["ready"]), ("kokoro", "builtin", True))
+        self.assertEqual((fv["hear"]["key"], fv["hear"]["kind"], fv["hear"]["ready"]), ("parakeet-v2", "builtin", True))
+        self.assertEqual(self.docker.calls, [], "nothing asks docker while only built-in models are chosen")
+        self.assertFalse(self.v.pause_for_switch(Job("x", None, ["memory"])))
+        self.assertIsNone(self.v.resume_after_switch(None))
+        # a choice that went away (an older catalog's key) falls back to the built-in one
+        self.v._update(chosen={"speak": "gone", "hear": "kokoro"})
+        self.assertEqual(self.v.chosen(), {"speak": "kokoro", "hear": "parakeet-v2"})
+
+    def test_the_nim_answers_on_loopback_only_and_never_shows_the_key(self):
+        self.make()
+        args = self.v.nim_args(self.magpie)
+        self.assertEqual(args[-1], "nvcr.io/nim/nvidia/magpie-tts-multilingual:1.11.0")
+        joined = " ".join(args)
+        self.assertIn(f"-p 127.0.0.1:{self.magpie['port']}:9000", joined)
+        self.assertNotIn("50051:", joined, "the gRPC port isn't published")
+        self.assertIn("NIM_TAGS_SELECTOR=name=magpie-tts-multilingual", args)
+        self.assertIn(f"{self.home}/.cache/nim/magpie-tts-multilingual:/opt/nim/.cache", args)
+        self.assertEqual(args[args.index("NGC_API_KEY") - 1], "-e", "the key comes from docker's environment")
+        self.assertNotIn(KEY, joined)
+        self.assertNotIn("--user", args, "it runs as its own user, as NVIDIA runs it")
+        first = self.v.args_hash(self.magpie)
+        self.eng.save_state(ngc_api_key=KEY2)
+        self.assertNotEqual(first, self.v.args_hash(self.magpie), "a new key makes a new container")
+        self.assertNotIn(KEY2, self.v.args_hash(self.magpie))
+
+    def test_choosing_magpie_needs_it_installed_and_room_for_it(self):
+        self.make(available=12.0)
+        with self.assertRaisesRegex(voice_mod.VoiceError, "isn't installed"):
+            self.v.choose("speak", "magpie")
+        self.pulled()
+        with self.assertRaisesRegex(voice_mod.VoiceError, "needs about 18 GiB free; 12 GiB are free"):
+            self.v.choose("speak", "magpie")
+        self.assertNotIn(MAGPIE, self.docker.containers)
+        self.assertEqual(self.v.chosen()["speak"], "kokoro")
+        with self.assertRaisesRegex(ValueError, "doesn't hear"):
+            self.v.choose("hear", "magpie")
+        with self.assertRaises(ValueError):
+            self.v.choose("speak", "nope")
+        with self.assertRaises(ValueError):
+            self.v.choose("sing", "kokoro")
+
+    def test_choosing_it_starts_it_and_vision_follows_once_it_is_ready(self):
+        self.make()
+        self.pulled()
+        self.v.choose("speak", "magpie", by="pat on the page")
+        c = self.docker.containers[MAGPIE]
+        self.assertEqual(c["status"], "running")
+        self.assertEqual(c["env"]["NGC_API_KEY"], KEY)
+        self.assertEqual(c["label"], self.v.args_hash(self.magpie))
+        self.assertTrue(Path(self.magpie["cache"]).is_dir())
+        fv = self.v.for_vision()["speak"]
+        self.assertEqual((fv["key"], fv["kind"], fv["state"], fv["ready"]), ("magpie", "riva-tts", "starting", False))
+        self.Health.ready = True
+        self.fresh()
+        fv = self.v.for_vision()["speak"]
+        self.assertEqual((fv["state"], fv["ready"], fv["default_voice"]), ("ready", True, "Magpie-Multilingual.EN-US.Aria"))
+        self.assertEqual(fv["url"], f"http://127.0.0.1:{self.magpie['port']}")
+        card = next(x for x in self.v.status()["engines"] if x["key"] == "magpie")
+        self.assertEqual((card["chosen"], card["state"], card["container"]), (True, "ready", MAGPIE))
+        self.assertNotIn("log", card, "the log is only for one that isn't ready")
+        # back to Kokoro: the NIM stops and its memory goes back to the model
+        self.v.choose("speak", "kokoro")
+        self.assertEqual(self.docker.containers[MAGPIE]["status"], "exited")
+        self.assertEqual(self.v.for_vision()["speak"]["kind"], "builtin")
+        self.assertIn("stopped NVIDIA Magpie", "\n".join(self.eng.activity_tail()))
+
+    def test_a_new_key_remakes_the_container_and_otherwise_it_is_only_started(self):
+        self.make()
+        self.pulled()
+        self.v.choose("speak", "magpie")
+        self.v.stop_nim(self.magpie)
+        self.eng.save_state(ngc_api_key=KEY2)
+        self.v.start_nim(self.magpie)
+        self.assertEqual(sum(c[:3] == ["docker", "rm", "-f"] for c in self.docker.calls), 1)
+        self.assertEqual(self.docker.containers[MAGPIE]["env"]["NGC_API_KEY"], KEY2)
+        self.v.stop_nim(self.magpie)
+        n = len(self.docker.calls)
+        self.v.start_nim(self.magpie)
+        self.assertIn(["docker", "start", MAGPIE], self.docker.calls[n:])
+        self.assertFalse(any(c[:2] == ["docker", "run"] for c in self.docker.calls[n:]))
+
+    def test_a_model_switch_pauses_it_and_it_starts_again_once_there_is_room(self):
+        self.make()
+        self.pulled()
+        self.v.choose("speak", "magpie")
+        job = Job("x", None, ["memory"])
+        self.assertTrue(self.v.pause_for_switch(job))
+        self.assertEqual(self.docker.containers[MAGPIE]["status"], "exited")
+        self.assertIn("Paused NVIDIA Magpie TTS Multilingual", log_of(job))
+        fv = self.v.for_vision()["speak"]
+        self.assertEqual((fv["state"], fv["ready"]), ("paused", False), "Vision speaks with Kokoro meanwhile")
+        self.mem["available"] = 15.0         # the new model left too little
+        self.assertIn("stays paused", self.v.resume_after_switch(job))
+        self.assertEqual(self.docker.containers[MAGPIE]["status"], "exited")
+        card = next(x for x in self.v.status()["engines"] if x["key"] == "magpie")
+        self.assertEqual(card["state"], "paused")
+        self.assertEqual(card["log"], ["line one", "line two"])
+        self.mem["available"] = 40.0
+        self.assertIn("Started", self.v.resume_after_switch(job))
+        self.assertEqual(self.docker.containers[MAGPIE]["status"], "running")
+        self.assertIsNone(self.v.resume_after_switch(job), "nothing more to do once it runs again")
+
+    def test_docker_never_revives_it_the_swapper_starts_it_after_the_model(self):
+        eng = self.make()
+        self.pulled()
+        self.assertEqual(self.v.nim_args(self.magpie)[self.v.nim_args(self.magpie).index("--restart") + 1], "no")
+        self.v.choose("speak", "magpie")
+        self.docker.containers[MAGPIE]["status"] = "exited"           # the box rebooted
+        eng.job = Job("tfflash", None, ["memory"])                     # … and the model is still loading
+        self.assertIsNone(self.v.at_start())
+        self.assertEqual(self.docker.containers[MAGPIE]["status"], "exited", "not beside a loading model")
+        self.assertTrue(self.v._state().get("paused"), "the switch starts it when it's done")
+        with self.assertRaisesRegex(voice_mod.VoiceError, "A model is loading"):
+            self.v.choose("speak", "magpie")
+        eng.job.state = "done"
+        self.assertIn("Started", self.v.at_start())
+        self.assertEqual(self.docker.containers[MAGPIE]["status"], "running")
+        self.assertIsNone(self.v.at_start(), "already running")
+        self.v.choose("speak", "kokoro")
+        self.assertIsNone(self.v.at_start(), "not chosen: left off")
+        self.assertEqual(self.docker.containers[MAGPIE]["status"], "exited")
+
+    def test_the_swap_pauses_the_voice_before_the_load_and_resumes_it_after(self):
+        eng = self.make()
+        calls = []
+
+        class Voice:
+            def pause_for_switch(self, job):
+                calls.append("pause")
+
+            def resume_after_switch(self, job):
+                calls.append("resume")
+
+        class Broken(Voice):
+            def pause_for_switch(self, job):
+                raise RuntimeError("docker is gone")
+
+        target = next(iter(eng.models))
+        eng.preflight = lambda key, job: None
+        eng.running_containers = lambda: set()
+        eng.active_units = lambda: set()
+        eng.model_running = lambda key, containers, units: False
+        eng.wait_memory = lambda key, job: calls.append("wait")
+        eng.start_model = lambda key, job: calls.append("start")
+        eng.verify = lambda key, job: None
+        eng.openclaw_installed = lambda: False
+        for voice, expected in ((Voice(), ["pause", "wait", "start", "resume"]), (Broken(), ["wait", "start", "resume"])):
+            calls.clear()
+            eng.voice = voice
+            job = Job(target, None, ["prepare", "stop", "memory", "start", "verify", "openclaw"])
+            eng._swap_lock.acquire()
+            eng._run_swap(job)
+            self.assertEqual(job.state, "done", job.error)
+            self.assertEqual(calls, expected)
+        self.assertIn("⚠ Voice: docker is gone", log_of(job), "a voice problem never fails the switch")
+
+    def test_installing_magpie_signs_in_with_a_throwaway_login_and_switches_to_it(self):
+        self.make()
+        ins = self.installer()
+        streamed = []
+
+        def stream(job, argv, env=None, **k):
+            streamed.append((argv, Path(env["DOCKER_CONFIG"]).is_dir()))
+            self.docker.images.add(argv[-1])
+            return 0
+        ins._stream = stream
+        self.Health.ready = True
+        job = wait(self.v.begin_install(ins, "magpie"))
+        self.assertEqual(job.state, "done", job.error)
+        self.assertEqual([s["state"] for s in job.steps], ["done"] * 4)
+        login = self.docker.logins[0]
+        self.assertEqual(login["argv"], ["docker", "login", "nvcr.io", "--username", "$oauthtoken", "--password-stdin"])
+        self.assertEqual(login["password"], KEY, "the key goes in on stdin, never on the command line")
+        self.assertTrue(login["existed"])
+        self.assertFalse(login["config"].exists(), "the login is thrown away")
+        self.assertEqual(streamed, [(["docker", "pull", self.magpie["image"]], True)])
+        self.assertEqual(self.v.chosen()["speak"], "magpie")
+        self.fresh()
+        self.assertTrue(self.v.for_vision()["speak"]["ready"])
+
+    def test_install_needs_a_key_that_nvidia_accepts(self):
+        self.make(key=None)
+        ins = self.installer()
+        ins._stream = lambda *a, **k: 0
+        with self.assertRaisesRegex(voice_mod.VoiceError, "NGC API key"):
+            self.v.begin_install(ins, "magpie")
+        self.eng.save_state(ngc_api_key="nvapi-" + "w" * 64)     # not one nvcr.io takes
+        job = wait(self.v.begin_install(ins, "magpie"))
+        self.assertEqual(job.state, "failed")
+        self.assertIn("didn't accept the NGC API key", job.error)
+        self.assertFalse(any(c[:2] == ["docker", "run"] for c in self.docker.calls))
+        self.assertEqual(list((self.tmp / "state").glob("ngc-login-*")), [], "no login left behind")
+        with self.assertRaisesRegex(ValueError, "built into Vision Server"):
+            self.v.begin_install(ins, "kokoro")
+
+    def test_a_container_that_keeps_failing_fails_the_install_and_is_stopped(self):
+        self.make()
+        ins = self.installer()
+        self.docker.images.add(self.magpie["image"])
+        self.docker.crash = True
+        job = wait(self.v.begin_install(ins, "magpie"))
+        self.assertEqual(job.state, "failed")
+        self.assertIn("keeps failing (docker restarted it 5 times)", job.error)
+        self.assertIn("line two", job.error, "its own last lines say why")
+        self.assertIn(["docker", "stop", "-t", "30", MAGPIE], self.docker.calls)
+        self.assertEqual(self.v.chosen()["speak"], "kokoro")
+
+    def test_parakeet_v3_is_downloaded_for_vision_and_removed_again(self):
+        eng = self.make()
+        ins = self.installer()
+        e = eng.cfg["voices"]["parakeet-v3"]
+
+        def snapshot(job, m, step):
+            self.assertEqual((step["repo"], step["revision"], step["include"]), (e["repo_id"], e["revision"], e["include"]))
+            snap = self.v.transducer_folder(e)
+            snap.mkdir(parents=True)
+            for f in voice_mod.TRANSDUCER_FILES:
+                (snap / f).write_bytes(b"x")
+        ins._step_hf_snapshot = snapshot
+        job = wait(self.v.begin_install(ins, "parakeet-v3"))
+        self.assertEqual(job.state, "done", job.error)
+        fv = self.v.for_vision()["hear"]
+        self.assertEqual((fv["key"], fv["kind"], fv["ready"]), ("parakeet-v3", "sherpa-transducer", True))
+        self.assertEqual(Path(fv["folder"]), eng.hf_hub() / f"models--{e['repo_id'].replace('/', '--')}"
+                         / "snapshots" / e["revision"])
+        repos, images = self.v.claimed()
+        self.assertIn(e["repo_id"], repos)
+        self.assertIn(self.magpie["image"], images)
+        job = wait(self.v.begin_remove(ins, "parakeet-v3"))
+        self.assertEqual(job.state, "done", job.error)
+        self.assertFalse(fetch.hf_repo_dir(eng.hf_hub(), e["repo_id"]).exists())
+        self.assertEqual(self.v.chosen()["hear"], "parakeet-v2")
+        self.assertEqual(self.v.for_vision()["hear"]["kind"], "builtin")
+
+    def test_removing_magpie_goes_back_to_kokoro_and_deletes_what_it_left(self):
+        self.make()
+        self.pulled()
+        self.v.choose("speak", "magpie")
+        cache = Path(self.magpie["cache"])
+        (cache / "model.bin").write_bytes(b"m")
+        job = wait(self.v.begin_remove(self.installer(), "magpie"))
+        self.assertEqual(job.state, "done", job.error)
+        self.assertEqual(self.v.chosen()["speak"], "kokoro")
+        self.assertNotIn(MAGPIE, self.docker.containers)
+        self.assertNotIn(self.magpie["image"], self.docker.images)
+        self.assertFalse(cache.exists())
+        self.assertFalse(self.v.installed(self.magpie))
+        with self.assertRaisesRegex(ValueError, "built into Vision Server"):
+            self.v.begin_remove(self.installer(), "parakeet-v2")
+
+    def test_the_ngc_key_comes_from_settings_then_the_config_then_the_environment(self):
+        eng = self.make(key=None)
+        old = os.environ.pop("NGC_API_KEY", None)
+        self.addCleanup(lambda: os.environ.__setitem__("NGC_API_KEY", old) if old else os.environ.pop("NGC_API_KEY", None))
+        self.assertEqual(eng.ngc_key_source(), (None, None))
+        os.environ["NGC_API_KEY"] = "from-env"
+        self.assertEqual(eng.ngc_key_source(), ("from-env", "environment"))
+        eng.cfg["ngc_api_key"] = "from-config"
+        self.assertEqual(eng.ngc_key_source(), ("from-config", "config"))
+        eng.save_state(ngc_api_key=KEY)
+        self.assertEqual(eng.ngc_key_source(), (KEY, "settings"))
+
+
+class VoiceStorageTests(VoiceBase):
+    def test_voice_downloads_are_not_leftovers(self):
+        eng = self.make()
+        e = eng.cfg["voices"]["parakeet-v3"]
+        snap = self.v.transducer_folder(e)
+        snap.mkdir(parents=True)
+        (snap / "tokens.txt").write_text("x")
+        eng.install_state = lambda key, fresh=False: {"installed": False, "detail": ""}
+        eng.container_exists = lambda name: False
+        st = storage.Storage(eng)
+        image = {"ref": self.magpie["image"], "repository": self.magpie["image"].rsplit(":", 1)[0],
+                 "tag": self.magpie["image"].rsplit(":", 1)[1], "id": "sha256:eee5", "size": 30_000, "unique": 30_000,
+                 "containers": 0}
+        st.docker_images = lambda: [dict(image)]
+        st.container_images = lambda: {}
+        st.docker_usage = lambda: {}
+        old = storage.sh
+        storage.sh = lambda cmd, **k: (0, "")
+        self.addCleanup(setattr, storage, "sh", old)
+        names = {x["name"] for x in st._scan()["other"]}
+        self.assertNotIn(e["repo_id"], names)
+        self.assertNotIn(self.magpie["image"], names)
+        job = Job("x", None, ["scan", "remove", "refresh"])
+        with self.assertRaisesRegex(storage.StorageError, "Voice tab"):
+            st.delete_other("hf", e["repo_id"], job)
+        with self.assertRaisesRegex(storage.StorageError, "Voice tab"):
+            st.delete_other("image", self.magpie["image"], job)
+        self.assertTrue(snap.is_dir())
+
+
+# ─────────────────────────────── the API (demo mode) ───────────────────────────────
+
+class VoiceApiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp(prefix="swapper-voice-api-"))
+        cls.port = free_port()
+        env = {**os.environ, "SWAPPER_DEMO": "1", "SWAPPER_DEMO_HTTP": "1", "SWAPPER_BIND": "127.0.0.1",
+               "SWAPPER_PORT": str(cls.port), "SWAPPER_CONF": str(cls.tmp / "conf"),
+               "SWAPPER_STATE": str(cls.tmp / "state")}
+        env.pop("NGC_API_KEY", None)
+        cls.proc = subprocess.Popen([sys.executable, str(ROOT / "swapper" / "app.py")], env=env,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        cls.base = f"http://127.0.0.1:{cls.port}"
+        for _ in range(100):
+            try:
+                urllib.request.urlopen(cls.base + "/api/session", timeout=1).close()
+                break
+            except OSError:
+                time.sleep(0.1)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.proc.terminate()
+        cls.proc.wait(timeout=10)
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def call(self, path, body=None, headers=None, cookie=None):
+        h = {"X-Swapper": "1", "Content-Type": "application/json", **(headers or {})}
+        if cookie:
+            h["Cookie"] = cookie
+        req = urllib.request.Request(self.base + path, data=json.dumps(body).encode() if body is not None else None,
+                                     headers=h)
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status, json.loads(r.read() or b"{}"), r.headers
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, json.loads(e.read() or b"{}"), e.headers
+
+    def login(self) -> str:
+        code, body, headers = self.call("/api/login", {"username": "admin", "password": "admin"})
+        self.assertEqual(code, 200)
+        return headers["Set-Cookie"].split(";", 1)[0]
+
+    def finished_job(self, cookie) -> dict:
+        for _ in range(200):
+            job = self.call("/api/provisioning/job", cookie=cookie)[1]["job"]
+            if job and job["state"] != "running":
+                return job
+            time.sleep(0.1)
+        self.fail("the voice job didn't finish")
+
+    def test_voice_end_to_end(self):
+        cookie = self.login()
+        code, v, _ = self.call("/api/voice", cookie=cookie)
+        self.assertEqual(code, 200)
+        self.assertEqual([x["key"] for x in v["engines"]], ["kokoro", "magpie", "parakeet-v2", "parakeet-v3"])
+        self.assertEqual(v["chosen"], {"speak": "kokoro", "hear": "parakeet-v2"})
+        self.assertFalse(v["ngc_key"])
+        self.assertEqual(self.call("/api/status", cookie=cookie)[1]["voice"]["speak"]["kind"], "builtin")
+
+        # Magpie comes from NVIDIA's registry: a key first
+        code, body, _ = self.call("/api/voice/install", {"key": "magpie"}, cookie=cookie)
+        self.assertEqual(code, 409)
+        self.assertIn("NGC API key", body["error"])
+        self.assertEqual(self.call("/api/ngc/token", {"key": "not a key"}, cookie=cookie)[0], 400)
+        code, body, _ = self.call("/api/ngc/token", {"key": KEY}, cookie=cookie)
+        self.assertEqual((code, body["set"], body["source"]), (200, True, "settings"))
+        self.assertEqual(self.call("/api/ngc/token", cookie=cookie)[1], {"set": True, "source": "settings"})
+
+        code, body, _ = self.call("/api/voice/install", {"key": "magpie"}, cookie=cookie)
+        self.assertEqual(code, 202, body)
+        job = self.finished_job(cookie)
+        self.assertEqual((job["target"], job["state"]), ("voice-install:magpie", "done"))
+        speak = self.call("/api/status", cookie=cookie)[1]["voice"]["speak"]
+        self.assertEqual((speak["key"], speak["kind"], speak["ready"]), ("magpie", "riva-tts", True))
+        self.assertTrue(speak["url"].startswith("http://127.0.0.1:"))
+
+        # Vision Server's app connection reads the choice, but can't remove it or see the key
+        code, made, _ = self.call("/api/tokens/create", {"label": "Vision Server"}, cookie=cookie)
+        bearer = {"Authorization": f"Bearer {made['token']}"}
+        self.assertEqual(self.call("/api/status", headers=bearer)[1]["voice"]["speak"]["key"], "magpie")
+        self.assertEqual(self.call("/api/ngc/token", headers=bearer)[0], 403)
+        self.assertEqual(self.call("/api/ngc/token", {"key": ""}, headers=bearer)[0], 403)
+        self.assertEqual(self.call("/api/voice/remove", {"key": "magpie"}, headers=bearer)[0], 403)
+
+        self.assertEqual(self.call("/api/voice", {"role": "hear", "key": "magpie"}, cookie=cookie)[0], 400)
+        self.assertEqual(self.call("/api/voice", {"role": "speak", "key": "nope"}, cookie=cookie)[0], 400)
+        code, v, _ = self.call("/api/voice", {"role": "speak", "key": "kokoro"}, cookie=cookie)
+        self.assertEqual((code, v["chosen"]["speak"]), (200, "kokoro"))
+        self.assertEqual(self.call("/api/voice/remove", {"key": "kokoro"}, cookie=cookie)[0], 400)
+        self.assertEqual(self.call("/api/voice/remove", {"key": "magpie"}, cookie=cookie)[0], 202)
+        self.assertEqual(self.finished_job(cookie)["state"], "done")
+        code, v, _ = self.call("/api/voice", cookie=cookie)
+        self.assertFalse(next(x for x in v["engines"] if x["key"] == "magpie")["installed"])
+
+        code, body, _ = self.call("/api/ngc/token", {"key": ""}, cookie=cookie)
+        self.assertEqual((code, body["set"]), (200, False))
+
+
+if __name__ == "__main__":
+    unittest.main()

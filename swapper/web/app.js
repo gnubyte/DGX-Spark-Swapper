@@ -141,7 +141,7 @@ $("gate-form").addEventListener("submit", async (ev) => {
 
 /* ───────────── app shell / tabs ───────────── */
 
-const TABS = ["models", "storage", "connect", "provision", "users", "settings"];
+const TABS = ["models", "voice", "storage", "connect", "provision", "users", "settings"];
 // Sections inside a tab that links may point at: #vision opens the Connect tab there.
 const SECTION_TABS = new Map([["vision", "connect"]]);
 // Legacy anchors that older guides and bookmarks still use. The Vision apps were called
@@ -173,11 +173,12 @@ function switchTab(name, anchor) {
   for (const tab of TABS) $(`pane-${tab === "provision" ? "provision" : tab}`).hidden = name !== tab;
   history.replaceState(null, "", `#${name}`);
   if (name === "models") poll(); else stopPoll();
+  if (name === "voice") { vLastLogLen = -1; loadVoice(); } else clearTimeout(voiceTimer);
   if (name === "storage") loadStorage(); else clearTimeout(storageTimer);
   if (name === "connect") loadConnect(anchor);
   if (name === "provision") pollProvisioning();
   if (name === "users" && me.role === "admin") loadUsers();
-  if (name === "settings" && me.role === "admin") { loadUpdates(); loadHfToken(); }
+  if (name === "settings" && me.role === "admin") { loadUpdates(); loadHfToken(); loadNgcKey(); }
 }
 
 document.querySelectorAll(".tab").forEach((t) =>
@@ -699,6 +700,11 @@ function jobTitle(job) {
     const n = modelTitle(t.slice("delete:".length));
     return run ? `Deleting ${n}` : done ? `Deleted ${n}` : `Couldn't delete ${n}`;
   }
+  if (t.startsWith("voice-install:") || t.startsWith("voice-remove:")) {
+    const n = voiceTitle(t.slice(t.indexOf(":") + 1));
+    if (t.startsWith("voice-install:")) return run ? `Installing ${n}` : done ? `Installed ${n}` : `Couldn't install ${n}`;
+    return run ? `Removing ${n}` : done ? `Removed ${n}` : `Couldn't remove ${n}`;
+  }
   if (t.startsWith("delete-other:")) {
     const [, kind, ...rest] = t.split(":");
     const n = kind === "builder" ? "Docker's build cache" : rest.join(":");
@@ -750,10 +756,11 @@ function renderJob(box, job, ids, kind) {
   ids.note.className = `note${job.state === "failed" ? " bad" : ""}`;
   ids.note.textContent = msg || "";
 
-  const last = kind === "swap" ? lastLogLen : kind === "storage" ? stLastLogLen : lastInstallLogLen;
+  const last = kind === "swap" ? lastLogLen : kind === "storage" ? stLastLogLen : kind === "voice" ? vLastLogLen : lastInstallLogLen;
   if (job.log_total !== last) {
     if (kind === "swap") lastLogLen = job.log_total;
     else if (kind === "storage") stLastLogLen = job.log_total;
+    else if (kind === "voice") vLastLogLen = job.log_total;
     else lastInstallLogLen = job.log_total;
     writeLog(ids.log, job.log);
   }
@@ -856,6 +863,224 @@ async function confirmUpdate(m, serving) {
     poll();
   } catch (e) { toast(e.message); }
 }
+
+/* ───────────── voice: the speech models Vision Server talks with ───────────── */
+
+let voiceTimer = null;
+let voiceData = null;
+let vLastLogLen = -1;
+
+function voiceTitle(key) {
+  const x = voiceData && voiceData.engines.find((e) => e.key === key);
+  return x ? x.title : key;
+}
+
+async function loadVoice() {
+  clearTimeout(voiceTimer);
+  if (activeTab !== "voice") return;
+  let job = null;
+  try {
+    [voiceData, job] = await Promise.all([api("/api/voice"), api("/api/provisioning/job").then((r) => r.job)]);
+  } catch (e) {
+    if (e.status === 401) return boot();
+    voiceMsg(e.message, true);
+    voiceTimer = setTimeout(loadVoice, 10000);
+    return;
+  }
+  const vjob = job && (job.target || "").startsWith("voice-") ? job : null;
+  renderVoice(voiceData, vjob, job && job.state === "running");
+  const busy = (job && job.state === "running") || voiceData.engines.some((x) => x.state === "starting");
+  voiceTimer = setTimeout(loadVoice, busy ? 2000 : 8000);
+}
+
+function voiceMsg(text, bad) {
+  const n = $("voice-note");
+  n.hidden = !text;
+  n.className = `note slim${bad ? " bad" : ""}`;
+  n.textContent = text || "";
+}
+
+const VOICE_STATE = { starting: "Starting", paused: "Paused: no room", stopped: "Off", not_installed: "Not installed" };
+
+function renderVoice(d, job, installerBusy) {
+  const mem = d.memory || {};
+  $("voice-mem").textContent = mem.total
+    ? `${Math.round(mem.available)} GiB of ${Math.round(mem.total)} GiB memory free${d.serving ? ` beside ${d.serving}` : ""}` : "";
+  for (const role of ["speak", "hear"]) {
+    const list = d.engines.filter((x) => x.role === role).sort((a, b) => a.order - b.order);
+    $(`voice-${role}`).replaceChildren(...list.map((x) => voiceCard(x, d, job, installerBusy)));
+  }
+  const recent = job && (job.state === "running" || Date.now() / 1000 - (job.finished || 0) < 600);
+  renderJob($("vjob"), recent ? job : null, {
+    title: $("vjob-title"), time: $("vjob-time"), steps: $("vjob-steps"), note: $("vjob-note"),
+    log: $("vjob-log"), logWrap: $("vjob-log-wrap"),
+  }, "voice");
+}
+
+function voiceCard(x, d, job, installerBusy) {
+  const c = el("article", "card");
+  const running = job && job.state === "running";
+  const mine = running && (job.target === `voice-install:${x.key}` || job.target === `voice-remove:${x.key}`);
+  if (x.chosen && x.state === "ready") c.classList.add("active");
+  if (mine || (x.chosen && x.state === "starting")) c.classList.add("loading");
+  if (!x.installed) c.classList.add("missing");
+
+  const head = el("div", "head");
+  head.append(el("h3", "", x.title));
+  const tags = el("div", "tags");
+  if (x.nvidia) tags.append(el("span", "tag nv", "NVIDIA"));
+  if (x.kind === "builtin") tags.append(el("span", "tag old", "Built in"));
+  if (tags.childNodes.length) head.append(tags);
+  c.append(head, el("div", "engine", x.engine), el("p", "muted", x.tagline));
+
+  const chips = el("div", "chips");
+  if (x.languages) chips.append(el("span", "chip", x.languages === 1 ? "English" : `${x.languages} languages`));
+  if (x.voices) chips.append(el("span", "chip", `${x.voices} voices`));
+  if (x.need_gib) {
+    const m = el("span", "chip", `~${x.need_gib} GiB while on`);
+    m.title = "Memory it holds while it runs, beside the model. It pauses while another model loads, and holds nothing when it's off.";
+    chips.append(m);
+  }
+  if (mine) chips.append(el("span", "chip wait", job.target.startsWith("voice-remove:") ? "Removing" : "Installing"));
+  else if (x.chosen && x.state === "ready") chips.append(el("span", "chip on", "Vision uses this"));
+  else if (x.chosen) chips.append(el("span", `chip ${x.state === "starting" ? "wait" : "off"}`, VOICE_STATE[x.state] || x.state));
+  else if (!x.installed) chips.append(el("span", "chip off", "Not installed"));
+  c.append(chips);
+  if ((x.chosen && x.state !== "ready") || (x.kind === "nim" && x.installed)) c.append(el("p", "muted small", x.detail));
+
+  const more = el("details");
+  more.append(el("summary", "", "Details"));
+  const lines = [];
+  if (!x.installed && x.install && x.install.time) lines.push(`Install: ${x.install.time}${x.install.size_gb ? ` (~${x.install.size_gb} GB of disk)` : ""}.`);
+  lines.push(...(x.notes || []));
+  if (x.url) lines.push(`Runs on ${x.url} (this box only).`);
+  if (x.folder && x.installed) lines.push(`Files: ${x.folder}`);
+  for (const l of lines) more.append(el("p", "", l));
+  if (x.log && x.log.length) {
+    more.append(el("p", "", `Its last lines (docker logs ${x.container}):`));
+    more.append(el("pre", "log", x.log.join("\n")));
+  }
+  if (x.repo) {
+    const a = el("a", "", "The model card ↗");
+    a.href = x.repo; a.target = "_blank"; a.rel = "noopener noreferrer";
+    const pa = el("p"); pa.append(a); more.append(pa);
+  }
+  c.append(more, el("div", "spacer"));
+
+  const actions = el("div", "actions");
+  const admin = me && me.role === "admin";
+  if (!x.installed) {
+    if (x.needs_ngc_key && !d.ngc_key) {
+      const b = el("button", "btn primary", admin ? "Add an NGC key first" : "Needs an NGC key");
+      b.disabled = !admin;
+      b.title = "NVIDIA's registry needs a free NGC API key: an admin saves it on the Settings tab.";
+      b.addEventListener("click", () => switchTab("settings"));
+      actions.append(b);
+    } else {
+      const b = el("button", "btn primary", mine ? "Installing…" : "Install");
+      b.disabled = !!installerBusy;
+      b.title = installerBusy ? "Another install or removal is running; this one can start when it's done." : "";
+      b.addEventListener("click", () => installVoice(x));
+      actions.append(b);
+    }
+    if (x.install && (x.install.size_gb || x.install.time)) {
+      actions.append(el("span", "meta", [x.install.size_gb ? `~${x.install.size_gb} GB` : "", (x.install.time || "").split(":")[0]].filter(Boolean).join(" · ")));
+    }
+  } else if (!x.chosen) {
+    const b = el("button", "btn primary", "Use this");
+    b.disabled = !!mine;
+    b.addEventListener("click", () => chooseVoice(x));
+    actions.append(b);
+  } else if (x.kind === "nim" && (x.state === "paused" || x.state === "stopped")) {
+    const b = el("button", "btn primary", "Start it");
+    b.title = "Start it now, if there's room beside the model that's serving.";
+    b.addEventListener("click", () => chooseVoice(x, true));
+    actions.append(b);
+  } else {
+    const b = el("button", "btn ghost", x.state === "starting" ? "Starting…" : "In use");
+    b.disabled = true;
+    actions.append(b);
+  }
+  if (admin && x.removable) {
+    const r = el("button", "btn ghost small danger", "Remove…");
+    r.disabled = !!installerBusy;
+    r.title = "Take it off this box and free its disk space.";
+    r.addEventListener("click", () => removeVoice(x));
+    actions.append(r);
+  }
+  c.append(actions);
+  return c;
+}
+
+async function installVoice(x) {
+  const i = x.install || {};
+  const nim = x.kind === "nim";
+  const ok = await ask(`Install ${x.title}?`,
+    `${sentence(i.time) || "This downloads it and sets it up."}${i.size_gb ? ` It needs about ${i.size_gb} GB of free disk.` : ""} ` +
+    "It runs on the box by itself; you can close this page. " +
+    (nim ? `While it's on it holds about ${x.need_gib} GiB of memory beside the model; when you switch models it pauses while the new one loads, and starts again if there's room. ` : "") +
+    `When it's ready, Vision ${x.role === "speak" ? "speaks" : "listens"} with it from the next conversation.`, "Install");
+  if (!ok) return;
+  try {
+    await api("/api/voice/install", { key: x.key });
+    vLastLogLen = -1;
+    voiceMsg("");
+    toast(`Installing ${x.title}…`);
+  } catch (e) { voiceMsg(e.message, true); }
+  loadVoice();
+}
+
+async function chooseVoice(x, start) {
+  if (x.kind === "nim" && !start) {
+    const ok = await ask(`Speak with ${x.title}?`,
+      `It starts now and holds about ${x.need_gib} GiB of memory beside the model that's serving; ` +
+      "Vision speaks with it from the next conversation once it's ready (a minute or two). Choosing another voice turns it off again.", "Use it");
+    if (!ok) return;
+  }
+  try {
+    voiceData = await api("/api/voice", { role: x.role, key: x.key });
+    voiceMsg("");
+    toast(start ? `Starting ${x.title}…` : `Vision ${x.role === "speak" ? "speaks" : "listens"} with ${x.title} now.`);
+  } catch (e) { voiceMsg(e.message, true); }
+  loadVoice();
+}
+
+async function removeVoice(x) {
+  const ok = await ask(`Remove ${x.title}?`,
+    (x.kind === "nim" ? "Its container, its image and its downloaded model are deleted" : "Its downloaded files are deleted") +
+    (x.install && x.install.size_gb ? ` (about ${x.install.size_gb} GB).` : ".") +
+    (x.chosen ? ` Vision goes back to its built-in ${x.role === "speak" ? "voice" : "speech recognition"}.` : "") +
+    " You can install it again later.", "Remove");
+  if (!ok) return;
+  try {
+    await api("/api/voice/remove", { key: x.key });
+    vLastLogLen = -1;
+    toast(`Removing ${x.title}…`);
+  } catch (e) { voiceMsg(e.message, true); }
+  loadVoice();
+}
+
+async function loadNgcKey() {
+  try {
+    const r = await api("/api/ngc/token");
+    $("ngc-key-status").textContent = r.set ? `A key is set (${r.source}).` : "No key is set. Only NVIDIA's speech models need one.";
+    $("btn-ngc-key-clear").hidden = r.source !== "settings";
+  } catch (e) { if (e.status === 401) boot(); }
+}
+
+$("btn-ngc-key").addEventListener("click", async () => {
+  try {
+    await api("/api/ngc/token", { key: $("ngc-key").value.trim() });
+    $("ngc-key").value = "";
+    toast("Saved.");
+    loadNgcKey();
+  } catch (e) { toast(e.message); }
+});
+
+$("btn-ngc-key-clear").addEventListener("click", async () => {
+  try { await api("/api/ngc/token", { key: "" }); toast("Removed."); loadNgcKey(); }
+  catch (e) { toast(e.message); }
+});
 
 /* ───────────── storage: disk space, deleting models ───────────── */
 
