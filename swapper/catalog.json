@@ -193,8 +193,73 @@
       }
     },
 
-    "bolt": {
+    "qwen4": {
       "order": 3,
+      "platforms": ["nvidia-gb10"],
+      "family": "qwen4-35b-a3b",
+      "title": "Qwen4 35B-A3B",
+      "tagline": "Qwen's new 35B mixture of experts (3B active) in Unsloth's 5-bit GGUF: images in, thinking and tool calling, 256K context, and most of the Spark left free.",
+      "engine": "llama.cpp b12973 (CUDA) · UD-Q5_K_M GGUF · MTP drafts",
+      "experimental": true,
+      "kind": "docker",
+      "container": "swapper-qwen4-35b-a3b",
+      "served_id": "qwen4-35b-a3b",
+      "context": 262144,
+      "vision": true,
+      "inputs": ["images"],
+      "anthropic_api": true,
+      "min_free_gib": 56,
+      "start_timeout_s": 1200,
+      "eta": "about a minute (maps ~27 GB of weights; the engram table is read from the disk as it's needed)",
+      "openclaw_provider": "qwen4",
+      "openclaw_model_name": "Qwen4 35B-A3B UD-Q5_K_M (llama.cpp, MTP, images, 256K ctx)",
+      "openclaw_context": 262144,
+      "perf": {
+        "decode": 65, "range": "60–80", "estimate": true,
+        "source": "Unsloth's runs on an RTX Spark (128 GB, mainline llama.cpp): UD-Q4_K_XL decodes 62.8–65.5 tok/s alone without drafts and 75–81 with its MTP head; no UD-Q5_K_M run on a Spark is published yet. Spark Swapper measures it after the first load"
+      },
+      "repo": "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF",
+      "notes": [
+        "Experimental: the first llama.cpp card on the DGX Spark, for a model released on 3 December 2026. It runs llama.cpp b12973, the first build with Qwen4 support, from the project's own arm64 CUDA 13.5 release (kernels for the Spark's GB10, sm_121a): the install checks both downloads against the SHA-256 the release publishes and builds a small image from them, nothing is compiled.",
+        "Each quantization is two files: the model with its MTP head, and the 15 GB engram (n-gram table). The engram stays on the CPU side and is read from the disk as it's needed, as Unsloth's guide runs it, so the first prompts after a start are slower.",
+        "Images go in as image_url parts (vision projector mmproj-BF16). Thinking is on by default: send reasoning_effort (xhigh, high, low or off) at the top level of a request to change it. Inside chat_template_kwargs llama-server refuses it (HTTP 500) unless enable_thinking goes with it."
+      ],
+      "install": {
+        "requires": ["docker"],
+        "size_gb": 50,
+        "time": "15–40 minutes: downloads ~43 GB of weights and the ~0.8 GB llama.cpp release it builds its image from",
+        "note": "Needs about 50 GB of free disk. Weights go to the Hugging Face cache: only the UD-Q5_K_M quantization and the vision projector, not the repo's other twenty quantizations.",
+        "steps": [
+          { "do": "mkdirs", "paths": ["{{HOME}}/.cache/huggingface"] },
+          { "do": "docker_build", "build": "llamacpp-cuda" },
+          { "do": "hf_snapshot", "repo": "unsloth/Qwen4-35B-A3B-GGUF", "revision": "a1d33fca9a3f7cab8a959f600ff3afb9a02d3aa3",
+            "include": ["UD-Q5_K_M/*", "mmproj-BF16.gguf"] }
+        ],
+        "ready": [
+          { "docker_image_or_container": "swapper/llama-cpp-cuda:b12973", "container": "swapper-qwen4-35b-a3b" },
+          { "hf_snapshot": "unsloth/Qwen4-35B-A3B-GGUF", "revision": "a1d33fca9a3f7cab8a959f600ff3afb9a02d3aa3",
+            "include": ["UD-Q5_K_M/*", "mmproj-BF16.gguf"] }
+        ]
+      },
+      "docker_run": [
+        "--network", "host", "--gpus", "all", "--ulimit", "memlock=-1", "--restart", "unless-stopped",
+        "-v", "{{HOME}}/.cache/huggingface:/root/.cache/huggingface:ro",
+        "swapper/llama-cpp-cuda:b12973",
+        "--model", "/root/.cache/huggingface/hub/models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/a1d33fca9a3f7cab8a959f600ff3afb9a02d3aa3/UD-Q5_K_M/Qwen4-35B-A3B-UD-Q5_K_M-00001-of-00002.gguf",
+        "--mmproj", "/root/.cache/huggingface/hub/models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/a1d33fca9a3f7cab8a959f600ff3afb9a02d3aa3/mmproj-BF16.gguf",
+        "--alias", "qwen4-35b-a3b",
+        "--host", "127.0.0.1", "--port", "{{API_PORT}}", "--api-key", "{{API_KEY}}",
+        "--ctx-size", "262144", "--parallel", "4", "--kv-unified",
+        "--n-gpu-layers", "999", "--flash-attn", "on", "--jinja",
+        "--load-mode", "mmap", "--lazy-mode", "on", "--override-tensor", "per_layer_token_embd=CPU",
+        "--spec-type", "draft-mtp", "--spec-draft-n-max", "2",
+        "--temp", "1.0", "--top-p", "0.95", "--top-k", "20", "--min-p", "0.0",
+        "--no-webui"
+      ]
+    },
+
+    "bolt": {
+      "order": 4,
       "platforms": ["nvidia-gb10"],
       "family": "nemotron-3.5-bolt",
       "title": "Nemotron 3.5 Bolt",
@@ -246,7 +311,7 @@
     },
 
     "nemotron": {
-      "order": 4,
+      "order": 5,
       "platforms": ["nvidia-gb10"],
       "family": "nemotron-3.5-lightning",
       "title": "Nemotron 3.5 Lightning",
@@ -293,7 +358,7 @@
     },
 
     "laguna": {
-      "order": 5,
+      "order": 6,
       "platforms": ["nvidia-gb10"],
       "family": "laguna-s-2.1",
       "title": "Laguna S 2.1",
@@ -361,7 +426,7 @@
     },
 
     "inkling": {
-      "order": 6,
+      "order": 7,
       "platforms": ["nvidia-gb10"],
       "family": "inkling-2-mini",
       "title": "Inkling 2 Mini",
@@ -432,7 +497,7 @@
     },
 
     "ornith": {
-      "order": 7,
+      "order": 8,
       "platforms": ["nvidia-gb10"],
       "family": "ornith-1.5",
       "title": "Ornith 1.5 122B",
@@ -485,7 +550,7 @@
     },
 
     "vllmfp4": {
-      "order": 8,
+      "order": 9,
       "platforms": ["nvidia-gb10"],
       "family": "qwen3.8-flash-next",
       "title": "Qwen3.8 Flash Next (NVIDIA FP4 · vLLM)",
@@ -561,7 +626,7 @@
     },
 
     "standard": {
-      "order": 9,
+      "order": 10,
       "platforms": ["nvidia-gb10"],
       "family": "qwen3.8-27b",
       "title": "Qwen3.8 27B (SGLang)",
@@ -630,7 +695,7 @@
     },
 
     "flash": {
-      "order": 10,
+      "order": 11,
       "platforms": ["nvidia-gb10"],
       "family": "qwen3.8-flash-next",
       "title": "Qwen3.8 Flash Next (vLLM)",
@@ -825,6 +890,60 @@
         "steps": [ { "do": "hf_files" } ],
         "ready": [ { "hf_files": true } ]
       }
+    },
+
+    "haloqwen4": {
+      "order": 4,
+      "platforms": ["amd-strix-halo"],
+      "family": "qwen4-35b-a3b",
+      "title": "Qwen4 35B-A3B",
+      "tagline": "Qwen's new 35B mixture of experts (3B active) in Unsloth's 5-bit GGUF: images in, thinking and tool calling, with its own MTP drafts.",
+      "engine": "llama.cpp · Vulkan · UD-Q5_K_M · MTP drafts",
+      "kind": "llamacpp",
+      "unit": "swapper-llama-haloqwen4",
+      "served_id": "qwen4-35b-a3b",
+      "llamacpp_min_build": 12969,
+      "model_file": "unsloth/Qwen4-35B-A3B-GGUF/UD-Q5_K_M/Qwen4-35B-A3B-UD-Q5_K_M-00001-of-00002.gguf",
+      "mmproj_file": "unsloth/Qwen4-35B-A3B-GGUF/mmproj-BF16.gguf",
+      "files": [
+        { "repo": "unsloth/Qwen4-35B-A3B-GGUF", "revision": "a1d33fca9a3f7cab8a959f600ff3afb9a02d3aa3", "path": "UD-Q5_K_M/Qwen4-35B-A3B-UD-Q5_K_M-00001-of-00002.gguf" },
+        { "repo": "unsloth/Qwen4-35B-A3B-GGUF", "revision": "a1d33fca9a3f7cab8a959f600ff3afb9a02d3aa3", "path": "UD-Q5_K_M/Qwen4-35B-A3B-UD-Q5_K_M-00002-of-00002.gguf" },
+        { "repo": "unsloth/Qwen4-35B-A3B-GGUF", "revision": "a1d33fca9a3f7cab8a959f600ff3afb9a02d3aa3", "path": "mmproj-BF16.gguf" }
+      ],
+      "args": [
+        "--ctx-size", "131072", "--n-gpu-layers", "999", "--parallel", "1", "--threads", "12",
+        "--batch-size", "512", "--ubatch-size", "512", "--flash-attn", "on", "--kv-unified", "--jinja",
+        "--load-mode", "mmap", "--lazy-mode", "on", "--override-tensor", "per_layer_token_embd=CPU",
+        "--temp", "1.0", "--top-p", "0.95", "--top-k", "20", "--min-p", "0.0"
+      ],
+      "spec_args": ["--spec-type", "draft-mtp", "--spec-draft-n-max", "2"],
+      "context": 131072,
+      "vision": true,
+      "inputs": ["images"],
+      "anthropic_api": true,
+      "min_free_gib": 50,
+      "gpu_gib": 36,
+      "start_timeout_s": 900,
+      "eta": "about a minute",
+      "openclaw_provider": "haloqwen4",
+      "openclaw_model_name": "Qwen4 35B-A3B UD-Q5_K_M (llama.cpp Vulkan, MTP, images, 128K ctx)",
+      "openclaw_context": 131072,
+      "perf": {
+        "decode": 50, "range": "40–60", "estimate": true,
+        "source": "estimate from the box's memory bandwidth (3B active parameters at ~5.5 bits, MTP drafts); no published Strix Halo measurement yet — the Swapper measures it after the first load"
+      },
+      "repo": "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF",
+      "notes": [
+        "Needs llama.cpp b12969 or newer, the first build with Qwen4 support (3 December 2026). Update llama.cpp on the Provisioning tab before switching to it; if the newest Unsloth build is still older, it hasn't been published yet.",
+        "The 15 GB engram (the quantization's second file) stays on the CPU side and is read from the disk as it's needed, so the first prompts after a start are slower. Images go in as image_url parts."
+      ],
+      "install": {
+        "requires": ["vulkan", "llamacpp"],
+        "size_gb": 45,
+        "time": "15–40 minutes: downloads ~43 GB",
+        "steps": [ { "do": "hf_files" } ],
+        "ready": [ { "hf_files": true } ]
+      }
     }
   },
 
@@ -906,6 +1025,32 @@
         " && git -C /opt/tabbyAPI checkout \"$TABBY_REF\" \\",
         " && pip install \"fastapi-slim>=0.115\" \"pydantic>=2.11,<3\" ruamel.yaml rich \"uvicorn>=0.28.1\" \"jinja2>=3.0.0\" loguru \"sse-starlette>=2.2.0\" packaging \"tokenizers>=0.21.0\" numpy aiofiles aiohttp async_lru huggingface_hub psutil \"httptools>=0.5.0\" pillow requests",
         "WORKDIR /opt/tabbyAPI"
+      ]
+    },
+    "llamacpp-cuda": {
+      "image": "swapper/llama-cpp-cuda:b12973",
+      "free_gb": 8,
+      "args": {
+        "LLAMA_TAG": "b12973",
+        "LLAMA_SHA256": "ceaf333fde37ab7c14a4a7a7f99f4a3b8505f2f1e5af9545443828b4fa19364e",
+        "CUDART_SHA256": "1b452a16d6629ca63438e91bd00a5c72f24e81279f76fde81e2cd64f92fb8d7b"
+      },
+      "dockerfile": [
+        "FROM ubuntu:24.04",
+        "ARG LLAMA_TAG",
+        "ARG LLAMA_SHA256",
+        "ARG CUDART_SHA256",
+        "RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl libgomp1 libssl3t64 \\",
+        " && rm -rf /var/lib/apt/lists/*",
+        "RUN set -e; base=\"https://github.com/ggml-org/llama.cpp/releases/download/$LLAMA_TAG\"; cd /tmp; \\",
+        " curl -fsSL -o llama.tgz \"$base/llama-$LLAMA_TAG-bin-ubuntu-cuda-13.5-arm64.tar.gz\"; \\",
+        " curl -fsSL -o cudart.tgz \"$base/cudart-llama-$LLAMA_TAG-bin-ubuntu-cuda-13.5-arm64.tar.gz\"; \\",
+        " echo \"$LLAMA_SHA256  llama.tgz\" | sha256sum -c -; echo \"$CUDART_SHA256  cudart.tgz\" | sha256sum -c -; \\",
+        " mkdir -p /app; tar -xzf llama.tgz -C /app --strip-components=1; tar -xzf cudart.tgz -C /app --strip-components=1; \\",
+        " rm -f llama.tgz cudart.tgz; test -x /app/llama-server",
+        "ENV LD_LIBRARY_PATH=/app",
+        "WORKDIR /app",
+        "ENTRYPOINT [\"/app/llama-server\"]"
       ]
     }
   },

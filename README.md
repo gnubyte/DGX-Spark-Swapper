@@ -68,6 +68,9 @@ hardware:
 | OpenClaw (Node.js + the `openclaw` npm package) | ✓ | ✓ |
 | HTTPS front: nginx on `:11443`, **requires the API key** | ✓ | ✓ |
 
+On the DGX Spark, llama.cpp comes with the model that uses it: installing the Qwen4 card
+builds its image from llama.cpp's official CUDA release.
+
 **Users tab** (admin) — add users, reset passwords, remove accounts.
 
 **Settings tab** (admin) — updates (see below), a Hugging Face token for gated models, and
@@ -87,6 +90,7 @@ measures every model on your box when it loads it, and shows that next to these.
 |---|---|---:|---|
 | **Qwen3.8 27B** (TensorFold, DFlash2) | [MiaAI-Lab/Qwen3.8-27B-DGX-Spark-TensorFold](https://github.com/MiaAI-Lab/Qwen3.8-27B-DGX-Spark-TensorFold) | 262,144 | 58.3 prose · 136.9 code · 220.6 across 8 |
 | **Qwen3.8 Flash Next** (TensorFold v1.2.7 Zig engine, NVIDIA FP4, MTP) — images; video, PDFs and abliterated optional | [MiaAI-Lab/Qwen3.8-Flash-Next-Single-DGX-Spark-TensorFold](https://github.com/MiaAI-Lab/Qwen3.8-Flash-Next-Single-DGX-Spark-TensorFold) | 262,144 or 131,072; 524,288 or 1,048,576 on its long-context build | 58.5 prose · 51.9 code · 230.1 across 5 (prefill ≈2,300/s); long-context build 64.4 · 200.9 across 8 at 262K |
+| **Qwen4 35B-A3B** UD-Q5_K_M (llama.cpp b12973 CUDA, MTP) — takes images · *experimental* | [unsloth/Qwen4-35B-A3B-GGUF](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) · [Unsloth's guide](https://unsloth.ai/docs/models/qwen4) | 262,144 (1,048,576 native) | ≈65 estimated (Unsloth's RTX Spark runs of UD-Q4_K_XL: 62.8–65.5 without drafts, 75–81 with MTP); measured on your box · 27 GB of weights + a 15 GB engram read from the disk |
 | **Nemotron 3.5 Bolt** 74B-A9B (TensorFold Zig engine, IQ2_XXS + NVFP4, LiLiCorr drafts) | [MiaAI-Lab/Nemotron-3.5-Bolt-TensorFold-DGX-Spark](https://github.com/MiaAI-Lab/Nemotron-3.5-Bolt-TensorFold-DGX-Spark) | 262,144 | 73.7 prose · 137.3 code · 240.3 across 8 · 16 streams, 23 GB of weights |
 | **Nemotron 3.5 Lightning** 30B-A3B (SGLang, DSpark) | [MiaAI-Lab/Nemotron3.5-Lightning-DGX-Spark-RTX-5090-6000-PRO](https://github.com/MiaAI-Lab/Nemotron3.5-Lightning-DGX-Spark-RTX-5090-6000-PRO) | 1,048,576 | ≈124 · ≈355 across 8 (community measurement with vLLM; the recipe publishes none) |
 | **Laguna S 2.1** 118B (vLLM 0.25.1, NVFP4, DFlash) | [MiaAI-Lab/Laguna-S-2.1-DGX-Spark-RTX-6000-PRO](https://github.com/MiaAI-Lab/Laguna-S-2.1-DGX-Spark-RTX-6000-PRO) | 262,144 | 76.7 · 139.6 across 4 (the recipe's chart) |
@@ -123,6 +127,20 @@ effort by default; send `chat_template_kwargs: {"reasoning_effort": "low"}` (or 
 the request sets `max_tokens`, because the model card warns of long reasoning loops. If
 the DSpark drafts won't start on your box, drop `--speculative-config` in a site override.
 
+Qwen4 35B-A3B (released 3 December 2026) needs llama.cpp b12969 or newer, which no Spark
+engine image has yet, so its card runs llama.cpp **b12973** from the project's own arm64
+CUDA 13.5 release, which carries kernels for the Spark's GB10 (`sm_121a`). The install
+builds a small image (`swapper/llama-cpp-cuda:b12973`) from that release and its CUDA
+runtime libraries, checking both against the SHA-256 the release publishes (nothing is
+compiled), and downloads only the `UD-Q5_K_M` quantization and the `mmproj-BF16` vision
+projector (~43 GB) at a pinned commit, not the repo's other twenty quantizations. Each
+quantization is two files: the model with its built-in MTP head (drafts at depth 2), and
+the 15 GB engram, an n-gram table llama.cpp keeps on the CPU side and reads from the disk
+as it's needed (`--load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU`, as in
+Unsloth's guide), so the first prompts after a start are slower. Thinking is on by
+default; send `reasoning_effort` (`xhigh`, `high`, `low` or `off`) at the top level of a
+request to change it. llama-server also speaks the Anthropic API, so Claude Code can use it.
+
 Weights live in the shared Hugging Face cache (`~/.cache/huggingface/hub`), so two models
 that use the same checkpoint — the Flash Next recipe and the vLLM FP4 card — take the disk
 space once, and **Delete** keeps a checkpoint while another installed model still uses it.
@@ -137,11 +155,14 @@ llama.cpp's `llama-server` with the Vulkan backend, run as a systemd unit
 | **Qwen3.8 27B** Q4_K_M | [lmstudio-community/Qwen3.8-27B-GGUF](https://huggingface.co/lmstudio-community/Qwen3.8-27B-GGUF) (16.8 GB) | 131,072 | 26.5 ([yandaq/qwen3.8-27b-strix-halo](https://github.com/yandaq/qwen3.8-27b-strix-halo)) |
 | Qwen3.8 27B UD-Q8_K_XL | [unsloth/Qwen3.8-27B-GGUF](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF) (31.5 GB) | 131,072 | 15.2 (same source) |
 | Qwen3.8 Flash Next UD-Q3_K_XL + MTP head | [unsloth/Qwen3.8-Flash-Next-GGUF](https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF) (~93 GB) | 131,072 | not published — estimated 30–50; measured on your box after the first load |
+| Qwen4 35B-A3B UD-Q5_K_M (built-in MTP head) — takes images | [unsloth/Qwen4-35B-A3B-GGUF](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) (~43 GB with the vision projector) | 131,072 | not published — estimated 40–60; measured on your box after the first load |
 
 Flash Next needs the GPU to map ~96 GiB: run **Provisioning ▸ GPU memory limit** once
 and reboot. llama.cpp comes from [unslothai/llama.cpp](https://github.com/unslothai/llama.cpp)
 releases because mainline llama.cpp has no MTP drafting for these models yet; every
-build is checked against the SHA-256 the release publishes.
+build is checked against the SHA-256 the release publishes. Qwen4 35B-A3B needs a build
+based on llama.cpp b12969 or newer: its card refuses to start on an older one and says to
+update llama.cpp on the Provisioning tab.
 
 ### Changing the API key
 
@@ -164,10 +185,13 @@ models; `"platform"` forces `nvidia-gb10` or `amd-strix-halo` instead of detecti
 
 A catalog entry's `kind` says how it runs: `recipe-script` (a recipe's `start.sh` /
 `stop.sh`), `docker` (a container Spark Swapper creates from the entry's `docker_run`
-arguments: vLLM, SGLang, TabbyAPI), `llamacpp` (Strix Halo) or the legacy `flash-vllm` /
-`sglang-docker`. Install steps include `git`, `run`, `docker_pull`, `docker_build` (an image
-built from a Dockerfile held in the catalog's `builds`), `hf_snapshot` (a whole repo into the
-Hugging Face cache, resumable and checksummed), `hf_files` (GGUF files), `mkdirs`. An entry's
+arguments: vLLM, SGLang, TabbyAPI, llama.cpp's CUDA server), `llamacpp` (Strix Halo) or the
+legacy `flash-vllm` / `sglang-docker`. Install steps include `git`, `run`, `docker_pull`,
+`docker_build` (an image built from a Dockerfile held in the catalog's `builds`),
+`hf_snapshot` (a whole repo into the Hugging Face cache, resumable and checksummed; with
+`"include"` patterns, only the files that match, such as one quantization of a GGUF repo),
+`hf_files` (GGUF files), `mkdirs`. A `llamacpp` entry can name a vision projector
+(`mmproj_file`) and the oldest llama.cpp build it runs on (`llamacpp_min_build`). An entry's
 `footprint` lists what it leaves on the disk beyond what its steps make, so **Storage** can
 measure it and **Delete** can remove it.
 

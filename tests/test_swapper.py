@@ -129,7 +129,7 @@ class ConfigTests(unittest.TestCase):
 
     def test_new_spark_recipes_are_in_the_catalog(self):
         models = config.merge(site(), CATALOG, hardware.NVIDIA_GB10)["models"]
-        for key in ("tf27b", "tfflash", "bolt", "nemotron", "laguna", "inkling", "ornith", "vllmfp4"):
+        for key in ("tf27b", "tfflash", "qwen4", "bolt", "nemotron", "laguna", "inkling", "ornith", "vllmfp4"):
             self.assertIn(key, models)
         bolt, flash, laguna = models["bolt"], models["tfflash"], models["laguna"]
         self.assertEqual(bolt["kind"], "recipe-script")
@@ -204,6 +204,56 @@ class ConfigTests(unittest.TestCase):
         self.assertGreaterEqual(ink["min_free_gib"], float(args[args.index("--gpu-memory-utilization") + 1]) * 121)
         self.assertIn("/home/pat/.cache/huggingface:/root/.cache/huggingface", args)
 
+    def test_qwen4_runs_on_the_official_llama_cpp_release(self):
+        # Qwen4's GGUFs need llama.cpp b12969 or newer (ggml-org/llama.cpp#33626 brought its "qwen4" pre-tokenizer).
+        # The DGX Spark card runs the project's own arm64 CUDA release (sm_121a kernels) from a small image built on
+        # the box, and fetches one quantization of the repo, not all of it.
+        models = config.merge(site(), CATALOG, hardware.NVIDIA_GB10)["models"]
+        q = models["qwen4"]
+        repo, rev = "unsloth/Qwen4-35B-A3B-GGUF", "a1d33fca9a3f7cab8a959f600ff3afb9a02d3aa3"
+        include = ["UD-Q5_K_M/*", "mmproj-BF16.gguf"]
+        build = CATALOG["builds"]["llamacpp-cuda"]
+        self.assertEqual(q["kind"], "docker")
+        self.assertIn({"do": "docker_build", "build": "llamacpp-cuda"}, q["install"]["steps"])
+        self.assertIn({"do": "hf_snapshot", "repo": repo, "revision": rev, "include": include}, q["install"]["steps"])
+        self.assertIn({"hf_snapshot": repo, "revision": rev, "include": include}, q["install"]["ready"])
+        self.assertIn({"docker_image_or_container": build["image"], "container": q["container"]}, q["install"]["ready"])
+        self.assertEqual(Engine.model_hf_repos(q), [repo])
+        tag = build["args"]["LLAMA_TAG"]
+        self.assertGreaterEqual(int(tag[1:]), 12969)
+        self.assertEqual(build["image"], f"swapper/llama-cpp-cuda:{tag}")
+        for k in ("LLAMA_SHA256", "CUDART_SHA256"):
+            self.assertRegex(build["args"][k], r"^[0-9a-f]{64}$")
+        dockerfile = "\n".join(build["dockerfile"])
+        self.assertIn("ubuntu-cuda-13.5-arm64", dockerfile)
+        self.assertEqual(dockerfile.count("sha256sum -c"), 2, "both downloads are checked before they're unpacked")
+        args = q["docker_run"]
+        self.assertIn(build["image"], args)
+        self.assertIn("/home/pat/.cache/huggingface:/root/.cache/huggingface:ro", args)
+        snap = f"/root/.cache/huggingface/hub/models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/{rev}/"
+        for flag in ("--model", "--mmproj"):
+            path = args[args.index(flag) + 1]
+            self.assertTrue(path.startswith(snap), flag)
+            self.assertTrue(fetch.matches_any(path[len(snap):], include), f"{flag} names a file the install fetches")
+        self.assertTrue(args[args.index("--model") + 1].endswith("-00001-of-00002.gguf"),
+                        "llama.cpp opens the first file; the second holds the engram")
+        self.assertEqual(args[args.index("--host") + 1], "127.0.0.1", "the model server stays off the network")
+        self.assertEqual(args[args.index("--api-key") + 1], "vllm-local")
+        self.assertEqual(args[args.index("--alias") + 1], q["served_id"])
+        self.assertEqual(args[args.index("--ctx-size") + 1], str(q["context"]))
+        self.assertEqual(args[args.index("--spec-type") + 1], "draft-mtp")
+        self.assertEqual(args[args.index("--override-tensor") + 1], "per_layer_token_embd=CPU",
+                         "the engram is read from the disk, not loaded onto the GPU")
+        self.assertTrue(q["vision"] and q["experimental"])
+        self.assertEqual(q["inputs"], ["images"])
+        halo = config.merge(site(), CATALOG, hardware.AMD_STRIX_HALO)["models"]["haloqwen4"]
+        self.assertEqual(halo["llamacpp_min_build"], 12969)
+        self.assertEqual({f["path"] for f in halo["files"]},
+                         {"UD-Q5_K_M/Qwen4-35B-A3B-UD-Q5_K_M-00001-of-00002.gguf",
+                          "UD-Q5_K_M/Qwen4-35B-A3B-UD-Q5_K_M-00002-of-00002.gguf", "mmproj-BF16.gguf"})
+        self.assertTrue(all(f["repo"] == repo and f["revision"] == rev for f in halo["files"]),
+                        "both cards run the same commit")
+
     def test_hugging_face_models_share_weights_with_the_recipes(self):
         models = config.merge(site(), CATALOG, hardware.NVIDIA_GB10)["models"]
         fp4 = models["vllmfp4"]
@@ -248,6 +298,9 @@ class ConfigTests(unittest.TestCase):
         self.assertIn("halo27b", halo)
         self.assertIn("haloflash", halo)
         self.assertNotIn("tf27b", halo)
+        self.assertIn("qwen4", spark)
+        self.assertIn("haloqwen4", halo)
+        self.assertNotIn("haloqwen4", spark)
         self.assertEqual(spark["tf27b"]["dir"], "/home/pat/Qwen3.8-27B-DGX-Spark-TensorFold")
 
     def test_site_entry_merges_over_catalog_field_by_field(self):
@@ -504,6 +557,33 @@ class EngineTests(TempDir):
             else:
                 self.assertNotIn("draft-mtp", argv)
                 self.assertNotIn("-md", argv)
+
+    def test_qwen4_on_a_strix_halo_needs_a_llama_cpp_that_knows_it(self):
+        eng = self.make()
+        exe = self.fake_llama(True)
+        eng._mtp_cache.clear()
+        eng.save_state(llamacpp={"bin": str(exe), "tag": "b12973-mix-0123abc"})
+        argv = eng.llama_argv("haloqwen4")
+        self.assertTrue(Path(argv[argv.index("--model") + 1]).as_posix().endswith(
+            "unsloth/Qwen4-35B-A3B-GGUF/UD-Q5_K_M/Qwen4-35B-A3B-UD-Q5_K_M-00001-of-00002.gguf"))
+        self.assertTrue(Path(argv[argv.index("--mmproj") + 1]).as_posix().endswith(
+            "unsloth/Qwen4-35B-A3B-GGUF/mmproj-BF16.gguf"))
+        self.assertEqual(argv[argv.index("--spec-type") + 1], "draft-mtp")
+        self.assertNotIn("-md", argv, "the MTP head is in the model file itself")
+        self.assertEqual(eng.llama_build(), 12973)
+        job = Job("haloqwen4", None, ["preflight"])
+        # a build from before Qwen4 support (no "qwen4" pre-tokenizer) is refused before anything is stopped
+        eng.save_state(llamacpp={"bin": str(exe), "tag": "b12858-mix-86f7dbf"})
+        with self.assertRaisesRegex(SwapFailed, "b12969 or newer.*b12858"):
+            eng.preflight("haloqwen4", job)
+        # a new enough build gets as far as the files (not downloaded here)
+        eng.save_state(llamacpp={"bin": str(exe), "tag": "b12969"})
+        with self.assertRaisesRegex(SwapFailed, "isn't downloaded yet"):
+            eng.preflight("haloqwen4", job)
+        # cards without a minimum don't care about the build
+        eng.save_state(llamacpp={"bin": str(exe), "tag": "b100"})
+        with self.assertRaisesRegex(SwapFailed, "isn't downloaded yet"):
+            eng.preflight("haloflash", job)
 
     def test_hf_install_state(self):
         eng = self.make()
