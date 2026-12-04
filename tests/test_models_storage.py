@@ -218,6 +218,45 @@ class HfDownloadTests(HfDownloadBase):
         (root / "blobs" / "abc.incomplete").write_bytes(b"x")
         self.assertFalse(fetch.hf_snapshot_status(self.hub, "owner/name")["complete"], "a download is still running")
 
+    def test_one_quantization_of_a_gguf_repo_is_fetched_and_judged_on_its_own(self):
+        self.start()
+        sha = "d" * 40
+        q5 = {"Q5/m-00001-of-00002.gguf": os.urandom(200_000), "Q5/m-00002-of-00002.gguf": os.urandom(90_000)}
+        q8 = {"Q8/m-00001-of-00002.gguf": os.urandom(250_000), "Q8/m-00002-of-00002.gguf": os.urandom(150_000)}
+        files = {**q5, **q8, "mmproj-BF16.gguf": os.urandom(50_000), "README.md": b"# card"}
+        FakeHF.repos["owner/gguf"] = {"sha": sha, "files": files, "lfs": {p for p in files if p.endswith(".gguf")}}
+        want = ["Q5/*", "mmproj-BF16.gguf"]
+        res = fetch.hf_snapshot("owner/gguf", self.hub, revision=sha, include=want, say=lambda s: None)
+        snap = self.hub / "models--owner--gguf" / "snapshots" / sha
+        self.assertEqual(res["files"], 3)
+        self.assertEqual((snap / "Q5" / "m-00002-of-00002.gguf").read_bytes(), q5["Q5/m-00002-of-00002.gguf"])
+        self.assertTrue((snap / "mmproj-BF16.gguf").is_file())
+        self.assertFalse((snap / "Q8").exists(), "the other quantizations stay on Hugging Face")
+        self.assertFalse((snap / "README.md").exists())
+        self.assertTrue(fetch.hf_snapshot_status(self.hub, "owner/gguf", sha, include=want)["complete"])
+        other = fetch.hf_snapshot_status(self.hub, "owner/gguf", sha, include=["Q8/*"])
+        self.assertFalse(other["complete"])
+        self.assertIn("Q8/*", other["detail"])
+        # another quantization of the same commit keeps the first one counted
+        fetch.hf_snapshot("owner/gguf", self.hub, revision=sha, include=["Q8/*"], say=lambda s: None)
+        for pats in (want, ["Q8/*"]):
+            self.assertTrue(fetch.hf_snapshot_status(self.hub, "owner/gguf", sha, include=pats)["complete"], pats)
+        # a damaged file is noticed, and patterns that match nothing on Hugging Face say so
+        (snap / "Q5" / "m-00001-of-00002.gguf").resolve().write_bytes(b"short")
+        self.assertFalse(fetch.hf_snapshot_status(self.hub, "owner/gguf", sha, include=want)["complete"])
+        with self.assertRaisesRegex(fetch.FetchError, "no files matching Q2"):
+            fetch.hf_snapshot("owner/gguf", self.hub, revision=sha, include=["Q2/*"], say=lambda s: None)
+
+    def test_a_quantization_hf_download_left_is_recognised(self):
+        # no manifest (`hf download --include` into the cache): judged by the files the patterns match
+        sha = "d" * 40
+        snap = self.hub / "models--owner--gguf" / "snapshots" / sha
+        (snap / "Q5").mkdir(parents=True)
+        (snap / "Q5" / "m-00001-of-00002.gguf").write_bytes(b"x")
+        self.assertTrue(fetch.hf_snapshot_status(self.hub, "owner/gguf", sha, include=["Q5/*"])["complete"])
+        self.assertFalse(fetch.hf_snapshot_status(self.hub, "owner/gguf", sha, include=["Q8/*"])["complete"])
+        self.assertFalse(fetch.hf_snapshot_status(self.hub, "owner/gguf", sha)["complete"], "no config.json: not a whole repo")
+
     def test_a_pinned_commit_only_counts_that_commit(self):
         root = self.hub / "models--owner--name"
         snap = root / "snapshots" / self.sha
@@ -662,7 +701,8 @@ class InstallStepTests(TempDir):
 
     def test_hf_snapshot_step_skips_what_is_already_there(self):
         eng, ins = self.make()
-        eng.hf_status = lambda repo, revision=None, home=None: {"complete": True, "present": True, "hub": "/x", "detail": ""}
+        eng.hf_status = lambda repo, revision=None, home=None, include=None: \
+            {"complete": True, "present": True, "hub": "/x", "detail": ""}
         said = []
         job = a_job("x", ["run"])
         job.say = said.append
@@ -673,10 +713,42 @@ class InstallStepTests(TempDir):
         ins._step_hf_snapshot(job, eng.models["vllmfp4"], {"do": "hf_snapshot", "repo": FP4})
         self.assertEqual(called, [])
         self.assertIn("already downloaded", said[0])
-        eng.hf_status = lambda repo, revision=None, home=None: {"complete": False, "present": False, "detail": "not downloaded"}
+        eng.hf_status = lambda repo, revision=None, home=None, include=None: \
+            {"complete": False, "present": False, "detail": "not downloaded"}
         ins._step_hf_snapshot(job, eng.models["vllmfp4"], {"do": "hf_snapshot", "repo": FP4, "revision": "b" * 40})
         self.assertEqual(len(called), 1)
         self.assertEqual(called[0][0], FP4)
+
+    def test_a_gguf_card_fetches_and_checks_only_its_quantization(self):
+        eng, ins = self.make()
+        asked, called = [], []
+        eng.hf_status = lambda repo, revision=None, home=None, include=None: \
+            (asked.append((repo, revision, include)), {"complete": False, "present": False, "detail": ""})[1]
+        old = fetch.hf_snapshot
+        fetch.hf_snapshot = lambda repo, hub, **k: called.append((repo, k))
+        self.addCleanup(setattr, fetch, "hf_snapshot", old)
+        step = next(s for s in eng.models["qwen4"]["install"]["steps"] if s["do"] == "hf_snapshot")
+        ins._step_hf_snapshot(a_job("x", ["run"]), eng.models["qwen4"], step)
+        want = ["UD-Q5_K_M/*", "mmproj-BF16.gguf"]
+        self.assertEqual(asked, [("unsloth/Qwen4-35B-A3B-GGUF", step["revision"], want)])
+        self.assertEqual(called[0][0], "unsloth/Qwen4-35B-A3B-GGUF")
+        self.assertEqual((called[0][1]["include"], called[0][1]["revision"]), (want, step["revision"]))
+        # the card counts as installed by the same files: the ready check asks with the same patterns
+        asked.clear()
+        eng.image_exists = lambda name: True
+        eng.install_state("qwen4", fresh=True)
+        self.assertIn(("unsloth/Qwen4-35B-A3B-GGUF", step["revision"], want), asked)
+
+    def test_the_llama_cpp_image_is_built_from_the_checked_release(self):
+        eng, ins = self.make()
+        ins._step_docker_build(a_job("x", ["run"]), eng.models["qwen4"], {"do": "docker_build", "build": "llamacpp-cuda"})
+        self.assertEqual(len(self.calls), 1)
+        argv = self.calls[0]
+        self.assertEqual(argv[:4], ["docker", "build", "--tag", "swapper/llama-cpp-cuda:b12973"])
+        self.assertIn("LLAMA_TAG=b12973", argv)
+        self.assertTrue(any(a.startswith("LLAMA_SHA256=") for a in argv) and any(a.startswith("CUDART_SHA256=") for a in argv))
+        self.assertIn("swapper/llama-cpp-cuda:b12973", storage.Storage(eng).footprint(eng.models["qwen4"])["images"],
+                      "Delete removes the image it built")
 
     def test_cache_folders_are_made_for_the_user_not_for_docker(self):
         eng, ins = self.make()

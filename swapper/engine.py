@@ -3,7 +3,8 @@ and how to repoint OpenClaw at whichever one is live.
 
 Model kinds:
   docker          one docker container kept between runs (docker start/stop), made
-                  from the entry's docker_run arguments: vLLM, SGLang, TabbyAPI …
+                  from the entry's docker_run arguments: vLLM, SGLang, TabbyAPI,
+                  llama.cpp's CUDA server (DGX Spark) …
   sglang-docker   the same, under the name the first catalog entry used
   flash-vllm      the original Flash Next recipe's start.sh / stop.sh, run as root
   recipe-script   a recipe whose start.sh / stop.sh run one docker container, run
@@ -610,13 +611,14 @@ class Engine:
         """Where the Swapper downloads to: the box user's cache, which every recipe reads."""
         return Path(self.home) / ".cache/huggingface/hub"
 
-    def hf_status(self, repo: str, revision: str | None = None, home: str | None = None) -> dict:
-        """Is `repo` fully downloaded? In the cache of `home`, or — by default — the box user's: the one
-        the containers mount and the recipes read. (A copy under /root or $HF_HOME isn't theirs.)"""
+    def hf_status(self, repo: str, revision: str | None = None, home: str | None = None, include=None) -> dict:
+        """Is `repo` fully downloaded (or, with `include`, the files of it that match)? In the cache of
+        `home`, or — by default — the box user's: the one the containers mount and the recipes read.
+        (A copy under /root or $HF_HOME isn't theirs.)"""
         hubs = [Path(home) / ".cache/huggingface/hub"] if home else [self.hf_hub()]
         best = None
         for hub in hubs:
-            st = fetch.hf_snapshot_status(hub, repo, revision)
+            st = fetch.hf_snapshot_status(hub, repo, revision, include)
             st["hub"] = str(hub)
             if st["complete"]:
                 return st
@@ -799,6 +801,12 @@ class Engine:
         p = Path(info.get("bin") or "/nonexistent")
         return p if p.is_file() else None
 
+    def llama_build(self) -> int | None:
+        """The upstream build number of the installed llama.cpp ("b12858-mix-86f7dbf" → 12858), or None."""
+        tag = str((self.load_state().get("llamacpp") or {}).get("tag") or "")
+        hit = re.match(r"b(\d+)", tag)
+        return int(hit.group(1)) if hit else None
+
     def mtp_supported(self, exe: Path) -> bool:
         k = str(exe)
         if k not in self._mtp_cache:
@@ -818,7 +826,7 @@ class Engine:
             ok = any(p.is_dir() for p in snaps.glob("*")) if snaps.is_dir() else False
             return ok, "" if ok else f"{repo} not downloaded"
         if "hf_snapshot" in check:
-            st = self.hf_status(check["hf_snapshot"], check.get("revision"), check.get("home"))
+            st = self.hf_status(check["hf_snapshot"], check.get("revision"), check.get("home"), check.get("include"))
             return bool(st["complete"]), "" if st["complete"] else st["detail"]
         if "docker_image_or_container" in check:
             ok = self.image_exists(check["docker_image_or_container"]) or \
@@ -842,7 +850,7 @@ class Engine:
         m = self.models[key]
         if DEMO:
             demo_missing = {"nemotron", "halo27b-q8", "haloflash", "flash", "bolt", "laguna", "ornith",
-                            "vllmfp4"} | self._demo_removed | {k for k, x in self.models.items()
+                            "vllmfp4", "qwen4", "haloqwen4"} | self._demo_removed | {k for k, x in self.models.items()
                                                                if x.get("source") == "custom"}
             st = {"installed": key not in demo_missing, "detail": "" if key not in demo_missing else "not downloaded"}
         elif m["kind"] == "flash-vllm":
@@ -1322,6 +1330,12 @@ class Engine:
         elif kind == "llamacpp":
             if not self.llama_server():
                 raise SwapFailed("llama.cpp isn't installed. Install it from the Provisioning tab.")
+            need_build, have_build = m.get("llamacpp_min_build"), self.llama_build()
+            if isinstance(need_build, int) and have_build is not None and have_build < need_build:
+                raise SwapFailed(
+                    f"{m['title']} needs llama.cpp b{need_build} or newer; this box has b{have_build}. Update it on "
+                    "the Provisioning tab (\"llama.cpp\"), then switch again. If the newest build is still older, "
+                    "its maintainers haven't published one with this model's support yet: try again in a day or two.")
             missing = [f["path"] for f in m.get("files", []) if not self.file_verified(f["repo"], f["path"])]
             if missing:
                 raise SwapFailed(f"{m['title']} isn't downloaded yet ({len(missing)} file(s) missing). Install it from the Models tab.")
@@ -1345,6 +1359,9 @@ class Engine:
                 "--host", "127.0.0.1", "--port", str(self.api_port)]
         if self.key:
             argv += ["--api-key", self.key]
+        if m.get("mmproj_file"):
+            # the vision projector: the card reads images
+            argv += ["--mmproj", str(self.local_file(*self.split_ref(m["mmproj_file"])))]
         argv += list(m.get("args") or [])
         if m.get("spec_args") and self.mtp_supported(exe):
             if m.get("draft_file"):

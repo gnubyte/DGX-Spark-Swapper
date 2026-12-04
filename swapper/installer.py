@@ -996,18 +996,20 @@ class Installer:
 
     def _step_hf_snapshot(self, job: Job, m: dict, step: dict):
         """Download a whole Hugging Face repo into the box user's HF cache (where recipes,
-        vLLM and `hf download` all look), unless some cache already holds it."""
-        repo, revision = step["repo"], step.get("revision")
-        have = self.engine.hf_status(repo, revision)
+        vLLM and `hf download` all look), unless some cache already holds it. A step with
+        "include" (patterns) fetches only the files that match: one quantization of a GGUF repo."""
+        repo, revision, include = step["repo"], step.get("revision"), step.get("include") or None
+        have = self.engine.hf_status(repo, revision, include=include)
+        what = f"{repo} ({', '.join(include)})" if include else repo
         if have["complete"]:
-            job.say(f"{repo} is already downloaded ({have.get('hub')}) — nothing to fetch.")
+            job.say(f"{what} is already downloaded ({have.get('hub')}) — nothing to fetch.")
             return
         if have["present"]:
             job.say(f"{have['detail']}; fetching what's missing.")
         job.say(f"Asking Hugging Face about {repo}…")
         fetch.hf_snapshot(repo, self.engine.hf_hub(), revision=revision, token=self.engine.hf_token(),
                           say=job.say, exclude=tuple(step.get("exclude") or fetch.DEFAULT_EXCLUDE),
-                          owner=self.engine.box_owner())
+                          owner=self.engine.box_owner(), include=include)
 
     def _step_docker_build(self, job: Job, m: dict, step: dict):
         """Build an image from a Dockerfile held in the catalog entry (a list of lines). The image

@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.4.0
+
+- **Qwen4 35B-A3B** (Qwen, released 3 December 2026): a 35B mixture of experts with 3B active, a 1M native window,
+  images in, thinking and tool calling, in Unsloth's `UD-Q5_K_M` GGUF (27 GB of weights plus a 15 GB engram). Marked
+  experimental until it has run on more boxes.
+  - **DGX Spark:** the first llama.cpp card on the Spark. Qwen4 needs llama.cpp b12969 or newer, which no Spark engine
+    image has yet, so the install builds a small image (`swapper/llama-cpp-cuda:b12973`) from llama.cpp's own arm64
+    CUDA 13.5 release, which has kernels for the GB10 (`sm_121a`). Both downloads are checked against the SHA-256 the
+    release publishes, and nothing is compiled. The card serves 256K, four chats at once, with the built-in MTP head
+    drafting (depth 2) and the engram read from the disk as it's needed, as Unsloth's guide runs it. It speaks the
+    Anthropic API too. About 65 tok/s is expected (Unsloth's RTX Spark runs of the 4-bit quant); Spark Swapper
+    measures it after the first load.
+  - **Strix Halo:** a llama.cpp (Vulkan) card at 128K. It needs Unsloth's llama.cpp built on b12969 or newer and says
+    so, rather than failing to load, until that build is installed (Provisioning ▸ llama.cpp).
+- **One quantization, not the whole repo.** An `hf_snapshot` install step can name `include` patterns, as
+  `hf download --include` takes them: Qwen4's card fetches `UD-Q5_K_M/*` and the vision projector (~43 GB) at a pinned
+  commit, not the repo's other ~775 GB of quantizations and engram tables. Whether it is installed is judged by the
+  same files, and another quantization of the same commit is kept track of alongside.
+- llama.cpp cards can name a vision projector (`mmproj_file`) and the oldest llama.cpp build they run on
+  (`llamacpp_min_build`).
+
 ## 2.3.1
 
 - **Flash Next 512K / 1M installs again.** The INT4-AutoRound checkpoint's author squashed its Hugging Face history

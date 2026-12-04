@@ -312,19 +312,25 @@ def _read_text(p: Path) -> str:
         return ""
 
 
-def hf_snapshot_status(hub: Path, repo: str, revision: str | None = None) -> dict:
+def matches_any(path: str, patterns) -> bool:
+    """Whether a repo path matches one of `patterns` (fnmatch, as `hf download --include` takes them)."""
+    return any(fnmatch.fnmatch(path, pat) for pat in patterns or ())
+
+
+def hf_snapshot_status(hub: Path, repo: str, revision: str | None = None, include=None) -> dict:
     """See _hf_snapshot_status; a cache that can't be read (a folder of another user) counts as not there."""
     try:
-        return _hf_snapshot_status(hub, repo, revision)
+        return _hf_snapshot_status(hub, repo, revision, include)
     except OSError as e:
         return {"present": False, "complete": False, "commit": None, "root": str(hf_repo_dir(hub, repo)),
                 "detail": f"{repo}: can't read {hub} ({e.strerror or e})"}
 
 
-def _hf_snapshot_status(hub: Path, repo: str, revision: str | None = None) -> dict:
+def _hf_snapshot_status(hub: Path, repo: str, revision: str | None = None, include=None) -> dict:
     """Is `repo` fully in the Hugging Face cache at `hub`? Works for what this module downloaded
     (it leaves a manifest) and for what `hf download` or a recipe's script left. Pinning a commit
-    means only that commit counts; otherwise whatever `main` points at (or the newest snapshot)."""
+    means only that commit counts; otherwise whatever `main` points at (or the newest snapshot).
+    With `include` (patterns), only the files that match count: one quantization of a GGUF repo."""
     root = hf_repo_dir(hub, repo)
     out = {"present": root.is_dir(), "complete": False, "commit": None, "root": str(root),
            "detail": f"{repo} isn't downloaded"}
@@ -349,19 +355,30 @@ def _hf_snapshot_status(hub: Path, repo: str, revision: str | None = None) -> di
     except (OSError, ValueError):
         pass
     if manifest.get("commit") == commit and isinstance(manifest.get("files"), dict):
+        files = manifest["files"]
+        if include:
+            files = {rel: size for rel, size in files.items() if matches_any(rel, include)}
+            if not files:
+                out["detail"] = f"{repo}: {', '.join(include)} isn't downloaded"
+                return out
         bad = []
-        for rel, size in manifest["files"].items():
+        for rel, size in files.items():
             try:
                 if (snap / rel).stat().st_size != size:
                     bad.append(rel)
             except OSError:
                 bad.append(rel)
         out["complete"] = not bad
-        out["detail"] = "" if not bad else f"{len(bad)} of {len(manifest['files'])} files of {repo} are missing"
+        out["detail"] = "" if not bad else f"{len(bad)} of {len(files)} files of {repo} are missing"
         return out
     # Left by `hf download` or a recipe's own script: no manifest, so judge by the weights.
     if any((root / "blobs").glob("*.incomplete")):
         out["detail"] = f"{repo} is only partly downloaded"
+        return out
+    if include:
+        found = any(p.is_file() and matches_any(p.relative_to(snap).as_posix(), include) for p in snap.rglob("*"))
+        out["complete"] = found
+        out["detail"] = "" if found else f"{repo}: {', '.join(include)} isn't downloaded"
         return out
     if not (snap / "config.json").exists():
         out["detail"] = f"{repo} has no config.json yet"
@@ -488,19 +505,24 @@ def dedupe_weights(files: dict) -> dict:
 
 
 def hf_snapshot(repo: str, hub: Path, *, revision: str | None = None, token: str | None = None, say=print,
-                exclude=DEFAULT_EXCLUDE, owner: tuple[int, int] | None = None, info: dict | None = None) -> dict:
+                exclude=DEFAULT_EXCLUDE, owner: tuple[int, int] | None = None, info: dict | None = None,
+                include=None) -> dict:
     """Download a whole model repo into the Hugging Face cache at `hub`, in the layout
     huggingface_hub uses (blobs/<hash>, snapshots/<commit>/<file> links, refs/main), so
     vLLM, SGLang, TensorFold and `hf download` all find it there and share the copy.
-    Resumable; large files are checked against the SHA-256 Hugging Face publishes."""
+    Resumable; large files are checked against the SHA-256 Hugging Face publishes.
+    `include` (patterns, as `hf download --include` takes them) fetches only the files that
+    match: one quantization out of a GGUF repo that holds twenty."""
     info = info or hf_info(repo, revision, token)
     commit = info.get("sha")
     if not commit or not COMMIT.match(commit):
         raise FetchError(f"Hugging Face didn't say which commit of {repo} this is.")
     files = dedupe_weights({p: m for p, m in info["files"].items()
-                            if not any(fnmatch.fnmatch(p, pat) for pat in exclude)})
+                            if not any(fnmatch.fnmatch(p, pat) for pat in exclude)
+                            and (not include or matches_any(p, include))})
     if not files:
-        raise FetchError(f"{repo} has no files to download.")
+        raise FetchError(f"{repo} has no files matching {', '.join(include)}." if include
+                         else f"{repo} has no files to download.")
     for p in files:
         if p.startswith("/") or ".." in Path(p).parts:
             raise FetchError(f"{repo} lists a file path that leaves its folder ({p!r}); refusing.")
@@ -560,9 +582,18 @@ def hf_snapshot(repo: str, hub: Path, *, revision: str | None = None, token: str
     current = _read_text(main)
     if revision in (None, "main") or not current or not (snaps / current).is_dir():
         _atomic_write(main, commit)
+    listed = {p: m["size"] for p, m in files.items()}
+    if include:
+        # another card may have fetched other files of this commit (another quantization): keep them listed
+        manifest_file = root / f"swapper-manifest.{commit}.json"
+        try:
+            before = json.loads(manifest_file.read_text()) if not manifest_file.is_symlink() else {}
+        except (OSError, ValueError):
+            before = {}
+        if isinstance(before, dict) and before.get("commit") == commit and isinstance(before.get("files"), dict):
+            listed = {**{p: s for p, s in before["files"].items() if isinstance(s, int)}, **listed}
     _atomic_write(root / f"swapper-manifest.{commit}.json", json.dumps(
-        {"repo": repo, "commit": commit, "files": {p: m["size"] for p, m in files.items()},
-         "bytes": total, "at": time.time()}))
+        {"repo": repo, "commit": commit, "files": listed, "bytes": sum(listed.values()), "at": time.time()}))
     _chown_tree(root, owner)
     say(f"{repo}: all {len(files)} files are in place.")
     return {"commit": commit, "files": len(files), "bytes": total, "root": str(root)}
