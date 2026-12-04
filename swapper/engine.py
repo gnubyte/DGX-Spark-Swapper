@@ -46,6 +46,9 @@ DEFAULT_STATE = Path("/var/lib/spark-swapper")
 FRONT_CONF = Path("/etc/nginx/conf.d/spark-model-front.conf")
 FRONT_MARK = "# Written by Spark Swapper"
 _SECRETISH = re.compile(r"KEY|TOKEN|SECRET|PASSWORD", re.I)
+# A place in a card's command line ("docker_run", llama.cpp "args") that the chosen build, window and switches fill
+# with arguments of their own (Engine.fill_slots)
+ARG_SLOT = re.compile(r"\{\{ARGS:([a-z0-9_]+)\}\}")
 DOCKER_KINDS = ("docker", "sglang-docker")
 # No engine phones home: vLLM's usage stats (stats.vllm.ai), Hugging Face's library telemetry, TensorFold's
 # release check and anything that honours DO_NOT_TRACK. Every start gets these; a card's env can't turn them back on.
@@ -190,13 +193,20 @@ STEP_LABELS = {
 }
 
 # What a card lets you change on the page comes from its catalog entry, never from code:
-#   "contexts": [{"tokens", "label", "detail", "pictures", "env", "min_free_gib"?}, …] — the windows it can be served
-#       at, each with the recipe settings that window needs ("pictures": whether Qwen-Image fits beside it). The card's
+#   "contexts": [{"tokens", "label", "detail", "pictures", "env", "args"?, "min_free_gib"?, "add_free_gib"?}, …] — the
+#       windows it can be served at, each with the recipe settings that window needs ("pictures": whether Qwen-Image
+#       fits beside it; "add_free_gib": memory its KV cache needs on top of the build's "min_free_gib"). The card's
 #       "context" is the default.
-#   "switches": [{"name", "label", "detail", "default", "on": {env}, "off": {env}, "warn"?, "needs_hf_token"?,
-#       "gated_repo"?, "requires_file"?, "adds_input"?, "experimental"?}, …] — on/off settings, each a set of env values.
-# The choices are kept in the state dir ("contexts" and "switches" in state.json) — the site config isn't touched —
-# and put into a copy of the card whenever the config is loaded (Engine._with_choices).
+#   "switches": [{"name", "label", "detail", "default", "on": {env}, "off": {env}, "on_args"?, "off_args"?, "warn"?,
+#       "needs_hf_token"?, "gated_repo"?, "requires_file"?, "adds_input"?, "experimental"?}, …] — on/off settings, each
+#       a set of env values (a recipe) or of arguments (a container).
+#   "own_build" {"name", "label", "detail", "size_gb"?, "time"?} with "builds_label", and "variants" marked "choosable"
+#       — builds chosen whatever the window (a GGUF card's quantizations): each variant's "fields" go over the card's.
+#   "arg_slots": {slot: [arguments]} — what each "{{ARGS:slot}}" in its docker_run (or llama.cpp args) stands for by
+#       default; a chosen build ("arg_slots" in its fields), window ("args") or switch ("on_args"/"off_args") puts its
+#       own arguments in a slot instead.
+# The choices are kept in the state dir ("builds", "contexts" and "switches" in state.json) — the site config isn't
+# touched — and put into a copy of the card whenever the config is loaded (Engine._with_choices).
 
 # Qwen-Image runs in ComfyUI as the box user's qwen-image.service, started on demand by ~/.local/bin/qwen-image, which
 # refuses to start it with less than this much memory available (so it can't push the model under its watchdog's
@@ -364,6 +374,10 @@ class Engine:
         d = self.load_state().get("switches")
         return d if isinstance(d, dict) else {}
 
+    def build_choices(self) -> dict:
+        d = self.load_state().get("builds")
+        return d if isinstance(d, dict) else {}
+
     @staticmethod
     def contexts_of(m: dict) -> list[dict]:
         """The windows a card can be served at (its catalog "contexts"), or [] when its window is fixed."""
@@ -390,13 +404,62 @@ class Engine:
         return {k: x for k, x in v.items() if isinstance(x, dict) and isinstance(x.get("fields"), dict)} \
             if isinstance(v, dict) else {}
 
-    def _apply_choices(self, m: dict, chosen: int | None, saved: dict | None) -> dict:
-        """A copy of catalog card `m` served at window `chosen` (its default when None or not offered) with switches
-        `saved` (name → on; defaults for the rest): the variant's fields when that window names one, the recipe
-        settings each choice needs in its env, the window as its context, `switches_on` and the inputs it takes."""
-        contexts, switches = self.contexts_of(m), self.switches_of(m)
+    @classmethod
+    def builds_of(cls, m: dict) -> dict:
+        """The builds a card lets the page choose between whatever the window (its quantizations): name → info, the
+        card's own build first. The own build is the card as the catalog gives it, named and labelled by its
+        "own_build"; the others are its "variants" marked "choosable", whose fields go over the card's. {} when the
+        card has no such choice."""
+        own = m.get("own_build") if m else None
+        if not isinstance(own, dict) or not isinstance(own.get("name"), str) or not own["name"]:
+            return {}
+        out = {own["name"]: {**own, "own": True}}
+        out.update({k: v for k, v in cls.variants_of(m).items() if v.get("choosable") and k != own["name"]})
+        return out
+
+    @classmethod
+    def builds_by_size(cls, m: dict) -> list[tuple[str, dict]]:
+        """builds_of(m) as the page lists them: smallest first (4-bit before 8-bit), whichever is the default."""
+        def size(item):
+            gb = item[1].get("size_gb")
+            return gb if isinstance(gb, (int, float)) and not isinstance(gb, bool) else float("inf")
+        return sorted(cls.builds_of(m).items(), key=size)
+
+    @staticmethod
+    def _slot_lists(d) -> dict:
+        """{slot: [arguments]} out of a catalog "arg_slots", "args", "on_args" or "off_args" (strings only)."""
+        return {k: [str(a) for a in v] for k, v in d.items() if isinstance(k, str) and isinstance(v, list)} \
+            if isinstance(d, dict) else {}
+
+    @staticmethod
+    def fill_slots(args: list, slots: dict) -> list:
+        """A command line with each "{{ARGS:slot}}" element replaced by that slot's arguments (none when the slot is
+        empty). The card's "arg_slots" give each slot's default; the chosen build, window and switches fill theirs in."""
+        out = []
+        for a in args:
+            hit = ARG_SLOT.fullmatch(a) if isinstance(a, str) else None
+            out += slots.get(hit.group(1), []) if hit else [a]
+        return out
+
+    def _apply_choices(self, m: dict, chosen: int | None, saved: dict | None, build: str | None = None) -> dict:
+        """A copy of catalog card `m` as build `build` (one of its builds_of; its own build when None or not offered),
+        served at window `chosen` (its default when None or not offered) with switches `saved` (name → on; defaults
+        for the rest): the build's fields, then the variant's fields when that window names one, the recipe settings
+        each choice needs in its env, the arguments each puts in the command line's {{ARGS:slot}} places, the window
+        as its context, `switches_on` and the inputs it takes."""
+        contexts, switches, builds = self.contexts_of(m), self.switches_of(m), self.builds_of(m)
         m = copy.deepcopy(m)
         env = dict(m.get("env") or {})
+        slots = self._slot_lists(m.get("arg_slots"))
+        if builds:
+            name = build if build in builds else next(iter(builds))
+            if not builds[name].get("own"):
+                fields = copy.deepcopy(builds[name]["fields"])
+                env.update({k: str(v) for k, v in (fields.pop("env", None) or {}).items()})
+                slots.update(self._slot_lists(fields.pop("arg_slots", None)))
+                m.update({k: v for k, v in fields.items()
+                          if k not in ("contexts", "switches", "variants", "key", "own_build")})
+            m["build"] = name
         if contexts:
             profile = self.context_profile(m, chosen) or self.context_profile(m, m.get("context"))
             if profile:
@@ -404,10 +467,12 @@ class Engine:
                 if variant:
                     fields = copy.deepcopy(variant["fields"])
                     env.update({k: str(v) for k, v in (fields.pop("env", None) or {}).items()})
+                    slots.update(self._slot_lists(fields.pop("arg_slots", None)))
                     m.update({k: v for k, v in fields.items() if k not in ("contexts", "switches", "variants", "key")})
                 m["variant"] = profile.get("variant") if variant else None
                 drop = {k for c in contexts for k in (c.get("env") or {})}
                 env = {**{k: v for k, v in env.items() if k not in drop}, **(profile.get("env") or {})}
+                slots.update(self._slot_lists(profile.get("args")))
                 m["context"] = profile["tokens"]
                 # OpenClaw is told the window the model really serves, and its name says so ("… 256K ctx)")
                 m["openclaw_context"] = profile["tokens"]
@@ -416,6 +481,9 @@ class Engine:
                     m["openclaw_model_name"] = re.sub(r"\b\d+[KM] ctx\b", f"{label} ctx", m["openclaw_model_name"])
                 if isinstance(profile.get("min_free_gib"), (int, float)):
                     m["min_free_gib"] = profile["min_free_gib"]
+                # a longer window needs room for its KV cache on top of what the build needs (llama.cpp's windows)
+                if isinstance(profile.get("add_free_gib"), (int, float)) and isinstance(m.get("min_free_gib"), (int, float)):
+                    m["min_free_gib"] = m["min_free_gib"] + profile["add_free_gib"]
                 # a window that serves fewer chats at once than the published "across N" figure drops it
                 perf = m.get("perf")
                 if isinstance(profile.get("streams"), int) and isinstance(perf, dict) \
@@ -427,6 +495,7 @@ class Engine:
                   for s in switches}
             for s in switches:
                 env.update({k: str(v) for k, v in (s.get("on" if on[s["name"]] else "off") or {}).items()})
+                slots.update(self._slot_lists(s.get("on_args" if on[s["name"]] else "off_args")))
             m["switches_on"] = on
             if isinstance(m.get("openclaw_model_name"), str):
                 m["openclaw_model_name"] += "".join(s["name_suffix"] for s in switches
@@ -436,17 +505,20 @@ class Engine:
                        and s["adds_input"] not in inputs]
             if inputs:
                 m["inputs"] = inputs
+        for field in ("docker_run", "args", "spec_args"):
+            if isinstance(m.get(field), list):
+                m[field] = self.fill_slots(m[field], slots)
         m["env"] = env
         return m
 
     def _with_choices(self, cfg: dict) -> dict:
-        """Put each card's chosen window and switches into it (_apply_choices). Where nothing was chosen, the card's
-        defaults apply."""
+        """Put each card's chosen build, window and switches into it (_apply_choices). Where nothing was chosen, the
+        card's defaults apply."""
         models = cfg.get("models") or {}
-        ctx_choice, sw_choice = self.context_choices(), self.switch_choices()
+        ctx_choice, sw_choice, b_choice = self.context_choices(), self.switch_choices(), self.build_choices()
         for key, m in list(models.items()):
-            if self.contexts_of(m) or self.switches_of(m):
-                models[key] = self._apply_choices(m, ctx_choice.get(key), sw_choice.get(key))
+            if self.contexts_of(m) or self.switches_of(m) or self.builds_of(m) or m.get("arg_slots"):
+                models[key] = self._apply_choices(m, ctx_choice.get(key), sw_choice.get(key), b_choice.get(key))
         return cfg
 
     def _base_model(self, key: str) -> dict | None:
@@ -454,31 +526,51 @@ class Engine:
         return config_mod.merge(self._site, config_mod.load_json(self.catalog_path, {}) or {}, self.platform,
                                 self.load_custom())["models"].get(key)
 
-    def preview(self, key: str, tokens: int | None, switches: dict | None) -> dict | None:
-        """Card `key` as it would be with window `tokens` and switches `switches` (nothing is saved)."""
+    def preview(self, key: str, tokens: int | None, switches: dict | None, build: str | None = None) -> dict | None:
+        """Card `key` as it would be with window `tokens`, switches `switches` and build `build` (by default the one
+        chosen now). Nothing is saved."""
         base = self._base_model(key)
-        return self._apply_choices(base, tokens, switches) if base else None
+        if build is None:
+            build = self.build_choices().get(key)
+        return self._apply_choices(base, tokens, switches, build) if base else None
 
     def variant_model(self, key: str, variant: str) -> dict | None:
-        """Card `key` as its `variant` build: served at the first window that uses that build."""
+        """Card `key` as its `variant` build: one of the builds the page chooses between (at the window it has now),
+        or a window's own build (served at the first window that uses it)."""
         m = self.models.get(key)
+        if m and variant in self.builds_of(m):
+            return self.preview(key, m.get("context"), m.get("switches_on"), build=variant)
         tokens = next((c["tokens"] for c in self.contexts_of(m) if c.get("variant") == variant), None) if m else None
         if tokens is None:
             return None
         return self.preview(key, tokens, m.get("switches_on"))
 
+    def variant_label(self, m: dict, variant: str) -> str:
+        info = self.builds_of(m).get(variant) or self.variants_of(m).get(variant) or {}
+        return str(info.get("label") or variant)
+
     def variant_installed(self, key: str, variant: str) -> bool:
+        """Whether build `variant` of card `key` is installed (its ready checks pass), cached like install_state:
+        the page asks about every build of a card on each refresh, and some checks ask docker."""
         if DEMO:
             return False
+        now = time.time()
+        hit = self._install_cache.get(f"{key}@{variant}")
+        if hit and now - hit[0] < 20:
+            return hit[1]["installed"]
         vm = self.variant_model(key, variant)
         ready = ((vm or {}).get("install") or {}).get("ready") or []
-        return bool(vm and ready and all(self._ready(vm, c)[0] for c in ready))
+        ok = bool(vm and ready and all(self._ready(vm, c)[0] for c in ready))
+        self._install_cache[f"{key}@{variant}"] = (now, {"installed": ok, "detail": ""})
+        return ok
 
-    def _choose(self, key: str, tokens: int | None = None, switches: dict | None = None):
+    def _choose(self, key: str, tokens: int | None = None, switches: dict | None = None, build: str | None = None):
         if tokens is not None:
             self.update_state("contexts", lambda d: {**(d if isinstance(d, dict) else {}), key: tokens})
         if switches is not None:
             self.update_state("switches", lambda d: {**(d if isinstance(d, dict) else {}), key: dict(switches)})
+        if build is not None:
+            self.update_state("builds", lambda d: {**(d if isinstance(d, dict) else {}), key: build})
         self.reload_models()
 
     def needs_hf_token(self, m: dict) -> bool:
@@ -640,6 +732,38 @@ class Engine:
             if best is None or (st["present"] and not best["present"]):
                 best = st
         return best or {"present": False, "complete": False, "detail": f"{repo} isn't downloaded"}
+
+    def carry_pins(self) -> list[str]:
+        """A download pinned to a commit Hugging Face no longer has (its repo's history was rewritten) is pinned anew
+        in the catalog, which lists the old commit as "carry_from" when the files are the same: what is already on the
+        disk at the old commit is linked into the new one, so nothing is downloaded again and a container finds the
+        files where the new pin says. Returns "repo@commit" for each snapshot that was carried."""
+        if DEMO:
+            return []
+        done, owner = [], self.box_owner()
+        for key, m in self.models.items():
+            # the card as the catalog gives it: its own build's download too, whichever build is chosen now
+            base = self._base_model(key) or m
+            installs = [base.get("install") or {}] + [(v["fields"].get("install") or {})
+                                                       for v in self.variants_of(base).values()]
+            for step in (s for inst in installs for s in inst.get("steps") or []):
+                olds = step.get("carry_from") if step.get("do") == "hf_snapshot" else None
+                repo, rev, include = step.get("repo"), step.get("revision"), step.get("include") or None
+                if not olds or not repo or not rev or self.hf_status(repo, rev, include=include)["complete"]:
+                    continue
+                for old in olds:
+                    try:
+                        n = fetch.hf_carry_snapshot(self.hf_hub(), repo, old, rev, include, owner)
+                    except (OSError, fetch.FetchError) as e:
+                        self.activity(f"{m['title']}: couldn't link its download at {old[:8]} into {rev[:8]}: {e}")
+                        continue
+                    if n:
+                        self.activity(f"{m['title']}: {repo} moved from commit {old[:8]} to {rev[:8]} (the same "
+                                      f"files); linked the {n} already downloaded, nothing to fetch again")
+                        done.append(f"{repo}@{rev}")
+                        self.forget_install_cache()
+                        break
+        return done
 
     def hf_token_source(self) -> tuple[str | None, str | None]:
         """(token, where it came from): the one saved on the Settings tab, else the site config's
@@ -877,8 +1001,8 @@ class Engine:
         m = self.models[key]
         if DEMO:
             demo_missing = {"nemotron", "halo27b-q8", "haloflash", "flash", "bolt", "laguna", "ornith",
-                            "vllmfp4", "qwen4", "haloqwen4"} | self._demo_removed | {k for k, x in self.models.items()
-                                                               if x.get("source") == "custom"}
+                            "vllmfp4", "qwen4", "qwen4nvfp4", "haloqwen4"} | self._demo_removed \
+                | {k for k, x in self.models.items() if x.get("source") == "custom"}
             st = {"installed": key not in demo_missing, "detail": "" if key not in demo_missing else "not downloaded"}
         elif m["kind"] == "flash-vllm":
             d = Path(m.get("dir", ""))
@@ -943,7 +1067,12 @@ class Engine:
             "hf_repos": self.model_hf_repos(m),
             "disk_bytes": self.disk_sizes.get(key),
             "notes": m.get("notes") or [],
-            # what the page can change: the windows it can be served at, and its on/off settings
+            # what the page can change: the build (quantization) it runs, the windows it can be served at, and its
+            # on/off settings
+            "builds": [self._build_summary(key, m, name, info, inst["installed"])
+                       for name, info in self.builds_by_size(m)] or None,
+            "build": m.get("build"),
+            "builds_label": m.get("builds_label") or "Build",
             "contexts": [self._context_summary(key, m, c, inst["installed"]) for c in self.contexts_of(m)] or None,
             "variant": m.get("variant"),
             "switches": [self._switch_summary(m, s) for s in self.switches_of(m)] or None,
@@ -964,6 +1093,13 @@ class Engine:
         else:
             out["installed"] = installed if not m.get("variant") else self._default_build_installed(key)
         return out
+
+    def _build_summary(self, key: str, m: dict, name: str, info: dict, installed: bool) -> dict:
+        """One build of a card for the page (a quantization): whether it is the one chosen, and whether it's installed."""
+        chosen = name == m.get("build")
+        return {"name": name, "label": info.get("label", name), "detail": info.get("detail", ""), "chosen": chosen,
+                "installed": installed if chosen else self.variant_installed(key, name),
+                "install": {"size_gb": info.get("size_gb"), "time": info.get("time")}}
 
     def _default_build_installed(self, key: str) -> bool:
         """Whether the card's own build (not a variant) is installed, while a variant's window is chosen."""
@@ -1897,9 +2033,12 @@ class Engine:
         return f"{tokens // 1048576}M" if tokens % 1048576 == 0 else f"{tokens // 1024}K"
 
     def describe_settings(self, m: dict, tokens: int | None, switches: dict | None, old_tokens: int | None = None,
-                          old_switches: dict | None = None) -> str:
-        """What a change does, in words: "256K → 128K, abliterated on"."""
+                          old_switches: dict | None = None, build: str | None = None,
+                          old_build: str | None = None) -> str:
+        """What a change does, in words: "UD-Q5_K_M → UD-Q6_K, 256K → 128K, abliterated on"."""
         parts = []
+        if build is not None and old_build is not None and build != old_build:
+            parts.append(f"{self.variant_label(m, old_build)} → {self.variant_label(m, build)}")
         if tokens is not None and old_tokens is not None and tokens != old_tokens:
             parts.append(f"{self.context_label(old_tokens)} → {self.context_label(tokens)}")
         labels = {s["name"]: s.get("label", s["name"]) for s in self.switches_of(m)}
@@ -1914,21 +2053,30 @@ class Engine:
         """Serve card `key` at `tokens` of context (one of its catalog "contexts"). See begin_settings."""
         return self.begin_settings(key, context=tokens)
 
-    def begin_settings(self, key: str, context: int | None = None, switches: dict | None = None) -> Job | None:
-        """Change card `key`'s window and/or switches. The choice is saved; when that model is the one serving, it
-        restarts with it — a job like a switch (steps, a log, and the old settings back if the new ones won't start).
-        None when there's nothing to restart: the model isn't serving (the choice applies the next time it's switched
-        to) or already serves those settings."""
+    def begin_settings(self, key: str, context: int | None = None, switches: dict | None = None,
+                       build: str | None = None) -> Job | None:
+        """Change card `key`'s build (quantization), window and/or switches. The choice is saved; when that model is
+        the one serving, it restarts with it — a job like a switch (steps, a log, and the old settings back if the new
+        ones won't start). None when there's nothing to restart: the model isn't serving (the choice applies the next
+        time it's switched to) or already serves those settings."""
         m = self.models.get(key)
         if not m:
             raise ValueError("Unknown model.")
         contexts, offered = self.contexts_of(m), {s["name"]: s for s in self.switches_of(m)}
+        builds = self.builds_of(m)
         if context is not None:
             if not contexts:
                 raise ValueError(f"{m['title']}'s context can't be changed here.")
             if not self.context_profile(m, context):
                 labels = " or ".join(c.get("label") or self.context_label(c["tokens"]) for c in contexts)
                 raise ValueError(f"{m['title']} can be served at {labels} only.")
+        if build is not None:
+            if not builds:
+                raise ValueError(f"{m['title']} comes in one build only.")
+            if build not in builds:
+                names = [str(info.get("label", b)) for b, info in self.builds_by_size(m)]
+                labels = f"{', '.join(names[:-1])} or {names[-1]}" if len(names) > 1 else names[0]
+                raise ValueError(f"{m['title']} comes as {labels} only.")
         switches = dict(switches or {})
         for name, on in switches.items():
             if name not in offered:
@@ -1936,18 +2084,27 @@ class Engine:
                                  else f"{m['title']} has no settings to change here.")
             if not isinstance(on, bool):
                 raise ValueError(f"Say true or false for {name}.")
-        if context is None and not switches:
+        if context is None and not switches and build is None:
             raise ValueError("Nothing to change.")
         old_sw = dict(m.get("switches_on") or {})
         changed = {n: v for n, v in switches.items() if bool(old_sw.get(n)) != v}
+        old_build = m.get("build") if builds else None
+        new_build = (build if build is not None else old_build) if builds else None
+        build_changed = new_build != old_build
         # the card as it would be: another window can mean another build (a variant) with other abilities
-        target = self.preview(key, context, {**old_sw, **switches}) if context is not None and \
-            context != m.get("context") else m
+        moved = context is not None and context != m.get("context")
+        target = self.preview(key, context if moved else m.get("context"), {**old_sw, **switches},
+                              build=new_build) if moved or build_changed else m
         target = target or m
         for name, on in changed.items():
             why = self.switch_blocker(target, offered[name]) if on else None
             if why:
                 raise ValueError(why)
+        # a build that isn't downloaded yet can be chosen while the card has nothing installed (then its Install
+        # fetches that one); otherwise it is installed first, from Options…, so the card never stops being usable
+        if build_changed and self.install_state(key)["installed"] and not self.variant_installed(key, new_build):
+            raise ValueError(f"{self.variant_label(m, new_build)} isn't installed yet. Install it from Options… on the "
+                             "card first (the model that is serving keeps serving).")
         if target is not m:
             for name, on in {**old_sw, **switches}.items():
                 why = self._switch_unsupported(target, offered[name]) if on and name in offered else None
@@ -1969,31 +2126,33 @@ class Engine:
         old = int(m["context"])
         new = context if context is not None else old
         new_sw = {**old_sw, **switches} if offered else None
-        what = self.describe_settings(m, new, changed, old, old_sw)
+        what = self.describe_settings(m, new, changed, old, old_sw, new_build, old_build)
         if key not in (st["active"], st["loading"]):
-            if old != new or changed:
-                self._choose(key, new if contexts else None, new_sw)
-                said = what if changed else f"context set to {self.context_label(new)}"
+            if old != new or changed or build_changed:
+                self._choose(key, new if contexts else None, new_sw, new_build)
+                said = what if changed or build_changed else f"context set to {self.context_label(new)}"
                 self.activity(f"{m['title']}: {said} — it applies the next time it's switched to")
             return None
         served = (st["models"].get(key) or {}).get("served_context")
-        if old == new and served in (None, new) and not changed:
+        if old == new and served in (None, new) and not changed and not build_changed:
             return None
         if not self._swap_lock.acquire(blocking=False):
             raise RuntimeError("A switch is already in progress.")
         try:
-            kind = "settings" if changed else "context"
+            kind = "settings" if changed or build_changed else "context"
             job = Job(key, key, [kind, "pictures", "stop", "memory", "start", "verify"])
             job.kind, job.context, job.change = kind, new, what
             self.job = job
             threading.Thread(target=self._run_settings,
-                             args=(job, served or old, old_sw if offered else None, new_sw), daemon=True).start()
+                             args=(job, served or old, old_sw if offered else None, new_sw, old_build, new_build),
+                             daemon=True).start()
             return job
         except Exception:
             self._swap_lock.release()
             raise
 
-    def _run_settings(self, job: Job, old: int, old_sw: dict | None, new_sw: dict | None):
+    def _run_settings(self, job: Job, old: int, old_sw: dict | None, new_sw: dict | None,
+                      old_build: str | None = None, new_build: str | None = None):
         key, tokens = job.target, job.context
         m0 = self.models[key]
         title, has_contexts = m0["title"], bool(self.contexts_of(m0))
@@ -2018,13 +2177,14 @@ class Engine:
             # and only then the new ones are saved
             cur = "stop"; job.step(cur, "running")
             self.stop_model(key, job)
-            self._choose(key, tokens if has_contexts else None, new_sw)
+            self._choose(key, tokens if has_contexts else None, new_sw, new_build)
             m = self.models[key]
             touched = set((profile or {}).get("env") or {})
             for s in self.switches_of(m):
                 touched |= set(s.get("on") or {}) | set(s.get("off") or {})
-            job.say(f"New settings: {shown_env({k: v for k, v in (m.get('env') or {}).items() if k in touched})}"
-                    + (f" — runs from {m['dir']}" if m.get("variant") and m.get("dir") else ""))
+            # a recipe takes its settings in its environment; a container's are in its command line (docker_run)
+            shown = shown_env({k: v for k, v in (m.get('env') or {}).items() if k in touched}) or what
+            job.say(f"New settings: {shown}" + (f" — runs from {m['dir']}" if m.get("variant") and m.get("dir") else ""))
             job.step(cur, "done")
             cur = "memory"; job.step(cur, "running")
             self.check_cancel(job)
@@ -2061,14 +2221,15 @@ class Engine:
                                           "at": time.time(), "ok": False, "error": msg})
             self.activity(f"{title}: changing {what} failed: {msg}")
             if cur in ("memory", "start", "verify"):
-                self._settings_rollback(job, key, old if has_contexts else None, old_sw)
+                self._settings_rollback(job, key, old if has_contexts else None, old_sw, old_build)
         finally:
             self._voice("resume_after_switch", job)
             job.finished = time.time()
             self._status_cache = None
             self._swap_lock.release()
 
-    def _settings_rollback(self, job: Job, key: str, old: int | None, old_sw: dict | None):
+    def _settings_rollback(self, job: Job, key: str, old: int | None, old_sw: dict | None,
+                           old_build: str | None = None):
         title = self.models[key]["title"]
         settings = job.kind == "settings" or old is None
         was = "its previous settings" if settings else self.context_label(old)
@@ -2078,8 +2239,9 @@ class Engine:
             new_container = self.models[key].get("container")
             if self.model_running(key, self.running_containers(), self.active_units()):
                 self.stop_model(key, job)          # whatever the new settings started
-            self._choose(key, old, old_sw)
-            if self.models[key].get("container") != new_container and                     self.model_running(key, self.running_containers(), self.active_units()):
+            self._choose(key, old, old_sw, old_build)
+            if self.models[key].get("container") != new_container and \
+                    self.model_running(key, self.running_containers(), self.active_units()):
                 self.stop_model(key, job)
             self.wait_memory(key, job)
             self.start_model(key, job)
@@ -2227,7 +2389,12 @@ class Engine:
     # ── boot reconcile ──
     def reconcile_at_boot(self):
         """Bring the last chosen model back (see _reconcile_model), then the voice NIM Vision Server was using:
-        after the model, so a loading model always gets its memory first."""
+        after the model, so a loading model always gets its memory first. Downloads whose pin moved to a new commit
+        are linked into it first (carry_pins)."""
+        try:
+            self.carry_pins()
+        except Exception as e:  # noqa: BLE001 — never stops the service
+            self.activity(f"Couldn't link a moved download into its new commit: {e}")
         try:
             self._reconcile_model()
         finally:

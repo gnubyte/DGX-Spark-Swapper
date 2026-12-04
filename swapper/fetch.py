@@ -358,8 +358,11 @@ def _hf_snapshot_status(hub: Path, repo: str, revision: str | None = None, inclu
         files = manifest["files"]
         if include:
             files = {rel: size for rel, size in files.items() if matches_any(rel, include)}
-            if not files:
-                out["detail"] = f"{repo}: {', '.join(include)} isn't downloaded"
+            # every pattern must have been fetched: quantizations share the vision projector, so one of them
+            # downloaded doesn't make another one there
+            missing = [pat for pat in include if not any(fnmatch.fnmatch(rel, pat) for rel in files)]
+            if not files or missing:
+                out["detail"] = f"{repo}: {', '.join(missing or include)} isn't downloaded"
                 return out
         bad = []
         for rel, size in files.items():
@@ -376,9 +379,10 @@ def _hf_snapshot_status(hub: Path, repo: str, revision: str | None = None, inclu
         out["detail"] = f"{repo} is only partly downloaded"
         return out
     if include:
-        found = any(p.is_file() and matches_any(p.relative_to(snap).as_posix(), include) for p in snap.rglob("*"))
-        out["complete"] = found
-        out["detail"] = "" if found else f"{repo}: {', '.join(include)} isn't downloaded"
+        here = [p.relative_to(snap).as_posix() for p in snap.rglob("*") if p.is_file()]
+        missing = [pat for pat in include if not any(fnmatch.fnmatch(rel, pat) for rel in here)]
+        out["complete"] = not missing
+        out["detail"] = "" if not missing else f"{repo}: {', '.join(missing)} isn't downloaded"
         return out
     if not (snap / "config.json").exists():
         out["detail"] = f"{repo} has no config.json yet"
@@ -597,6 +601,81 @@ def hf_snapshot(repo: str, hub: Path, *, revision: str | None = None, token: str
     _chown_tree(root, owner)
     say(f"{repo}: all {len(files)} files are in place.")
     return {"commit": commit, "files": len(files), "bytes": total, "root": str(root)}
+
+
+def hf_carry_snapshot(hub: Path, repo: str, old: str, new: str, include=None,
+                      owner: tuple[int, int] | None = None) -> int:
+    """Link the files snapshot `old` of `repo` holds (those matching `include`) into snapshot `new`, downloading
+    nothing: for a pin moved to another commit whose files are byte-identical (a repo whose history was rewritten,
+    so the old commit is gone from Hugging Face). Only a file whose link leads to a blob of this repo at the size
+    the Swapper's manifest of `old` lists is carried. Returns how many files were linked (0: nothing to carry)."""
+    if not (COMMIT.match(old or "") and COMMIT.match(new or "")) or old == new:
+        return 0
+    root = hf_repo_dir(Path(hub), repo)
+    blobs, snaps = root / "blobs", root / "snapshots"
+    if not (snaps / old).is_dir() or not blobs.is_dir():
+        return 0
+    _check_root(root, owner)
+    for d in (blobs, snaps, snaps / old):
+        if d.is_symlink():
+            raise FetchError(f"{d} is a link; refusing to write through it.")
+    try:
+        manifest = json.loads((root / f"swapper-manifest.{old}.json").read_text())
+    except (OSError, ValueError):
+        return 0
+    listed = manifest.get("files") if isinstance(manifest, dict) and manifest.get("commit") == old else None
+    if not isinstance(listed, dict):
+        return 0
+    real_blobs = blobs.resolve()
+    carried = {}
+    for rel, size in listed.items():
+        if not isinstance(rel, str) or not isinstance(size, int) or (include and not matches_any(rel, include)):
+            continue
+        if rel.startswith("/") or ".." in Path(rel).parts:
+            continue
+        link = snaps / old / rel
+        if not link.is_symlink():
+            continue
+        blob = Path(os.path.normpath(link.parent / os.readlink(link)))
+        if blob.parent.resolve() != real_blobs or blob.is_symlink() or not blob.is_file() or blob.stat().st_size != size:
+            continue
+        carried[rel] = (blob, size)
+    if not carried:
+        return 0
+    snap = snaps / new
+    snap.mkdir(exist_ok=True)
+    if snap.is_symlink():
+        raise FetchError(f"{snap} is a link; refusing to write through it.")
+    for rel, (blob, _size) in carried.items():
+        link = snap / rel
+        link.parent.mkdir(parents=True, exist_ok=True)
+        target = os.path.relpath(blob, link.parent)
+        if link.is_symlink() and os.readlink(link) == target:
+            continue
+        if link.is_symlink() or link.exists():
+            link.unlink()
+        link.symlink_to(target)
+    manifest_file = root / f"swapper-manifest.{new}.json"
+    try:
+        before = json.loads(manifest_file.read_text()) if not manifest_file.is_symlink() else {}
+    except (OSError, ValueError):
+        before = {}
+    files = {p: s for p, s in (before.get("files") or {}).items() if isinstance(s, int)} \
+        if isinstance(before, dict) and before.get("commit") == new and isinstance(before.get("files"), dict) else {}
+    files.update({rel: size for rel, (_blob, size) in carried.items()})
+    _atomic_write(manifest_file, json.dumps({"repo": repo, "commit": new, "files": files,
+                                             "bytes": sum(files.values()), "at": time.time(), "carried_from": old}))
+    refs = root / "refs"
+    if refs.is_dir() and not refs.is_symlink() and _read_text(refs / "main") == old:
+        _atomic_write(refs / "main", new)
+    _chown_tree(snap, owner)
+    if owner and hasattr(os, "lchown"):
+        for p in (manifest_file, refs / "main"):
+            try:
+                os.lchown(p, *owner)
+            except OSError:
+                pass
+    return len(carried)
 
 
 # ── GitHub releases ──

@@ -198,13 +198,145 @@
       "platforms": ["nvidia-gb10"],
       "family": "qwen4-35b-a3b",
       "title": "Qwen4 35B-A3B",
-      "tagline": "Qwen's new 35B mixture of experts (3B active) in Unsloth's 5-bit GGUF: images in, thinking and tool calling, 256K context, and most of the Spark left free.",
+      "tagline": "Qwen's new 35B mixture of experts (3B active) in Unsloth's GGUFs, 4 to 8-bit: images in, thinking and tool calling, windows from 128K to the full 1M, and most of the Spark left free.",
       "engine": "llama.cpp b12973 (CUDA) · UD-Q5_K_M GGUF · MTP drafts",
       "experimental": true,
       "kind": "docker",
       "container": "swapper-qwen4-35b-a3b",
       "served_id": "qwen4-35b-a3b",
       "context": 262144,
+      "contexts": [
+        { "tokens": 131072, "label": "128K", "pictures": true, "add_free_gib": -3,
+          "detail": "four chats share a 128K KV cache (~3 GiB) — the least memory",
+          "args": { "ctx": ["--ctx-size", "131072"] } },
+        { "tokens": 262144, "label": "256K", "pictures": true, "add_free_gib": 0,
+          "detail": "four chats share a 256K KV cache (~5.5 GiB) and any one can use all of it",
+          "args": { "ctx": ["--ctx-size", "262144"] } },
+        { "tokens": 524288, "label": "512K", "pictures": true, "add_free_gib": 6,
+          "detail": "one 512K chat, or several shorter ones (KV cache ~11 GiB)",
+          "args": { "ctx": ["--ctx-size", "524288"] } },
+        { "tokens": 1048576, "label": "1M", "pictures": false, "add_free_gib": 17,
+          "detail": "the model's native 1,048,576 tokens (KV cache ~22 GiB) — no room left for pictures",
+          "args": { "ctx": ["--ctx-size", "1048576"] } }
+      ],
+      "builds_label": "Quantization",
+      "own_build": {
+        "name": "q5", "label": "UD-Q5_K_M", "size_gb": 50,
+        "time": "15–40 minutes: downloads ~43 GB of weights",
+        "detail": "5-bit, 42 GB (27 GB in memory, the 15 GB engram read from the disk): close to the full model and quick, the default"
+      },
+      "variants": {
+        "q4": {
+          "label": "UD-Q4_K_XL", "choosable": true, "size_gb": 44,
+          "time": "15–35 minutes: downloads ~37 GB of weights",
+          "detail": "4-bit, 36 GB (25 GB in memory, an 11.5 GB engram): the fastest, a little less exact — the quantization Unsloth measured on a Spark",
+          "fields": {
+            "engine": "llama.cpp b12973 (CUDA) · UD-Q4_K_XL GGUF · MTP drafts",
+            "min_free_gib": 50,
+            "eta": "about a minute (maps ~25 GB of weights; the engram table is read from the disk as it's needed)",
+            "openclaw_model_name": "Qwen4 35B-A3B UD-Q4_K_XL (llama.cpp, MTP, images, 256K ctx)",
+            "perf": {
+              "decode": 78, "range": "75–81", "estimate": true,
+              "source": "Unsloth's runs on an RTX Spark (128 GB, mainline llama.cpp): UD-Q4_K_XL decodes 62.8–65.5 tok/s alone without drafts and 75–81 with its MTP head. Spark Swapper measures it after the first load"
+            },
+            "arg_slots": { "model": ["--model", "/root/.cache/huggingface/hub/models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/85a51187d937d87d799be9a10fa30732ee31432c/UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf"] },
+            "install": {
+              "requires": ["docker"],
+              "size_gb": 44,
+              "time": "15–35 minutes: downloads ~37 GB of weights and the ~0.8 GB llama.cpp release it builds its image from",
+              "note": "Only the UD-Q4_K_XL quantization and the vision projector are downloaded, into the Hugging Face cache.",
+              "steps": [
+                { "do": "mkdirs", "paths": ["{{HOME}}/.cache/huggingface"] },
+                { "do": "docker_build", "build": "llamacpp-cuda" },
+                { "do": "hf_snapshot", "repo": "unsloth/Qwen4-35B-A3B-GGUF", "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
+                  "include": ["UD-Q4_K_XL/*", "mmproj-BF16.gguf"] }
+              ],
+              "ready": [
+                { "docker_image_or_container": "swapper/llama-cpp-cuda:b12973", "container": "swapper-qwen4-35b-a3b" },
+                { "hf_snapshot": "unsloth/Qwen4-35B-A3B-GGUF", "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
+                  "include": ["UD-Q4_K_XL/*", "mmproj-BF16.gguf"] }
+              ]
+            }
+          }
+        },
+        "q6": {
+          "label": "UD-Q6_K", "choosable": true, "size_gb": 58,
+          "time": "20–50 minutes: downloads ~52 GB of weights",
+          "detail": "6-bit, 51 GB (29 GB in memory, a 22 GB 8-bit engram): nearer the full model, a little slower",
+          "fields": {
+            "engine": "llama.cpp b12973 (CUDA) · UD-Q6_K GGUF · MTP drafts",
+            "min_free_gib": 64,
+            "eta": "about a minute (maps ~29 GB of weights; the engram table is read from the disk as it's needed)",
+            "openclaw_model_name": "Qwen4 35B-A3B UD-Q6_K (llama.cpp, MTP, images, 256K ctx)",
+            "perf": {
+              "decode": 60, "range": "52–68", "estimate": true,
+              "source": "estimate: Unsloth's UD-Q4_K_XL runs on an RTX Spark (75–81 tok/s with MTP), scaled down by the weights a token reads; no UD-Q6_K run on a Spark is published yet. Spark Swapper measures it after the first load"
+            },
+            "arg_slots": { "model": ["--model", "/root/.cache/huggingface/hub/models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/85a51187d937d87d799be9a10fa30732ee31432c/UD-Q6_K/Qwen4-35B-A3B-UD-Q6_K-00001-of-00002.gguf"] },
+            "install": {
+              "requires": ["docker"],
+              "size_gb": 58,
+              "time": "20–50 minutes: downloads ~52 GB of weights and the ~0.8 GB llama.cpp release it builds its image from",
+              "note": "Only the UD-Q6_K quantization and the vision projector are downloaded, into the Hugging Face cache. UD-Q6_K and UD-Q8_K_XL share their 22 GB engram: with one of them installed, the other needs that much less.",
+              "steps": [
+                { "do": "mkdirs", "paths": ["{{HOME}}/.cache/huggingface"] },
+                { "do": "docker_build", "build": "llamacpp-cuda" },
+                { "do": "hf_snapshot", "repo": "unsloth/Qwen4-35B-A3B-GGUF", "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
+                  "include": ["UD-Q6_K/*", "mmproj-BF16.gguf"] }
+              ],
+              "ready": [
+                { "docker_image_or_container": "swapper/llama-cpp-cuda:b12973", "container": "swapper-qwen4-35b-a3b" },
+                { "hf_snapshot": "unsloth/Qwen4-35B-A3B-GGUF", "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
+                  "include": ["UD-Q6_K/*", "mmproj-BF16.gguf"] }
+              ]
+            }
+          }
+        },
+        "q8": {
+          "label": "UD-Q8_K_XL", "choosable": true, "size_gb": 70,
+          "time": "25–60 minutes: downloads ~63 GB of weights",
+          "detail": "8-bit, 62 GB (41 GB in memory, the same 22 GB engram as UD-Q6_K): as close to the original as a GGUF gets, the slowest",
+          "fields": {
+            "engine": "llama.cpp b12973 (CUDA) · UD-Q8_K_XL GGUF · MTP drafts",
+            "min_free_gib": 75,
+            "eta": "about a minute (maps ~41 GB of weights; the engram table is read from the disk as it's needed)",
+            "openclaw_model_name": "Qwen4 35B-A3B UD-Q8_K_XL (llama.cpp, MTP, images, 256K ctx)",
+            "perf": {
+              "decode": 45, "range": "40–52", "estimate": true,
+              "source": "estimate: Unsloth's UD-Q4_K_XL runs on an RTX Spark (75–81 tok/s with MTP), scaled down by the weights a token reads; no UD-Q8_K_XL run on a Spark is published yet. Spark Swapper measures it after the first load"
+            },
+            "arg_slots": { "model": ["--model", "/root/.cache/huggingface/hub/models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/85a51187d937d87d799be9a10fa30732ee31432c/UD-Q8_K_XL/Qwen4-35B-A3B-UD-Q8_K_XL-00001-of-00002.gguf"] },
+            "install": {
+              "requires": ["docker"],
+              "size_gb": 70,
+              "time": "25–60 minutes: downloads ~63 GB of weights and the ~0.8 GB llama.cpp release it builds its image from",
+              "note": "Only the UD-Q8_K_XL quantization and the vision projector are downloaded, into the Hugging Face cache. UD-Q6_K and UD-Q8_K_XL share their 22 GB engram: with one of them installed, the other needs that much less.",
+              "steps": [
+                { "do": "mkdirs", "paths": ["{{HOME}}/.cache/huggingface"] },
+                { "do": "docker_build", "build": "llamacpp-cuda" },
+                { "do": "hf_snapshot", "repo": "unsloth/Qwen4-35B-A3B-GGUF", "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
+                  "include": ["UD-Q8_K_XL/*", "mmproj-BF16.gguf"] }
+              ],
+              "ready": [
+                { "docker_image_or_container": "swapper/llama-cpp-cuda:b12973", "container": "swapper-qwen4-35b-a3b" },
+                { "hf_snapshot": "unsloth/Qwen4-35B-A3B-GGUF", "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
+                  "include": ["UD-Q8_K_XL/*", "mmproj-BF16.gguf"] }
+              ]
+            }
+          }
+        }
+      },
+      "switches": [
+        { "name": "mtp", "label": "MTP drafts", "off_label": "No MTP drafts", "default": true,
+          "detail": "Qwen4's own multi-token-prediction head drafts two tokens a step and llama.cpp checks them: about 20% faster in Unsloth's Spark runs. Off: plain decoding. (DFlash2 drafts need SGLang: that's the Qwen4 35B-A3B NVFP4 · SGLang card.)",
+          "on_args": { "spec": ["--spec-type", "draft-mtp", "--spec-draft-n-max", "2"] },
+          "off_args": { "spec": [] } }
+      ],
+      "arg_slots": {
+        "model": ["--model", "/root/.cache/huggingface/hub/models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/85a51187d937d87d799be9a10fa30732ee31432c/UD-Q5_K_M/Qwen4-35B-A3B-UD-Q5_K_M-00001-of-00002.gguf"],
+        "ctx": ["--ctx-size", "262144"],
+        "spec": ["--spec-type", "draft-mtp", "--spec-draft-n-max", "2"]
+      },
       "vision": true,
       "inputs": ["images"],
       "anthropic_api": true,
@@ -221,23 +353,25 @@
       "repo": "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF",
       "notes": [
         "Experimental: the first llama.cpp card on the DGX Spark, for a model released on 3 December 2026. It runs llama.cpp b12973, the first build with Qwen4 support, from the project's own arm64 CUDA 13.5 release (kernels for the Spark's GB10, sm_121a): the install checks both downloads against the SHA-256 the release publishes and builds a small image from them, nothing is compiled.",
-        "Each quantization is two files: the model with its MTP head, and the 15 GB engram (n-gram table). The engram stays on the CPU side and is read from the disk as it's needed, as Unsloth's guide runs it, so the first prompts after a start are slower.",
+        "Options… chooses the quantization (UD-Q4_K_XL, UD-Q5_K_M, UD-Q6_K or UD-Q8_K_XL; each is its own download, and the ones not in use stay installed), the window (128K to the model's native 1M: four chats share its KV cache and any one can use all of it) and MTP drafts. Delete… removes every quantization at once.",
+        "Each quantization is two files: the model with its MTP head, and the engram (n-gram table: 11.5 GB at UD-Q4_K_XL, 15 GB at UD-Q5_K_M, 22 GB at UD-Q6_K and UD-Q8_K_XL, which share it). The engram stays on the CPU side and is read from the disk as it's needed, as Unsloth's guide runs it, so the first prompts after a start are slower.",
+        "DFlash2 drafts and NVFP4 weights need SGLang: that's the Qwen4 35B-A3B (NVFP4 · SGLang) card. llama.cpp has no DFlash.",
         "Images go in as image_url parts (vision projector mmproj-BF16). Thinking is on by default: send reasoning_effort (xhigh, high, low or off) at the top level of a request to change it. Inside chat_template_kwargs llama-server refuses it (HTTP 500) unless enable_thinking goes with it."
       ],
       "install": {
         "requires": ["docker"],
         "size_gb": 50,
         "time": "15–40 minutes: downloads ~43 GB of weights and the ~0.8 GB llama.cpp release it builds its image from",
-        "note": "Needs about 50 GB of free disk. Weights go to the Hugging Face cache: only the UD-Q5_K_M quantization and the vision projector, not the repo's other twenty quantizations.",
+        "note": "Weights go to the Hugging Face cache: only the UD-Q5_K_M quantization and the vision projector, not the repo's other quantizations (Options… on the card installs another one).",
         "steps": [
           { "do": "mkdirs", "paths": ["{{HOME}}/.cache/huggingface"] },
           { "do": "docker_build", "build": "llamacpp-cuda" },
-          { "do": "hf_snapshot", "repo": "unsloth/Qwen4-35B-A3B-GGUF", "revision": "a1d33fca9a3f7cab8a959f600ff3afb9a02d3aa3",
-            "include": ["UD-Q5_K_M/*", "mmproj-BF16.gguf"] }
+          { "do": "hf_snapshot", "repo": "unsloth/Qwen4-35B-A3B-GGUF", "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
+            "include": ["UD-Q5_K_M/*", "mmproj-BF16.gguf"], "carry_from": ["a1d33fca9a3f7cab8a959f600ff3afb9a02d3aa3"] }
         ],
         "ready": [
           { "docker_image_or_container": "swapper/llama-cpp-cuda:b12973", "container": "swapper-qwen4-35b-a3b" },
-          { "hf_snapshot": "unsloth/Qwen4-35B-A3B-GGUF", "revision": "a1d33fca9a3f7cab8a959f600ff3afb9a02d3aa3",
+          { "hf_snapshot": "unsloth/Qwen4-35B-A3B-GGUF", "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
             "include": ["UD-Q5_K_M/*", "mmproj-BF16.gguf"] }
         ]
       },
@@ -245,21 +379,125 @@
         "--network", "host", "--gpus", "all", "--ulimit", "memlock=-1", "--restart", "unless-stopped",
         "-v", "{{HOME}}/.cache/huggingface:/root/.cache/huggingface:ro",
         "swapper/llama-cpp-cuda:b12973",
-        "--model", "/root/.cache/huggingface/hub/models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/a1d33fca9a3f7cab8a959f600ff3afb9a02d3aa3/UD-Q5_K_M/Qwen4-35B-A3B-UD-Q5_K_M-00001-of-00002.gguf",
-        "--mmproj", "/root/.cache/huggingface/hub/models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/a1d33fca9a3f7cab8a959f600ff3afb9a02d3aa3/mmproj-BF16.gguf",
+        "{{ARGS:model}}",
+        "--mmproj", "/root/.cache/huggingface/hub/models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/85a51187d937d87d799be9a10fa30732ee31432c/mmproj-BF16.gguf",
         "--alias", "qwen4-35b-a3b",
         "--host", "127.0.0.1", "--port", "{{API_PORT}}", "--api-key", "{{API_KEY}}",
-        "--ctx-size", "262144", "--parallel", "4", "--kv-unified",
+        "{{ARGS:ctx}}", "--parallel", "4", "--kv-unified",
         "--n-gpu-layers", "999", "--flash-attn", "on", "--jinja",
         "--load-mode", "mmap", "--lazy-mode", "on", "--override-tensor", "per_layer_token_embd=CPU",
-        "--spec-type", "draft-mtp", "--spec-draft-n-max", "2",
+        "{{ARGS:spec}}",
         "--temp", "1.0", "--top-p", "0.95", "--top-k", "20", "--min-p", "0.0",
         "--no-webui"
       ]
     },
 
-    "bolt": {
+    "qwen4nvfp4": {
       "order": 4,
+      "platforms": ["nvidia-gb10"],
+      "family": "qwen4-35b-a3b",
+      "title": "Qwen4 35B-A3B (NVFP4 · SGLang)",
+      "tagline": "The setup behind SGLang's Spark numbers: RadixArk's NVFP4 checkpoint with the DFlash2 block drafter, on SGLang's Qwen4 branch. Images in, windows up to 512K.",
+      "engine": "SGLang (Qwen4 branch, PR #55182 at b69214f) · NVFP4 · DFlash2 drafts",
+      "experimental": true,
+      "kind": "docker",
+      "container": "swapper-qwen4-nvfp4",
+      "served_id": "qwen4-35b-a3b-nvfp4",
+      "context": 262144,
+      "contexts": [
+        { "tokens": 131072, "label": "128K", "pictures": false, "streams": 8,
+          "detail": "up to eight chats at once, each up to 128K",
+          "args": { "ctx": ["--context-length", "131072"] } },
+        { "tokens": 262144, "label": "256K", "pictures": false, "streams": 8,
+          "detail": "up to eight chats at once, each up to 256K — the recipe's own setting",
+          "args": { "ctx": ["--context-length", "262144"] } },
+        { "tokens": 524288, "label": "512K", "pictures": false, "streams": 8,
+          "detail": "the longest chats SGLang fits here with DFlash2 (its BF16 KV cache holds ~858K tokens in all)",
+          "args": { "ctx": ["--context-length", "524288"] } }
+      ],
+      "switches": [
+        { "name": "dflash2", "label": "DFlash2 drafts", "off_label": "MTP drafts instead of DFlash2", "default": true,
+          "experimental": true, "name_suffix": " · DFlash2",
+          "detail": "RadixArk's DFlash2 drafter (a 0.8 GB block model) proposes 8 tokens at once and SGLang verifies the block: the fastest single chat measured on a Spark. It needs a BF16 KV cache, so the model's own FP4 cache isn't used. Off: Qwen4's built-in MTP head drafts instead (NEXTN, 3 steps), with the FP4 KV cache.",
+          "on_args": { "spec": ["--speculative-algorithm", "DFLASH",
+                                "--speculative-draft-model-path", "/root/.cache/huggingface/hub/models--RadixArk--Qwen4-35B-A3B-Dflash2/snapshots/cb9d9b21871526620506c9a6fb4d3f5ffff1bdc7",
+                                "--speculative-dflash-block-size", "8", "--speculative-draft-kv-cache-dtype", "bf16",
+                                "--speculative-use-block-verification"] },
+          "off_args": { "spec": ["--speculative-algorithm", "NEXTN", "--speculative-num-steps", "3",
+                                 "--speculative-eagle-topk", "1", "--speculative-num-draft-tokens", "4"] } }
+      ],
+      "arg_slots": {
+        "ctx": ["--context-length", "262144"],
+        "spec": ["--speculative-algorithm", "DFLASH",
+                 "--speculative-draft-model-path", "/root/.cache/huggingface/hub/models--RadixArk--Qwen4-35B-A3B-Dflash2/snapshots/cb9d9b21871526620506c9a6fb4d3f5ffff1bdc7",
+                 "--speculative-dflash-block-size", "8", "--speculative-draft-kv-cache-dtype", "bf16",
+                 "--speculative-use-block-verification"]
+      },
+      "vision": true,
+      "inputs": ["images"],
+      "min_free_gib": 90,
+      "start_timeout_s": 2400,
+      "eta": "9–13 minutes the first time (SGLang compiles its kernels and captures CUDA graphs), about 5 after",
+      "openclaw_provider": "qwen4nvfp4",
+      "openclaw_model_name": "Qwen4 35B-A3B NVFP4 (SGLang, images, 256K ctx)",
+      "openclaw_context": 262144,
+      "perf": {
+        "decode": 49.1, "decode_concurrent": 115.6, "concurrency": 4, "estimate": true,
+        "source": "tonyd2wild's Qwen4-35B-A3B-DGX-Spark runs of this setup (SGLang PR #55182, NVFP4 + DFlash2, mem 0.65, 512 tokens, ordinary prompts): 49.1 tok/s alone, 115.6 across 4, a ~9K-token prompt in 2.15 s, 2.09 tokens accepted a step. SGLang's own 104.1 tok/s for one chat goes with the acceptance on the drafter's card (4.35, pooled over maths, code and chat benchmarks): 49.1 × 4.35 / 2.09 ≈ 102. Spark Swapper measures it after the first load"
+      },
+      "repo": "https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4",
+      "notes": [
+        "Experimental, and the speeds aren't SGLang's headline: their 104 tok/s for one chat goes with prompts the drafter predicts well (4.35 tokens accepted a step on its card's maths and code benchmarks). On ordinary prompts the same setup accepted 2.09 and measured 49 tok/s alone and 116 across four: the fastest single chat measured on a Spark, about 2% ahead of vLLM NVFP4 with MTP (which does more across four, 141).",
+        "DFlash2 needs the Qwen4 DFlash hidden-state capture that isn't in SGLang's published lmsysorg/sglang:qwen4 image yet, so the install builds swapper/sglang-qwen4:pr55182-b69214f: that image (pinned by digest) with the Python source of SGLang's Qwen4 pull request #55182 (commit b69214f, checked against its SHA-256) laid over it. The pull request pins the same sglang-kernel and flashinfer versions the image has, and nothing is compiled during the install. It wasn't merged when this card was written.",
+        "RadixArk's NVFP4 checkpoint quantizes the experts to FP4 (W4A4) and keeps the n-gram table in FP8: 46.9 GB, all of it in memory (no engram reads from the disk). The Spark runs this card follows didn't measure its accuracy. The DFlash2 drafter's card names no license.",
+        "Options… chooses the window (128K, 256K or 512K; eight chats at once) and DFlash2 or Qwen4's own MTP drafts. SGLang takes 65% of the Spark's memory up front, whatever the window, so pictures don't fit beside it. Its compiled kernels are kept in ~/.cache/sglang-qwen4, so only the first start takes 9–13 minutes.",
+        "Images go in as image_url parts. Thinking and tool calls use SGLang's qwen4 parsers."
+      ],
+      "footprint": { "dirs": ["{{HOME}}/.cache/sglang-qwen4"] },
+      "install": {
+        "requires": ["docker"],
+        "size_gb": 100,
+        "time": "1–2 hours: builds its SGLang image (a ~16 GB download) and downloads ~48 GB of weights",
+        "note": "The SGLang image is ~16 GB compressed and several times that unpacked; the weights (~48 GB) go to the Hugging Face cache, the drafter with them.",
+        "steps": [
+          { "do": "mkdirs", "paths": ["{{HOME}}/.cache/huggingface", "{{HOME}}/.cache/sglang-qwen4"] },
+          { "do": "docker_build", "build": "sglang-qwen4-pr55182" },
+          { "do": "hf_snapshot", "repo": "RadixArk/Qwen4-35B-A3B-NVFP4", "revision": "7d83fac3c8f038eebf69d6373e332853fb5001a7" },
+          { "do": "hf_snapshot", "repo": "RadixArk/Qwen4-35B-A3B-Dflash2", "revision": "cb9d9b21871526620506c9a6fb4d3f5ffff1bdc7" }
+        ],
+        "ready": [
+          { "docker_image_or_container": "swapper/sglang-qwen4:pr55182-b69214f", "container": "swapper-qwen4-nvfp4" },
+          { "hf_snapshot": "RadixArk/Qwen4-35B-A3B-NVFP4", "revision": "7d83fac3c8f038eebf69d6373e332853fb5001a7" },
+          { "hf_snapshot": "RadixArk/Qwen4-35B-A3B-Dflash2", "revision": "cb9d9b21871526620506c9a6fb4d3f5ffff1bdc7" }
+        ]
+      },
+      "docker_run": [
+        "--network", "host", "--ipc", "host", "--shm-size", "32g", "--gpus", "all",
+        "--ulimit", "memlock=-1", "--restart", "unless-stopped",
+        "-e", "HF_HUB_OFFLINE=1", "-e", "SGLANG_CACHE_DIR=/root/.cache/sglang-swapper",
+        "-v", "{{HOME}}/.cache/huggingface:/root/.cache/huggingface",
+        "-v", "{{HOME}}/.cache/sglang-qwen4:/root/.cache/sglang-swapper",
+        "swapper/sglang-qwen4:pr55182-b69214f",
+        "python3", "-m", "sglang.launch_server",
+        "--model-path", "/root/.cache/huggingface/hub/models--RadixArk--Qwen4-35B-A3B-NVFP4/snapshots/7d83fac3c8f038eebf69d6373e332853fb5001a7",
+        "--served-model-name", "qwen4-35b-a3b-nvfp4",
+        "--trust-remote-code",
+        "--reasoning-parser", "qwen4", "--tool-call-parser", "qwen4",
+        "{{ARGS:ctx}}",
+        "--mem-fraction-static", "0.65",
+        "--qsa-indexer-dtype", "fp8_e4m3",
+        "--linear-attn-prefill-backend", "flashinfer", "--linear-attn-decode-backend", "flashinfer",
+        "--mamba-ssm-dtype", "bfloat16",
+        "--chunked-prefill-size", "8192",
+        "--max-running-requests", "8",
+        "--no-ple-offload-embedding",
+        "{{ARGS:spec}}",
+        "--host", "127.0.0.1", "--port", "{{API_PORT}}", "--api-key", "{{API_KEY}}"
+      ]
+    },
+
+    "bolt": {
+      "order": 5,
       "platforms": ["nvidia-gb10"],
       "family": "nemotron-3.5-bolt",
       "title": "Nemotron 3.5 Bolt",
@@ -311,7 +549,7 @@
     },
 
     "nemotron": {
-      "order": 5,
+      "order": 6,
       "platforms": ["nvidia-gb10"],
       "family": "nemotron-3.5-lightning",
       "title": "Nemotron 3.5 Lightning",
@@ -358,7 +596,7 @@
     },
 
     "laguna": {
-      "order": 6,
+      "order": 7,
       "platforms": ["nvidia-gb10"],
       "family": "laguna-s-2.1",
       "title": "Laguna S 2.1",
@@ -426,7 +664,7 @@
     },
 
     "inkling": {
-      "order": 7,
+      "order": 8,
       "platforms": ["nvidia-gb10"],
       "family": "inkling-2-mini",
       "title": "Inkling 2 Mini",
@@ -497,7 +735,7 @@
     },
 
     "ornith": {
-      "order": 8,
+      "order": 9,
       "platforms": ["nvidia-gb10"],
       "family": "ornith-1.5",
       "title": "Ornith 1.5 122B",
@@ -550,7 +788,7 @@
     },
 
     "vllmfp4": {
-      "order": 9,
+      "order": 10,
       "platforms": ["nvidia-gb10"],
       "family": "qwen3.8-flash-next",
       "title": "Qwen3.8 Flash Next (NVIDIA FP4 · vLLM)",
@@ -626,7 +864,7 @@
     },
 
     "standard": {
-      "order": 10,
+      "order": 11,
       "platforms": ["nvidia-gb10"],
       "family": "qwen3.8-27b",
       "title": "Qwen3.8 27B (SGLang)",
@@ -695,7 +933,7 @@
     },
 
     "flash": {
-      "order": 11,
+      "order": 12,
       "platforms": ["nvidia-gb10"],
       "family": "qwen3.8-flash-next",
       "title": "Qwen3.8 Flash Next (vLLM)",
@@ -906,9 +1144,9 @@
       "model_file": "unsloth/Qwen4-35B-A3B-GGUF/UD-Q5_K_M/Qwen4-35B-A3B-UD-Q5_K_M-00001-of-00002.gguf",
       "mmproj_file": "unsloth/Qwen4-35B-A3B-GGUF/mmproj-BF16.gguf",
       "files": [
-        { "repo": "unsloth/Qwen4-35B-A3B-GGUF", "revision": "a1d33fca9a3f7cab8a959f600ff3afb9a02d3aa3", "path": "UD-Q5_K_M/Qwen4-35B-A3B-UD-Q5_K_M-00001-of-00002.gguf" },
-        { "repo": "unsloth/Qwen4-35B-A3B-GGUF", "revision": "a1d33fca9a3f7cab8a959f600ff3afb9a02d3aa3", "path": "UD-Q5_K_M/Qwen4-35B-A3B-UD-Q5_K_M-00002-of-00002.gguf" },
-        { "repo": "unsloth/Qwen4-35B-A3B-GGUF", "revision": "a1d33fca9a3f7cab8a959f600ff3afb9a02d3aa3", "path": "mmproj-BF16.gguf" }
+        { "repo": "unsloth/Qwen4-35B-A3B-GGUF", "revision": "85a51187d937d87d799be9a10fa30732ee31432c", "path": "UD-Q5_K_M/Qwen4-35B-A3B-UD-Q5_K_M-00001-of-00002.gguf" },
+        { "repo": "unsloth/Qwen4-35B-A3B-GGUF", "revision": "85a51187d937d87d799be9a10fa30732ee31432c", "path": "UD-Q5_K_M/Qwen4-35B-A3B-UD-Q5_K_M-00002-of-00002.gguf" },
+        { "repo": "unsloth/Qwen4-35B-A3B-GGUF", "revision": "85a51187d937d87d799be9a10fa30732ee31432c", "path": "mmproj-BF16.gguf" }
       ],
       "args": [
         "--ctx-size", "131072", "--n-gpu-layers", "999", "--parallel", "1", "--threads", "12",
@@ -1131,6 +1369,32 @@
         "ENV LD_LIBRARY_PATH=/app",
         "WORKDIR /app",
         "ENTRYPOINT [\"/app/llama-server\"]"
+      ]
+    },
+    "sglang-qwen4-pr55182": {
+      "_comment": "SGLang's published Qwen4 image (pinned by digest: arm64 and amd64) with the Python source of its Qwen4 pull request #55182 at b69214f laid over the editable install: that commit captures the hidden states the DFlash2 drafter reads, which the image's build doesn't. The pull request pins the image's sglang-kernel 0.4.11 and flashinfer 0.7.4, so only Python changes.",
+      "image": "swapper/sglang-qwen4:pr55182-b69214f",
+      "free_gb": 60,
+      "timeout": 14400,
+      "args": {
+        "SGLANG_REF": "b69214f35e86050e9e7663fefb0836c2b630b323",
+        "SGLANG_SHA256": "1bafd4439ea54aad55291ab47789810d0b8d61343c9d81fbc77355bee8c3dd81"
+      },
+      "dockerfile": [
+        "FROM lmsysorg/sglang@sha256:a574b8c4d271459718a64f9dacd5ba373fcd4e75ee99770abeab4203557eccbd",
+        "ARG SGLANG_REF",
+        "ARG SGLANG_SHA256",
+        "RUN set -e; cd /tmp; \\",
+        " python3 -c 'import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], sys.argv[2])' \\",
+        "   \"https://codeload.github.com/sgl-project/sglang/tar.gz/$SGLANG_REF\" sglang.tgz; \\",
+        " echo \"$SGLANG_SHA256  sglang.tgz\" | sha256sum -c -; \\",
+        " mkdir src; tar -xzf sglang.tgz -C src --strip-components=1; \\",
+        " dest=\"$(python3 -c 'import importlib.util as u; print(list(u.find_spec(\"sglang\").submodule_search_locations)[0])')\"; \\",
+        " test -f \"$dest/srt/server_args.py\"; \\",
+        " cp -a src/python/sglang/. \"$dest\"/; rm -rf src sglang.tgz; \\",
+        " find \"$dest\" -name __pycache__ -type d -prune -exec rm -rf {} +; \\",
+        " grep -q AuxHiddenStateList \"$dest/srt/models/qwen4_exp.py\"; test -f \"$dest/srt/models/dflash.py\"; \\",
+        " echo \"SGLang $SGLANG_REF laid over $dest\""
       ]
     }
   },

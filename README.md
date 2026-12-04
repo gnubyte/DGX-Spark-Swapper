@@ -95,7 +95,8 @@ measures every model on your box when it loads it, and shows that next to these.
 |---|---|---:|---|
 | **Qwen3.8 27B** (TensorFold, DFlash2) | [MiaAI-Lab/Qwen3.8-27B-DGX-Spark-TensorFold](https://github.com/MiaAI-Lab/Qwen3.8-27B-DGX-Spark-TensorFold) | 262,144 | 58.3 prose · 136.9 code · 220.6 across 8 |
 | **Qwen3.8 Flash Next** (TensorFold v1.2.7 Zig engine, NVIDIA FP4, MTP) — images; video, PDFs and abliterated optional | [MiaAI-Lab/Qwen3.8-Flash-Next-Single-DGX-Spark-TensorFold](https://github.com/MiaAI-Lab/Qwen3.8-Flash-Next-Single-DGX-Spark-TensorFold) | 262,144 or 131,072; 524,288 or 1,048,576 on its long-context build | 58.5 prose · 51.9 code · 230.1 across 5 (prefill ≈2,300/s); long-context build 64.4 · 200.9 across 8 at 262K |
-| **Qwen4 35B-A3B** UD-Q5_K_M (llama.cpp b12973 CUDA, MTP) — takes images · *experimental* | [unsloth/Qwen4-35B-A3B-GGUF](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) · [Unsloth's guide](https://unsloth.ai/docs/models/qwen4) | 262,144 (1,048,576 native) | ≈65 estimated (Unsloth's RTX Spark runs of UD-Q4_K_XL: 62.8–65.5 without drafts, 75–81 with MTP); measured on your box · 27 GB of weights + a 15 GB engram read from the disk |
+| **Qwen4 35B-A3B** UD-Q4_K_XL, UD-Q5_K_M, UD-Q6_K or UD-Q8_K_XL (llama.cpp b12973 CUDA, MTP) — takes images · *experimental* | [unsloth/Qwen4-35B-A3B-GGUF](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) · [Unsloth's guide](https://unsloth.ai/docs/models/qwen4) | 131,072 to 1,048,576 (262,144 by default) | UD-Q4_K_XL 75–81 with MTP, 62.8–65.5 without (Unsloth's RTX Spark runs); UD-Q5_K_M ≈65, UD-Q6_K ≈60, UD-Q8_K_XL ≈45 estimated; measured on your box · 25–41 GB of weights + an 11.5–22 GB engram read from the disk |
+| **Qwen4 35B-A3B NVFP4** (SGLang Qwen4 branch, DFlash2 drafts) — takes images · *experimental* | [RadixArk/Qwen4-35B-A3B-NVFP4](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) + [RadixArk/Qwen4-35B-A3B-Dflash2](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2) · [SGLang cookbook](https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen4-35B-A3B) | 262,144 (131,072 or 524,288) | 49.1 prose · 115.6 across 4 ([tonyd2wild's Spark runs](https://github.com/tonyd2wild/Qwen4-35B-A3B-DGX-Spark)); SGLang's 104.1 is at the drafter card's acceptance (4.35 a step, against 2.09 on prose) · 46.9 GB of weights |
 | **Nemotron 3.5 Bolt** 74B-A9B (TensorFold Zig engine, IQ2_XXS + NVFP4, LiLiCorr drafts) | [MiaAI-Lab/Nemotron-3.5-Bolt-TensorFold-DGX-Spark](https://github.com/MiaAI-Lab/Nemotron-3.5-Bolt-TensorFold-DGX-Spark) | 262,144 | 73.7 prose · 137.3 code · 240.3 across 8 · 16 streams, 23 GB of weights |
 | **Nemotron 3.5 Lightning** 30B-A3B (SGLang, DSpark) | [MiaAI-Lab/Nemotron3.5-Lightning-DGX-Spark-RTX-5090-6000-PRO](https://github.com/MiaAI-Lab/Nemotron3.5-Lightning-DGX-Spark-RTX-5090-6000-PRO) | 1,048,576 | ≈124 · ≈355 across 8 (community measurement with vLLM; the recipe publishes none) |
 | **Laguna S 2.1** 118B (vLLM 0.25.1, NVFP4, DFlash) | [MiaAI-Lab/Laguna-S-2.1-DGX-Spark-RTX-6000-PRO](https://github.com/MiaAI-Lab/Laguna-S-2.1-DGX-Spark-RTX-6000-PRO) | 262,144 | 76.7 · 139.6 across 4 (the recipe's chart) |
@@ -137,14 +138,44 @@ engine image has yet, so its card runs llama.cpp **b12973** from the project's o
 CUDA 13.5 release, which carries kernels for the Spark's GB10 (`sm_121a`). The install
 builds a small image (`swapper/llama-cpp-cuda:b12973`) from that release and its CUDA
 runtime libraries, checking both against the SHA-256 the release publishes (nothing is
-compiled), and downloads only the `UD-Q5_K_M` quantization and the `mmproj-BF16` vision
-projector (~43 GB) at a pinned commit, not the repo's other twenty quantizations. Each
+compiled), and downloads one quantization and the `mmproj-BF16` vision projector at a
+pinned commit, not the repo's other quantizations. **Options…** chooses which: `UD-Q4_K_XL`
+(36 GB, the fastest), `UD-Q5_K_M` (42 GB, the default), `UD-Q6_K` (51 GB) or `UD-Q8_K_XL`
+(62 GB, the closest to the original). Each is its own download, kept when another is chosen;
+`UD-Q6_K` and `UD-Q8_K_XL` share their engram, so the second of them takes 22 GB less. Each
 quantization is two files: the model with its built-in MTP head (drafts at depth 2), and
-the 15 GB engram, an n-gram table llama.cpp keeps on the CPU side and reads from the disk
+the engram, an n-gram table llama.cpp keeps on the CPU side and reads from the disk
 as it's needed (`--load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU`, as in
 Unsloth's guide), so the first prompts after a start are slower. Thinking is on by
 default; send `reasoning_effort` (`xhigh`, `high`, `low` or `off`) at the top level of a
 request to change it. llama-server also speaks the Anthropic API, so Claude Code can use it.
+llama.cpp has no DFlash drafter; DFlash2 and NVFP4 run on SGLang, on the next card.
+
+Unsloth rewrote the GGUF repo's history after the release, so the commit 2.4 pinned
+(`a1d33fca`) is gone from Hugging Face and a fresh install failed. The card now pins
+`85a51187`, which holds the same files. A box that downloaded `UD-Q5_K_M` at the old commit
+has those files linked into the new one when Spark Swapper starts (`carry_from`): nothing is
+downloaded again.
+
+**Qwen4 35B-A3B NVFP4** is the setup behind SGLang's Spark figures: RadixArk's NVFP4
+checkpoint (experts in FP4, the n-gram table in FP8; 46.9 GB, all of it in memory) with
+RadixArk's DFlash2 drafter, which proposes a block of 8 tokens that SGLang checks at once.
+DFlash2 reads hidden states that only SGLang's open Qwen4 pull request
+([sgl-project/sglang#55182](https://github.com/sgl-project/sglang/pull/55182)) captures; the
+published `lmsysorg/sglang:qwen4` image was built without them. So the install builds
+`swapper/sglang-qwen4:pr55182-b69214f`: that image, pinned by digest, with the pull request's
+Python source at commit `b69214f` laid over it, the download checked against its SHA-256.
+The pull request pins the same sglang-kernel and flashinfer the image has, so nothing is
+compiled. The card runs the cookbook's Spark settings (`--mem-fraction-static 0.65`, eight
+chats at once, an FP8 indexer, flashinfer linear attention) and keeps SGLang's compiled
+kernels in `~/.cache/sglang-qwen4`, so only the first start takes 9–13 minutes. On a Spark
+this setup measured 49.1 tok/s for one chat on ordinary prompts and 115.6 across four, with
+2.09 tokens accepted per verification step
+([tonyd2wild/Qwen4-35B-A3B-DGX-Spark](https://github.com/tonyd2wild/Qwen4-35B-A3B-DGX-Spark)).
+SGLang's 104.1 tok/s goes with the acceptance on the drafter's card, 4.35, pooled over maths,
+code and chat benchmarks: 49.1 × 4.35 / 2.09 ≈ 102. So expect about 50 on prose and more on
+predictable text. vLLM with the same NVFP4 weights and MTP measured 48.1 alone and 140.9 across
+four on the same box. The DFlash2 drafter's model card names no license.
 
 Weights live in the shared Hugging Face cache (`~/.cache/huggingface/hub`), so two models
 that use the same checkpoint — the Flash Next recipe and the vLLM FP4 card — take the disk
@@ -204,6 +235,15 @@ stood for. An entry's
 `footprint` lists what it leaves on the disk beyond what its steps make, so **Storage** can
 measure it and **Delete** can remove it.
 
+A `docker` entry's `docker_run` can hold `{{ARGS:name}}` places, each with its default
+arguments in `"arg_slots"`; a window (`"args"`), a switch (`"on_args"`/`"off_args"`) or a
+build (its `"arg_slots"`) puts its own arguments there instead, so one container card can
+offer windows, drafts and quantizations. Builds the page chooses between are the card itself,
+named by `"own_build"`, and its `"variants"` marked `"choosable": true`, each with its own
+`install`. An `hf_snapshot` step's `"carry_from"` lists commits a moved pin had before, whose
+files are the same: what was downloaded at one of them is linked into the new commit instead
+of being downloaded again.
+
 ### Adding models from Hugging Face
 
 Models ▸ **＋ Add from Hugging Face** (admin) takes a link or `owner/name`. It asks
@@ -245,11 +285,29 @@ older recipes left) so they can be cleaned up too.
 ### Model options
 
 **Options…** on a card changes what that model starts with, for the cards whose catalog entry
-offers any (`contexts` and `switches`). A model that isn't serving keeps the choice for the next
+offers any (builds, `contexts` and `switches`). A model that isn't serving keeps the choice for the next
 time it's switched to; the one that is serving restarts with it, as a job with steps and a log,
 and comes back as it was if it won't start. Choices are kept per model in the state dir
-(`contexts` and `switches` in `state.json`), so they survive restarts and updates; the site
+(`builds`, `contexts` and `switches` in `state.json`), so they survive restarts and updates; the site
 config isn't touched. The card's chips and the *Now serving* line say what's set.
+
+**Qwen4 35B-A3B** (llama.cpp):
+
+- **Quantization: UD-Q4_K_XL, UD-Q5_K_M, UD-Q6_K or UD-Q8_K_XL.** On a card with nothing
+  installed yet, choose one and press **Install** on the card. Once one is installed, another
+  is installed first (**Install it** beside it in Options…) while the model keeps serving, and
+  then chosen; the others stay on the disk. **Delete…** removes them all.
+- **Context window: 128K, 256K, 512K or 1M.** Four chats share one KV cache (`--kv-unified`),
+  and any one of them can use all of it. 1M (~22 GiB of cache) leaves no room for Qwen-Image.
+- **MTP drafts**: on, Qwen4's own head drafts two tokens a step (`--spec-type draft-mtp`); off
+  decodes plainly.
+
+**Qwen4 35B-A3B NVFP4** (SGLang):
+
+- **Context window: 128K, 256K or 512K**, eight chats at once. SGLang takes 65% of the memory
+  whatever the window, so pictures don't fit beside it.
+- **DFlash2 drafts**: on, RadixArk's block drafter (8 tokens a block, a BF16 KV cache); off,
+  Qwen4's built-in MTP head drafts instead (`NEXTN`, 3 steps), with the model's own FP4 KV cache.
 
 **Qwen3.8 Flash Next (TensorFold)**:
 

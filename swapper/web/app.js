@@ -262,6 +262,8 @@ function changedSwitches(m) {
   return (m.switches || []).filter((x) => x.on !== x.default && !(x.on && x.adds_input))
     .map((x) => (x.on ? x.label : x.off_label || `${x.label}: off`));
 }
+// The build (quantization) a card runs, when it offers a choice of them.
+const chosenBuild = (m) => (m.builds || []).find((b) => b.chosen) || null;
 
 function render() {
   const s = status;
@@ -371,14 +373,16 @@ function renderTuning(s, running) {
   const m = s.active ? s.models[s.active] : null;
   const contexts = m && m.contexts;
   const switches = m && m.switches;
+  const build = m && chosenBuild(m);
   const box = $("tuning");
-  box.hidden = !(contexts || switches || (pics && pics.installed));
+  box.hidden = !(contexts || switches || build || (pics && pics.installed));
   if (box.hidden) return;
   $("tuning-sub").textContent = m ? m.title : "";
 
-  $("opt-row").hidden = !switches;
-  if (switches) {
-    $("opt-note").textContent = switches.map((x) => `${x.label}: ${x.on ? "on" : "off"}`).join(" · ");
+  $("opt-row").hidden = !(switches || build);
+  if (switches || build) {
+    $("opt-note").textContent = [build ? `${m.builds_label}: ${build.label}` : "",
+      ...(switches || []).map((x) => `${x.label}: ${x.on ? "on" : "off"}`)].filter(Boolean).join(" · ");
     $("btn-opts").disabled = running || s.busy;
     $("btn-opts").onclick = () => openOptions(m);
   }
@@ -448,8 +452,8 @@ async function changeContext(m, c) {
   poll();
 }
 
-/* Options… on a card (and on the panel for the model serving): its window and its on/off settings. A model that is
-   serving restarts with them; any other keeps them for the next time it's switched to. */
+/* Options… on a card (and on the panel for the model serving): its build (quantization), its window and its on/off
+   settings. A model that is serving restarts with them; any other keeps them for the next time it's switched to. */
 let optsFor = null;
 
 function openOptions(m) {
@@ -458,9 +462,43 @@ function openOptions(m) {
   $("opts-title").textContent = `${m.title}: options`;
   $("opts-intro").textContent = serving
     ? `It's serving now, so saving restarts it with the new settings (${m.eta || "a few minutes"}); the API can't answer meanwhile. If it won't start, it comes back as it was.`
-    : "Kept for the next time you switch to it — nothing restarts now.";
+    : !m.installed && m.builds
+      ? `Choose the ${lc1(m.builds_label)} to install, then press Install on the card. Kept for the next time you switch to it.`
+      : "Kept for the next time you switch to it — nothing restarts now.";
   const body = $("opts-body");
   body.replaceChildren();
+  if (m.builds) {
+    const fs = el("fieldset", "opt-group");
+    fs.append(el("legend", "", m.builds_label));
+    const installing = !!(status.install_job && status.install_job.state === "running");
+    for (const b of m.builds) {
+      const l = el("label", "check opt");
+      const r = el("input");
+      r.type = "radio"; r.name = "opt-build"; r.value = b.name; r.checked = b.chosen;
+      // another build is chosen once it's installed, so the card never stops being usable (unless nothing is yet)
+      r.disabled = !b.installed && !b.chosen && m.installed;
+      const txt = el("span");
+      txt.append(el("strong", "", b.label), document.createTextNode(` — ${b.detail}`));
+      const i = b.install || {};
+      const size = i.size_gb ? `~${i.size_gb} GB of disk` : "";
+      if (b.installed) txt.append(el("span", "opt-why", "Installed."));
+      else {
+        txt.append(el("span", "opt-why", `Not installed yet${size ? ` (${size})` : ""}.`));
+        // once the card has one, another is installed from here before it's chosen; until then the card's own
+        // Install button fetches whichever is chosen
+        if (m.installed) {
+          const btn = el("button", "btn ghost small opt-install", "Install it");
+          btn.type = "button";
+          btn.disabled = installing;
+          btn.addEventListener("click", (ev) => { ev.preventDefault(); installBuild(m, b); });
+          txt.append(btn);
+        }
+      }
+      l.append(r, txt);
+      fs.append(l);
+    }
+    body.append(fs);
+  }
   if (m.contexts) {
     const fs = el("fieldset", "opt-group");
     fs.append(el("legend", "", "Context window"));
@@ -468,7 +506,9 @@ function openOptions(m) {
       const l = el("label", "check opt");
       const r = el("input");
       r.type = "radio"; r.name = "opt-ctx"; r.value = String(c.tokens); r.checked = c.tokens === m.context;
-      r.disabled = c.installed === false && c.tokens !== m.context;
+      // a window that runs another build (a variant) waits for that build; on a card with nothing installed yet,
+      // every window can be chosen before the install
+      r.disabled = c.installed === false && c.tokens !== m.context && !!(c.variant || m.variant);
       const txt = el("span");
       txt.append(el("strong", "", c.label), document.createTextNode(` — ${c.detail}`));
       if (c.pictures && status.pictures && status.pictures.installed) txt.append(el("span", "opt-why", "Pictures (Qwen-Image) fit beside this window."));
@@ -518,6 +558,21 @@ function openOptions(m) {
   $("opts").showModal();
 }
 
+async function installBuild(m, b) {
+  const i = b.install || {};
+  const ok = await ask(`Install ${m.title} ${b.label}?`,
+    `${sentence(i.time) || "It downloads that build."}${i.size_gb ? ` It needs about ${i.size_gb} GB of free disk.` : ""} ` +
+    `Whatever is serving keeps serving meanwhile; choose ${b.label} in Options… when it has finished.`, "Install");
+  if (!ok) return;
+  try {
+    await api("/api/models/install", { key: m.key, variant: b.name });
+    $("opts").close();
+    lastInstallLogLen = -1;
+    toast(`Installing ${b.label}…`);
+    poll();
+  } catch (e) { $("opts-err").textContent = e.message; }
+}
+
 async function installVariant(m, c) {
   const i = c.install || {};
   const ok = await ask(`Install ${c.variant_label}?`,
@@ -539,6 +594,8 @@ $("opts-ok").addEventListener("click", async (ev) => {
   const m = status && status.models[optsFor];
   if (!m) { $("opts").close(); return; }
   const body = { key: m.key };
+  const rb = $("opts-body").querySelector('input[name="opt-build"]:checked');
+  if (rb && rb.value !== m.build) body.build = rb.value;
   const r = $("opts-body").querySelector('input[name="opt-ctx"]:checked');
   if (r && +r.value !== m.context) body.context = +r.value;
   const sw = {};
@@ -547,7 +604,7 @@ $("opts-ok").addEventListener("click", async (ev) => {
     if (x && cb.checked !== x.on) sw[x.name] = cb.checked;
   }
   if (Object.keys(sw).length) body.switches = sw;
-  if (body.context === undefined && !body.switches) { $("opts").close(); return; }
+  if (body.context === undefined && !body.switches && body.build === undefined) { $("opts").close(); return; }
   const btn = $("opts-ok");
   btn.disabled = true;
   try {
@@ -595,6 +652,12 @@ function card(m, s, running, installing) {
   c.append(head, el("div", "engine", m.engine), el("p", "muted", m.tagline));
 
   const chips = el("div", "chips");
+  const build = chosenBuild(m);
+  if (build) {
+    const bc = el("span", "chip", build.label);
+    bc.title = `${m.builds_label}: ${build.detail} — Options… chooses another`;
+    chips.append(bc);
+  }
   const ctxChip = el("span", "chip", `${fmtCtx(m.context)} context`);
   if (m.contexts) ctxChip.title = `Can also be served at ${m.contexts.filter((c) => c.tokens !== m.context).map((c) => c.label).join(" or ")} — Options…`;
   chips.append(ctxChip);
@@ -659,18 +722,27 @@ function card(m, s, running, installing) {
       ms.addEventListener("click", () => measureAgain(m));
       actions.append(ms);
     }
-    if (m.contexts || m.switches) {
+    if (m.contexts || m.switches || m.builds) {
       const o = el("button", "btn ghost small", "Options…");
       o.disabled = running || isLoading;
-      o.title = isActive ? "Change its window or settings (it restarts)." : "Choose its window and settings for the next time it starts.";
+      o.title = isActive ? "Change its quantization, window or settings (it restarts)." : "Choose its quantization, window and settings for the next time it starts.";
+      if (!m.builds) o.title = o.title.replace(/its quantization, /, "its ");
       o.addEventListener("click", () => openOptions(m));
       actions.append(o);
     }
   } else {
-    const b = el("button", "btn primary", isInstalling ? "Installing…" : "Install");
+    const b = el("button", "btn primary", isInstalling ? "Installing…" : build ? `Install ${build.label}` : "Install");
     b.disabled = !!installing;
     b.addEventListener("click", () => confirmInstall(m));
     actions.append(b);
+    if (m.builds) {
+      // which quantization to install, and its window and settings: chosen before the download
+      const o = el("button", "btn ghost small", "Options…");
+      o.disabled = !!installing;
+      o.title = `Choose the ${lc1(m.builds_label)} to install, its window and settings.`;
+      o.addEventListener("click", () => openOptions(m));
+      actions.append(o);
+    }
     if (m.install && (m.install.size_gb || m.install.time)) {
       actions.append(el("span", "meta", [m.install.size_gb ? `~${m.install.size_gb} GB` : "", (m.install.time || "").split(":")[0]].filter(Boolean).join(" · ")));
     }
@@ -794,8 +866,9 @@ function ask(title, body, okLabel) {
 async function confirmSwap(m) {
   const cur = status.active ? status.models[status.active].title : null;
   const opts = changedSwitches(m);
-  const withOpts = m.contexts || opts.length
-    ? ` It starts with a ${fmtCtx(m.context)} window${opts.length ? `, ${opts.map(lc1).join(", ")}` : ""} (Options… on its card changes that).` : "";
+  const build = chosenBuild(m);
+  const withOpts = m.contexts || opts.length || build
+    ? ` It starts${build ? ` as ${build.label}` : ""} with a ${fmtCtx(m.context)} window${opts.length ? `, ${opts.map(lc1).join(", ")}` : ""} (Options… on its card changes that).` : "";
   const ok = await ask(`Switch to ${m.title}?`,
     (cur ? `${cur} will stop, then ` : "") +
     `${m.title} loads (${m.eta || "a few minutes"}).${withOpts} OpenClaw is repointed automatically, and the API at :11443 keeps the same address and key. ` +
@@ -811,7 +884,8 @@ async function confirmSwap(m) {
 
 async function confirmInstall(m) {
   const i = m.install || {};
-  const ok = await ask(`Install ${m.title}?`,
+  const build = chosenBuild(m);
+  const ok = await ask(`Install ${m.title}${build ? ` ${build.label}` : ""}?`,
     `${sentence(i.time) || "This downloads the model and sets it up."}${i.size_gb ? ` It needs about ${i.size_gb} GB of free disk.` : ""} ` +
     "It runs on the box by itself — you can close this page — and the model that's serving now keeps serving." +
     (i.note ? ` ${i.note}` : ""), "Install");
