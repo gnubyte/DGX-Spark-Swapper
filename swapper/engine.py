@@ -51,6 +51,19 @@ DOCKER_KINDS = ("docker", "sglang-docker")
 # release check and anything that honours DO_NOT_TRACK. Every start gets these; a card's env can't turn them back on.
 PRIVACY_ENV = {"VLLM_NO_USAGE_STATS": "1", "DO_NOT_TRACK": "1", "HF_HUB_DISABLE_TELEMETRY": "1",
                "TENSORFOLD_NO_UPDATE_CHECK": "1"}
+# llama.cpp b10875 (ggml-org/llama.cpp#28334) dropped these for --load-mode, and llama-server exits on an argument
+# it doesn't know. Cards saved with them (models added from Hugging Face, site overrides) get the --load-mode
+# they stood for.
+LLAMA_LOAD_FLAGS = {"--no-mmap": "none", "--mmap": "mmap", "--mlock": "mlock", "-dio": "dio", "--direct-io": "dio",
+                    "-ndio": "none", "--no-direct-io": "none"}
+
+
+def llama_load_args(args: list) -> list[str]:
+    """A card's llama-server arguments with the removed load flags written as --load-mode."""
+    out: list[str] = []
+    for a in args:
+        out += ["--load-mode", LLAMA_LOAD_FLAGS[a]] if a in LLAMA_LOAD_FLAGS else [str(a)]
+    return out
 
 
 def key_digest(key: str) -> str:
@@ -1362,7 +1375,7 @@ class Engine:
         if m.get("mmproj_file"):
             # the vision projector: the card reads images
             argv += ["--mmproj", str(self.local_file(*self.split_ref(m["mmproj_file"])))]
-        argv += list(m.get("args") or [])
+        argv += llama_load_args(m.get("args") or [])
         if m.get("spec_args") and self.mtp_supported(exe):
             if m.get("draft_file"):
                 argv += ["-md", str(self.local_file(*self.split_ref(m["draft_file"])))]

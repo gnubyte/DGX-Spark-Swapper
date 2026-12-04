@@ -32,7 +32,7 @@ import fetch  # noqa: E402
 import hardware  # noqa: E402
 import tokens  # noqa: E402
 import updater  # noqa: E402
-from engine import Engine, Job, SwapFailed, cert_fingerprint  # noqa: E402
+from engine import LLAMA_LOAD_FLAGS, Engine, Job, SwapFailed, cert_fingerprint  # noqa: E402
 from installer import InstallFailed, grub_with_gpu_limit, nginx_front_conf  # noqa: E402
 
 CATALOG = json.loads((ROOT / "swapper" / "catalog.json").read_text())
@@ -247,7 +247,7 @@ class ConfigTests(unittest.TestCase):
         self.assertTrue(q["vision"] and q["experimental"])
         self.assertEqual(q["inputs"], ["images"])
         halo = config.merge(site(), CATALOG, hardware.AMD_STRIX_HALO)["models"]["haloqwen4"]
-        self.assertEqual(halo["llamacpp_min_build"], 12969)
+        self.assertEqual(halo["llamacpp_min_build"], 12966, "Unsloth's b12966 mix carries ggml-org/llama.cpp#33626")
         self.assertEqual({f["path"] for f in halo["files"]},
                          {"UD-Q5_K_M/Qwen4-35B-A3B-UD-Q5_K_M-00001-of-00002.gguf",
                           "UD-Q5_K_M/Qwen4-35B-A3B-UD-Q5_K_M-00002-of-00002.gguf", "mmproj-BF16.gguf"})
@@ -284,6 +284,20 @@ class ConfigTests(unittest.TestCase):
         for name, b in CATALOG["builds"].items():
             self.assertTrue(b["dockerfile"][0].startswith("FROM "))
             self.assertTrue(b["image"].startswith("swapper/"))
+
+    def test_llama_cpp_cards_pass_no_load_flag_llama_cpp_has_removed(self):
+        # llama-server exits on --no-mmap and the other flags b10875 replaced with --load-mode; every
+        # llama.cpp the Provisioning tab installs is newer than that
+        cards = {k: m for k, m in CATALOG["models"].items() if m.get("kind") == "llamacpp"}
+        cards |= {f"profile {k}": p["entry"] for k, p in CATALOG["profiles"].items() if p["entry"]["kind"] == "llamacpp"}
+        self.assertGreaterEqual(len(cards), 5)
+        for name, m in cards.items():
+            args = m.get("args") or []
+            self.assertFalse(set(args) & set(LLAMA_LOAD_FLAGS), name)
+            self.assertIn("--load-mode", args, name)
+        for name in ("halo27b", "halo27b-q8", "haloflash", "profile llamacpp-gguf"):
+            args = cards[name]["args"]
+            self.assertEqual(args[args.index("--load-mode") + 1], "none", f"{name} reads its weights in, as before")
 
     def test_render_fills_known_placeholders_only(self):
         out = config.render({"a": "{{HOME}}/x", "b": ["{{USER}}", "{{NOPE}}"], "c": 3}, {"HOME": "/home/pat", "USER": "pat"})
@@ -574,16 +588,31 @@ class EngineTests(TempDir):
         job = Job("haloqwen4", None, ["preflight"])
         # a build from before Qwen4 support (no "qwen4" pre-tokenizer) is refused before anything is stopped
         eng.save_state(llamacpp={"bin": str(exe), "tag": "b12858-mix-86f7dbf"})
-        with self.assertRaisesRegex(SwapFailed, "b12969 or newer.*b12858"):
+        with self.assertRaisesRegex(SwapFailed, "b12966 or newer.*b12858"):
             eng.preflight("haloqwen4", job)
-        # a new enough build gets as far as the files (not downloaded here)
-        eng.save_state(llamacpp={"bin": str(exe), "tag": "b12969"})
+        # Unsloth's first build with Qwen4 merges ggml-org/llama.cpp#33626 into b12966, ahead of upstream's b12969;
+        # it gets as far as the files (not downloaded here)
+        eng.save_state(llamacpp={"bin": str(exe), "tag": "b12966-mix-e49c75f"})
         with self.assertRaisesRegex(SwapFailed, "isn't downloaded yet"):
             eng.preflight("haloqwen4", job)
         # cards without a minimum don't care about the build
         eng.save_state(llamacpp={"bin": str(exe), "tag": "b100"})
         with self.assertRaisesRegex(SwapFailed, "isn't downloaded yet"):
             eng.preflight("haloflash", job)
+
+    def test_cards_saved_with_removed_load_flags_still_start(self):
+        eng = self.make()
+        exe = self.fake_llama(False)
+        eng.save_state(llamacpp={"bin": str(exe), "tag": "b12966-mix-e49c75f"})
+        argv = eng.llama_argv("haloflash")
+        self.assertEqual(argv[argv.index("--load-mode") + 1], "none")
+        # a GGUF added from Hugging Face before 2.4.1 kept the profile's "--no-mmap"; a site override may hold others
+        eng.models["halo27b"] = {**eng.models["halo27b"],
+                                 "args": ["--ctx-size", "4096", "--kv-unified", "--no-mmap", "--jinja", "--mlock"]}
+        argv = eng.llama_argv("halo27b")
+        self.assertFalse(set(argv) & set(LLAMA_LOAD_FLAGS), "llama-server would exit on these")
+        self.assertEqual(argv[argv.index("--ctx-size"):],
+                         ["--ctx-size", "4096", "--kv-unified", "--load-mode", "none", "--jinja", "--load-mode", "mlock"])
 
     def test_hf_install_state(self):
         eng = self.make()

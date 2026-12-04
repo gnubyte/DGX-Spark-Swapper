@@ -776,7 +776,7 @@
       "args": [
         "--ctx-size", "131072", "--n-gpu-layers", "999", "--parallel", "1", "--threads", "12",
         "--batch-size", "512", "--ubatch-size", "512", "--flash-attn", "on",
-        "--cache-type-k", "f16", "--cache-type-v", "f16", "--kv-unified", "--no-mmap", "--jinja",
+        "--cache-type-k", "f16", "--cache-type-v", "f16", "--kv-unified", "--load-mode", "none", "--jinja",
         "--reasoning", "off"
       ],
       "spec_args": ["--spec-type", "draft-mtp", "--spec-draft-n-max", "4", "--spec-draft-p-min", "0.2"],
@@ -819,7 +819,7 @@
       "args": [
         "--ctx-size", "131072", "--n-gpu-layers", "999", "--parallel", "1", "--threads", "12",
         "--batch-size", "512", "--ubatch-size", "512", "--flash-attn", "on",
-        "--cache-type-k", "f16", "--cache-type-v", "f16", "--kv-unified", "--no-mmap", "--jinja",
+        "--cache-type-k", "f16", "--cache-type-v", "f16", "--kv-unified", "--load-mode", "none", "--jinja",
         "--reasoning", "off"
       ],
       "spec_args": ["--spec-type", "draft-mtp", "--spec-draft-n-max", "4", "--spec-draft-p-min", "0.2"],
@@ -866,7 +866,7 @@
       "args": [
         "--ctx-size", "131072", "--n-gpu-layers", "999", "--parallel", "1", "--threads", "12",
         "--batch-size", "512", "--ubatch-size", "512", "--flash-attn", "on",
-        "--kv-unified", "--no-mmap", "--jinja",
+        "--kv-unified", "--load-mode", "none", "--jinja",
         "--reasoning", "off"
       ],
       "spec_args": ["--spec-type", "draft-mtp", "--spec-draft-n-max", "2"],
@@ -902,7 +902,7 @@
       "kind": "llamacpp",
       "unit": "swapper-llama-haloqwen4",
       "served_id": "qwen4-35b-a3b",
-      "llamacpp_min_build": 12969,
+      "llamacpp_min_build": 12966,
       "model_file": "unsloth/Qwen4-35B-A3B-GGUF/UD-Q5_K_M/Qwen4-35B-A3B-UD-Q5_K_M-00001-of-00002.gguf",
       "mmproj_file": "unsloth/Qwen4-35B-A3B-GGUF/mmproj-BF16.gguf",
       "files": [
@@ -1154,7 +1154,7 @@
         "unit": "swapper-llama-{{KEY}}",
         "args": [
           "--ctx-size", "{{CTX}}", "--n-gpu-layers", "999", "--parallel", "1", "--threads", "12",
-          "--batch-size", "512", "--ubatch-size", "512", "--flash-attn", "on", "--kv-unified", "--no-mmap", "--jinja"
+          "--batch-size", "512", "--ubatch-size", "512", "--flash-attn", "on", "--kv-unified", "--load-mode", "none", "--jinja"
         ],
         "start_timeout_s": 900,
         "eta": "a minute or so",
