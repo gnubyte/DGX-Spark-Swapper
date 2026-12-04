@@ -160,9 +160,10 @@ llama.cpp's `llama-server` with the Vulkan backend, run as a systemd unit
 Flash Next needs the GPU to map ~96 GiB: run **Provisioning ▸ GPU memory limit** once
 and reboot. llama.cpp comes from [unslothai/llama.cpp](https://github.com/unslothai/llama.cpp)
 releases because mainline llama.cpp has no MTP drafting for these models yet; every
-build is checked against the SHA-256 the release publishes. Qwen4 35B-A3B needs a build
-based on llama.cpp b12969 or newer: its card refuses to start on an older one and says to
-update llama.cpp on the Provisioning tab.
+build is checked against the SHA-256 the release publishes. Qwen4 35B-A3B needs Unsloth's
+b12966 build (4 December 2026, which merges Qwen4 support ahead of mainline's b12969) or
+newer: its card refuses to start on an older one and says to update llama.cpp on the
+Provisioning tab.
 
 ### Changing the API key
 
@@ -191,7 +192,10 @@ legacy `flash-vllm` / `sglang-docker`. Install steps include `git`, `run`, `dock
 `hf_snapshot` (a whole repo into the Hugging Face cache, resumable and checksummed; with
 `"include"` patterns, only the files that match, such as one quantization of a GGUF repo),
 `hf_files` (GGUF files), `mkdirs`. A `llamacpp` entry can name a vision projector
-(`mmproj_file`) and the oldest llama.cpp build it runs on (`llamacpp_min_build`). An entry's
+(`mmproj_file`) and the oldest llama.cpp build it runs on (`llamacpp_min_build`); its `args`
+go to `llama-server` as written, except the load flags llama.cpp replaced in b10875
+(`--no-mmap`, `--mmap`, `--mlock`, `--direct-io`), which are passed as the `--load-mode` they
+stood for. An entry's
 `footprint` lists what it leaves on the disk beyond what its steps make, so **Storage** can
 measure it and **Delete** can remove it.
 

@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.4.1
+
+- **Strix Halo: Qwen3.8 27B (4-bit and 8-bit), Qwen3.8 Flash Next and GGUF models added from Hugging Face start on
+  the llama.cpp Spark Swapper installs.** Their cards passed `--no-mmap`, which llama.cpp replaced with `--load-mode`
+  in b10875 (September 2026). Every Unsloth build the Provisioning tab installs is newer than that, and `llama-server`
+  exits on an argument it doesn't know, so these models stopped at `error: invalid argument: --no-mmap`. The cards now
+  pass `--load-mode none`, which does the same thing (the weights are read into memory, not memory-mapped). A model
+  added from Hugging Face before this update has the flag rewritten when it starts, and so do `--mmap`, `--mlock` and
+  `--direct-io` in a local override.
+- **Qwen4 35B-A3B on Strix Halo runs on Unsloth's llama.cpp b12966-mix-e49c75f** (published 4 December 2026). That
+  build merges Qwen4 support (ggml-org/llama.cpp#33626) into b12966, so the card no longer asks for b12969 and turns
+  it away. Update llama.cpp on the Provisioning tab to get it.
+
 ## 2.4.0
 
 - **Qwen4 35B-A3B** (Qwen, released 3 December 2026): a 35B mixture of experts with 3B active, a 1M native window,
