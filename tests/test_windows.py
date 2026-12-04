@@ -137,7 +137,8 @@ class ProcessRunnerTests(TempDir):
             self.assertEqual(again.active(), {unit})
             self.assertTrue(again.stop(unit, timeout=20))
             self.assertEqual(again.active(), set())
-            self.assertIsNone(winplat.process_image(pid))
+            # Linux shows an exiting process for a moment (no executable any more, not yet a zombie)
+            self.assertTrue(wait_for(lambda: winplat.process_image(pid) is None), winplat.process_image(pid))
             self.assertEqual(json.loads((self.tmp / "processes.json").read_text()), {})
         finally:
             end(pid)
@@ -342,9 +343,14 @@ class WindowsUpdaterTests(WindowsEdition):
         self.assertTrue(info["available"])
         asset = eng.load_state()["updates"]["asset"]
         self.assertEqual((asset["url"], asset["size"], asset["sums"]), ("https://x/msi", 2, "https://x/sums"))
-        ok, why = upd.can_install()
+        with mock.patch.object(winplat, "ON_WINDOWS", True):
+            ok, why = upd.can_install()
         self.assertFalse(ok, "a checkout isn't the MSI's install folder")
         self.assertIn("win-x64.msi", why)
+        with mock.patch.object(winplat, "ON_WINDOWS", False):
+            ok, why = upd.can_install()
+        self.assertFalse(ok)
+        self.assertIn("on Windows only", why)
 
     def test_the_linux_edition_still_takes_the_tarball(self):
         winplat.IS_WINDOWS = False
