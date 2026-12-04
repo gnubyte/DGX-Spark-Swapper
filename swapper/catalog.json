@@ -355,7 +355,7 @@
         "Experimental: the first llama.cpp card on the DGX Spark, for a model released on 3 December 2026. It runs llama.cpp b12973, the first build with Qwen4 support, from the project's own arm64 CUDA 13.5 release (kernels for the Spark's GB10, sm_121a): the install checks both downloads against the SHA-256 the release publishes and builds a small image from them, nothing is compiled.",
         "Options… chooses the quantization (UD-Q4_K_XL, UD-Q5_K_M, UD-Q6_K or UD-Q8_K_XL; each is its own download, and the ones not in use stay installed), the window (128K to the model's native 1M: four chats share its KV cache and any one can use all of it) and MTP drafts. Delete… removes every quantization at once.",
         "Each quantization is two files: the model with its MTP head, and the engram (n-gram table: 11.5 GB at UD-Q4_K_XL, 15 GB at UD-Q5_K_M, 22 GB at UD-Q6_K and UD-Q8_K_XL, which share it). The engram stays on the CPU side and is read from the disk as it's needed, as Unsloth's guide runs it, so the first prompts after a start are slower.",
-        "DFlash2 drafts and NVFP4 weights need SGLang: that's the Qwen4 35B-A3B (NVFP4 · SGLang) card. llama.cpp has no DFlash.",
+        "RadixArk's NVFP4 weights run on vLLM with MTP drafts (the Qwen4 35B-A3B NVFP4 · vLLM card) and on SGLang with DFlash2 drafts (the NVFP4 · SGLang card). llama.cpp has no DFlash.",
         "Images go in as image_url parts (vision projector mmproj-BF16). Thinking is on by default: send reasoning_effort (xhigh, high, low or off) at the top level of a request to change it. Inside chat_template_kwargs llama-server refuses it (HTTP 500) unless enable_thinking goes with it."
       ],
       "install": {
@@ -393,7 +393,7 @@
     },
 
     "qwen4nvfp4": {
-      "order": 4,
+      "order": 5,
       "platforms": ["nvidia-gb10"],
       "family": "qwen4-35b-a3b",
       "title": "Qwen4 35B-A3B (NVFP4 · SGLang)",
@@ -447,7 +447,7 @@
       },
       "repo": "https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4",
       "notes": [
-        "Experimental, and the speeds aren't SGLang's headline: their 104 tok/s for one chat goes with prompts the drafter predicts well (4.35 tokens accepted a step on its card's maths and code benchmarks). On ordinary prompts the same setup accepted 2.09 and measured 49 tok/s alone and 116 across four: the fastest single chat measured on a Spark, about 2% ahead of vLLM NVFP4 with MTP (which does more across four, 141).",
+        "Experimental, and the speeds aren't SGLang's headline: their 104 tok/s for one chat goes with prompts the drafter predicts well (4.35 tokens accepted a step on its card's maths and code benchmarks). On ordinary prompts the same setup accepted 2.09 and measured 49 tok/s alone and 116 across four: the fastest single chat measured on a Spark, about 2% ahead of the NVFP4 · vLLM card with MTP drafts (which does more across four: 141).",
         "DFlash2 needs the Qwen4 DFlash hidden-state capture that isn't in SGLang's published lmsysorg/sglang:qwen4 image yet, so the install builds swapper/sglang-qwen4:pr55182-b69214f: that image (pinned by digest) with the Python source of SGLang's Qwen4 pull request #55182 (commit b69214f, checked against its SHA-256) laid over it. The pull request pins the same sglang-kernel and flashinfer versions the image has, and nothing is compiled during the install. It wasn't merged when this card was written.",
         "RadixArk's NVFP4 checkpoint quantizes the experts to FP4 (W4A4) and keeps the n-gram table in FP8: 46.9 GB, all of it in memory (no engram reads from the disk). The Spark runs this card follows didn't measure its accuracy. The DFlash2 drafter's card names no license.",
         "Options… chooses the window (128K, 256K or 512K; eight chats at once) and DFlash2 or Qwen4's own MTP drafts. SGLang takes 65% of the Spark's memory up front, whatever the window, so pictures don't fit beside it. Its compiled kernels are kept in ~/.cache/sglang-qwen4, so only the first start takes 9–13 minutes.",
@@ -496,8 +496,100 @@
       ]
     },
 
+    "qwen4vllm": {
+      "order": 4,
+      "platforms": ["nvidia-gb10"],
+      "family": "qwen4-35b-a3b",
+      "title": "Qwen4 35B-A3B (NVFP4 · vLLM)",
+      "tagline": "RadixArk's NVFP4 checkpoint on vLLM's own Qwen4 image with MTP drafts: the most done across several chats and the quickest first token measured on a Spark. Images in, windows up to 512K.",
+      "engine": "vLLM (Qwen4 image, f247de7) · NVFP4 · MTP drafts",
+      "experimental": true,
+      "kind": "docker",
+      "container": "swapper-qwen4-vllm",
+      "served_id": "qwen4-35b-a3b-nvfp4-vllm",
+      "context": 262144,
+      "contexts": [
+        { "tokens": 131072, "label": "128K", "pictures": false, "streams": 8,
+          "detail": "up to eight chats at once, each up to 128K",
+          "args": { "ctx": ["--max-model-len", "131072"] } },
+        { "tokens": 262144, "label": "256K", "pictures": false, "streams": 8,
+          "detail": "up to eight chats at once, each up to 256K — the setting the Spark runs measured",
+          "args": { "ctx": ["--max-model-len", "262144"] } },
+        { "tokens": 524288, "label": "512K", "pictures": false, "streams": 8,
+          "detail": "longer chats in the same memory: the FP8 KV cache holds ~3.5M tokens in all (not measured on a Spark yet)",
+          "args": { "ctx": ["--max-model-len", "524288"] } }
+      ],
+      "switches": [
+        { "name": "mtp", "label": "MTP drafts", "off_label": "No MTP drafts", "default": true, "name_suffix": " · MTP",
+          "detail": "Qwen4's own multi-token-prediction head drafts one token a step and vLLM checks it: the setting behind 48 tok/s alone and 141 across four (three drafts a step measured slower on a GB10). Off: plain decoding. (DFlash2 drafts need SGLang: that's the Qwen4 35B-A3B NVFP4 · SGLang card.)",
+          "on_args": { "spec": ["--speculative-config", "{\"method\":\"mtp\",\"num_speculative_tokens\":1,\"index_share_for_mtp_iteration\":true}"] },
+          "off_args": { "spec": [] } }
+      ],
+      "arg_slots": {
+        "ctx": ["--max-model-len", "262144"],
+        "spec": ["--speculative-config", "{\"method\":\"mtp\",\"num_speculative_tokens\":1,\"index_share_for_mtp_iteration\":true}"]
+      },
+      "vision": true,
+      "inputs": ["images"],
+      "min_free_gib": 85,
+      "start_timeout_s": 1800,
+      "eta": "about 2 minutes (vLLM loads ~25 GiB of weights; the first start also compiles a few FlashInfer kernels for the GB10)",
+      "openclaw_provider": "qwen4vllm",
+      "openclaw_model_name": "Qwen4 35B-A3B NVFP4 (vLLM, images, 256K ctx)",
+      "openclaw_context": 262144,
+      "perf": {
+        "decode": 48.1, "decode_concurrent": 140.9, "concurrency": 4, "estimate": true,
+        "source": "tonyd2wild's Qwen4-35B-A3B-DGX-Spark runs of this setup (vllm/vllm-openai:qwen4, NVFP4, MTP 1, util 0.62, fp8 KV cache, n-gram table on the disk, 256K): 48.1 tok/s alone, 140.9 across 4, a ~9.6K-token prompt in 1.79 s, ready in about 1m50s. Spark Swapper measures it after the first load"
+      },
+      "repo": "https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4",
+      "notes": [
+        "Experimental: vLLM's Qwen4 support (vllm-project/vllm#71659) wasn't merged when this card was written, so it runs the image vLLM's own Qwen4 recipe points to, vllm/vllm-openai:qwen4 (vLLM 0.1.dev26393+gf247de72b), pinned by digest: the install tags it swapper/vllm-qwen4:f247de7 and adds nothing. Its sm_120 kernels run on the GB10; FlashInfer compiles a few sm_121a kernels at the first start and keeps them in ~/.cache/vllm-qwen4.",
+        "RadixArk's NVFP4 checkpoint (Apache-2.0) quantizes the experts to FP4 (W4A4) and keeps the n-gram table in FP8: 46.9 GB, the same download the NVFP4 · SGLang card runs. Here vLLM reads the n-gram table from the disk as it's needed, which leaves room for a ~3.5M-token KV cache. The Spark runs this card follows didn't measure its accuracy, and one picture test came back vaguer than the FP8 model's answer.",
+        "Options… chooses the window (128K, 256K or 512K; eight chats at once) and MTP drafts. vLLM takes 62% of the Spark's memory up front, whatever the window, so pictures don't fit beside it; 0.75 froze the box in those runs (a GB10 freezes when memory runs out rather than stopping a process). The model's native 1M window wasn't started on a Spark, so it isn't offered.",
+        "The KV cache is FP8: the model's own FP4 cache needs FlashInfer kernel sources the image doesn't ship. Against the NVFP4 · SGLang card: about 2% slower for one chat (48.1 vs 49.1 tok/s), more across four (141 vs 116), a quicker first token and a ~2-minute start instead of 9–13.",
+        "Images go in as image_url parts. Thinking and tool calls use vLLM's qwen4 parsers; the API is served by vLLM's Rust frontend (VLLM_USE_RUST_FRONTEND=1)."
+      ],
+      "footprint": { "dirs": ["{{HOME}}/.cache/vllm-qwen4"] },
+      "install": {
+        "requires": ["docker"],
+        "size_gb": 75,
+        "time": "30–60 minutes: pulls vLLM's Qwen4 image (~27 GB unpacked) and downloads ~47 GB of weights",
+        "note": "The weights (~47 GB) go to the Hugging Face cache and are the files the NVFP4 · SGLang card runs: with that card installed, only the image is downloaded.",
+        "steps": [
+          { "do": "mkdirs", "paths": ["{{HOME}}/.cache/huggingface", "{{HOME}}/.cache/vllm-qwen4/vllm",
+                                      "{{HOME}}/.cache/vllm-qwen4/flashinfer", "{{HOME}}/.cache/vllm-qwen4/triton"] },
+          { "do": "docker_build", "build": "vllm-qwen4" },
+          { "do": "hf_snapshot", "repo": "RadixArk/Qwen4-35B-A3B-NVFP4", "revision": "7d83fac3c8f038eebf69d6373e332853fb5001a7" }
+        ],
+        "ready": [
+          { "docker_image_or_container": "swapper/vllm-qwen4:f247de7", "container": "swapper-qwen4-vllm" },
+          { "hf_snapshot": "RadixArk/Qwen4-35B-A3B-NVFP4", "revision": "7d83fac3c8f038eebf69d6373e332853fb5001a7" }
+        ]
+      },
+      "docker_run": [
+        "--network", "host", "--ipc", "host", "--gpus", "all",
+        "--ulimit", "memlock=-1", "--ulimit", "stack=67108864", "--restart", "unless-stopped",
+        "-e", "VLLM_USE_RUST_FRONTEND=1", "-e", "HF_HUB_OFFLINE=1",
+        "-v", "{{HOME}}/.cache/huggingface:/root/.cache/huggingface",
+        "-v", "{{HOME}}/.cache/vllm-qwen4/vllm:/root/.cache/vllm",
+        "-v", "{{HOME}}/.cache/vllm-qwen4/flashinfer:/root/.cache/flashinfer",
+        "-v", "{{HOME}}/.cache/vllm-qwen4/triton:/root/.triton",
+        "swapper/vllm-qwen4:f247de7",
+        "/root/.cache/huggingface/hub/models--RadixArk--Qwen4-35B-A3B-NVFP4/snapshots/7d83fac3c8f038eebf69d6373e332853fb5001a7",
+        "--served-model-name", "qwen4-35b-a3b-nvfp4-vllm",
+        "--host", "127.0.0.1", "--port", "{{API_PORT}}", "--api-key", "{{API_KEY}}",
+        "--trust-remote-code", "--enable-prefix-caching", "--tensor-parallel-size", "1",
+        "{{ARGS:ctx}}",
+        "--gpu-memory-utilization", "0.62", "--max-num-seqs", "8",
+        "--disable-flashinfer-autotune", "--kv-cache-dtype", "fp8",
+        "--enable-auto-tool-choice", "--tool-call-parser", "qwen4", "--reasoning-parser", "qwen4",
+        "--engram-config", "{\"disk_offload\":true}",
+        "{{ARGS:spec}}"
+      ]
+    },
+
     "bolt": {
-      "order": 5,
+      "order": 6,
       "platforms": ["nvidia-gb10"],
       "family": "nemotron-3.5-bolt",
       "title": "Nemotron 3.5 Bolt",
@@ -549,7 +641,7 @@
     },
 
     "nemotron": {
-      "order": 6,
+      "order": 7,
       "platforms": ["nvidia-gb10"],
       "family": "nemotron-3.5-lightning",
       "title": "Nemotron 3.5 Lightning",
@@ -596,7 +688,7 @@
     },
 
     "laguna": {
-      "order": 7,
+      "order": 8,
       "platforms": ["nvidia-gb10"],
       "family": "laguna-s-2.1",
       "title": "Laguna S 2.1",
@@ -664,7 +756,7 @@
     },
 
     "inkling": {
-      "order": 8,
+      "order": 9,
       "platforms": ["nvidia-gb10"],
       "family": "inkling-2-mini",
       "title": "Inkling 2 Mini",
@@ -735,7 +827,7 @@
     },
 
     "ornith": {
-      "order": 9,
+      "order": 10,
       "platforms": ["nvidia-gb10"],
       "family": "ornith-1.5",
       "title": "Ornith 1.5 122B",
@@ -788,7 +880,7 @@
     },
 
     "vllmfp4": {
-      "order": 10,
+      "order": 11,
       "platforms": ["nvidia-gb10"],
       "family": "qwen3.8-flash-next",
       "title": "Qwen3.8 Flash Next (NVIDIA FP4 · vLLM)",
@@ -864,7 +956,7 @@
     },
 
     "standard": {
-      "order": 11,
+      "order": 12,
       "platforms": ["nvidia-gb10"],
       "family": "qwen3.8-27b",
       "title": "Qwen3.8 27B (SGLang)",
@@ -933,7 +1025,7 @@
     },
 
     "flash": {
-      "order": 12,
+      "order": 13,
       "platforms": ["nvidia-gb10"],
       "family": "qwen3.8-flash-next",
       "title": "Qwen3.8 Flash Next (vLLM)",
@@ -1395,6 +1487,15 @@
         " find \"$dest\" -name __pycache__ -type d -prune -exec rm -rf {} +; \\",
         " grep -q AuxHiddenStateList \"$dest/srt/models/qwen4_exp.py\"; test -f \"$dest/srt/models/dflash.py\"; \\",
         " echo \"SGLang $SGLANG_REF laid over $dest\""
+      ]
+    },
+    "vllm-qwen4": {
+      "_comment": "vLLM's day-0 Qwen4 image (vllm/vllm-openai:qwen4, vLLM 0.1.dev26393+gf247de72b, arm64 and amd64), pinned by the digest of its manifest list so a re-pushed tag can't change what the card runs. Nothing is added: the build only gives it a name of its own, which the Storage tab tracks.",
+      "image": "swapper/vllm-qwen4:f247de7",
+      "free_gb": 45,
+      "timeout": 7200,
+      "dockerfile": [
+        "FROM vllm/vllm-openai@sha256:63a160daa7b2c7eac713d2097c6d84d52d4ccf9a935788acdd610a563d39d286"
       ]
     }
   },
