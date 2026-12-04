@@ -1,5 +1,40 @@
 # Changelog
 
+## 2.6.0
+
+- **Qwen4 35B-A3B on the DGX Spark: choose the quantization, the window and the drafts.** **Options…** on the card
+  now offers:
+  - **Four quantizations** of Unsloth's GGUFs: `UD-Q4_K_XL` (36 GB, the fastest: 75–81 tok/s with MTP in Unsloth's
+    RTX Spark runs), `UD-Q5_K_M` (42 GB, the default, as before), `UD-Q6_K` (51 GB) and `UD-Q8_K_XL` (62 GB, the
+    closest to the original). Each is its own download. On a card with nothing installed, choose one and press
+    Install. Once one is installed, another is installed from Options… while the model keeps serving, then chosen.
+    The others stay on the disk, and `UD-Q6_K` and `UD-Q8_K_XL` share their 22 GB engram.
+  - **Windows of 128K, 256K, 512K or the native 1M.** Four chats share the KV cache, and the free memory a start
+    needs grows with the window.
+  - **MTP drafts** on or off.
+- **A new card: Qwen4 35B-A3B NVFP4 on SGLang with DFlash2 drafts**, the setup behind SGLang's DGX Spark figures.
+  - **What it runs:** RadixArk's NVFP4 checkpoint (46.9 GB) with RadixArk's DFlash2 block drafter, at 256K, 128K or
+    512K and eight chats at once. Options… turns DFlash2 off in favour of Qwen4's own MTP head.
+  - **Why it builds its own image:** DFlash2 needs a hidden-state capture that is only in SGLang's open Qwen4 pull
+    request (sgl-project/sglang#55182). The install builds `swapper/sglang-qwen4:pr55182-b69214f`: SGLang's
+    published Qwen4 image, pinned by digest, with that pull request's Python at commit `b69214f` laid over it and
+    checked against its SHA-256. Nothing is compiled.
+  - **What speed to expect:** on a Spark this setup measured 49.1 tok/s alone and 115.6 across four on ordinary
+    prompts. SGLang's 104.1 tok/s goes with prompts the drafter predicts about twice as well (4.35 tokens accepted a
+    step on its card's benchmarks, against 2.09).
+  - Experimental, and not yet run on a box with Spark Swapper.
+- **Fresh installs of the Qwen4 card work again.** Unsloth rewrote the GGUF repo's history, so the commit 2.4.0
+  pinned (`a1d33fca`) is gone from Hugging Face and the download stopped at "Hugging Face has no model … at
+  a1d33fca…". The card pins `85a51187` now, which holds the same files. A box that already downloaded `UD-Q5_K_M`
+  has those files linked into the new commit when Spark Swapper starts, so nothing is downloaded again and the model
+  keeps starting. The Strix Halo card pins the same commit; its files are kept by name, so nothing changes there.
+- A quantization no longer counts as installed because another one of the same commit is: they share the vision
+  projector, which alone used to satisfy the check.
+- For catalog authors: a `docker` card's command line can have `{{ARGS:name}}` places, filled by the chosen build,
+  window and switches (`arg_slots`, `args`, `on_args`/`off_args`). A card can offer builds to choose between
+  (`own_build`, and `variants` marked `choosable`), and an `hf_snapshot` step can name `carry_from` commits.
+  `/api/settings` takes `build`, and each card in `/api/status` lists its `builds`.
+
 ## 2.5.0
 
 - **A Voice tab: choose what Vision Server speaks and hears with.** Until now its voice was fixed: Kokoro v1.0

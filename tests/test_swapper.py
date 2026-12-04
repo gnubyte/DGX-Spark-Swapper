@@ -74,7 +74,16 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(len(providers), len(set(providers)), "each model needs its own OpenClaw provider")
 
     def test_windows_and_switches_are_well_formed(self):
-        # The page offers what the catalog declares, so every entry must be usable as it stands.
+        # The page offers what the catalog declares, so every entry must be usable as it stands. A recipe takes a
+        # choice's settings in its environment ("env", "on", "off"); a container in its command line, through the
+        # {{ARGS:slot}} places its docker_run has ("args", "on_args", "off_args", a build's "arg_slots").
+        def strings(d):
+            return isinstance(d, dict) and all(isinstance(v, str) for v in d.values())
+
+        def slots(d):
+            return isinstance(d, dict) and all(re.fullmatch(r"[a-z0-9_]+", k) and isinstance(v, list)
+                                               and all(isinstance(a, str) for a in v) for k, v in d.items())
+
         for key, m in CATALOG["models"].items():
             contexts = m.get("contexts") or []
             tokens = [c["tokens"] for c in contexts]
@@ -83,20 +92,52 @@ class ConfigTests(unittest.TestCase):
                 self.assertIn(m["context"], tokens, f"{key}: its default window must be one it offers")
             for c in contexts:
                 self.assertIsInstance(c["tokens"], int)
-                self.assertTrue(c.get("label") and c.get("detail") and isinstance(c.get("env"), dict), key)
-                self.assertTrue(all(isinstance(v, str) for v in c["env"].values()), key)
+                self.assertTrue(c.get("label") and c.get("detail"), key)
+                self.assertTrue("env" in c or "args" in c, f"{key} {c['label']}: the window changes nothing")
+                self.assertTrue(strings(c.get("env", {})) and slots(c.get("args", {})), f"{key} {c['label']}")
             names = [s["name"] for s in m.get("switches") or []]
             self.assertEqual(len(names), len(set(names)), key)
             for s in m.get("switches") or []:
                 self.assertTrue(re.fullmatch(r"[a-z][a-z0-9_]*", s["name"]), s["name"])
                 self.assertTrue(s.get("label") and s.get("detail"), s["name"])
                 self.assertIsInstance(s.get("default"), bool, s["name"])
+                self.assertTrue("on" in s or "on_args" in s, f"{key}.{s['name']}: the switch changes nothing")
                 for side in ("on", "off"):
-                    self.assertTrue(isinstance(s.get(side), dict) and all(isinstance(v, str) for v in s[side].values()),
-                                    f"{key}.{s['name']}.{side}")
-                self.assertEqual(set(s["on"]), set(s["off"]), f"{key}.{s['name']}: on and off set the same keys")
+                    self.assertTrue(strings(s.get(side, {})), f"{key}.{s['name']}.{side}")
+                    self.assertTrue(slots(s.get(f"{side}_args", {})), f"{key}.{s['name']}.{side}_args")
+                self.assertEqual(set(s.get("on", {})), set(s.get("off", {})),
+                                 f"{key}.{s['name']}: on and off set the same keys")
+                self.assertEqual(set(s.get("on_args", {})), set(s.get("off_args", {})),
+                                 f"{key}.{s['name']}: on and off fill the same places")
                 if s.get("needs_hf_token"):
                     self.assertTrue(s.get("gated_repo") and s.get("admin_only"), s["name"])
+            # every {{ARGS:slot}} is a whole argument with a default, and every place a choice fills is there
+            line = [a for f in ("docker_run", "args", "spec_args") for a in m.get(f) or []]
+            places = [a for a in line if isinstance(a, str) and "{{ARGS:" in a]
+            self.assertTrue(all(re.fullmatch(r"\{\{ARGS:[a-z0-9_]+\}\}", a) for a in places), key)
+            used = {a[7:-2] for a in places}
+            self.assertTrue(slots(m.get("arg_slots", {})), key)
+            self.assertEqual(set(m.get("arg_slots") or {}), used, f"{key}: each place has a default, and only those")
+            filled = {k for c in contexts for k in c.get("args", {})}
+            filled |= {k for s in m.get("switches") or [] for side in ("on_args", "off_args") for k in s.get(side, {})}
+            filled |= {k for v in (m.get("variants") or {}).values() for k in v["fields"].get("arg_slots", {})}
+            self.assertLessEqual(filled, used, f"{key}: a choice fills a place its command line doesn't have")
+            # a card whose build (quantization) is chosen: each build is a whole install of its own
+            builds = Engine.builds_of(m)
+            if m.get("own_build"):
+                self.assertGreater(len(builds), 1, f"{key}: a choice of one")
+                self.assertTrue(m.get("builds_label"), key)
+                for name, b in builds.items():
+                    self.assertTrue(re.fullmatch(r"[a-z0-9_]+", name), name)
+                    self.assertTrue(b.get("label") and b.get("detail") and b.get("size_gb") and b.get("time"), name)
+                    if b.get("own"):
+                        continue
+                    f = b["fields"]
+                    self.assertTrue(f["install"]["steps"] and f["install"]["ready"], name)
+                    self.assertEqual(f["install"]["size_gb"], b["size_gb"], name)
+                    self.assertNotIn("container", f, f"{key}.{name}: the builds take turns in the card's container")
+                    self.assertFalse({"contexts", "switches", "variants", "own_build"} & set(f), name)
+        self.assertEqual(CATALOG["models"]["qwen4"]["own_build"]["size_gb"], CATALOG["models"]["qwen4"]["install"]["size_gb"])
         flash = CATALOG["models"]["tfflash"]
         for c in flash["contexts"]:
             if c["tokens"] > 262144:   # TensorFold v1.2.7 has no YaRN: longer windows run another build
@@ -210,13 +251,21 @@ class ConfigTests(unittest.TestCase):
         # the box, and fetches one quantization of the repo, not all of it.
         models = config.merge(site(), CATALOG, hardware.NVIDIA_GB10)["models"]
         q = models["qwen4"]
-        repo, rev = "unsloth/Qwen4-35B-A3B-GGUF", "a1d33fca9a3f7cab8a959f600ff3afb9a02d3aa3"
+        # Unsloth rewrote the repo's history after the release: a1d33fca is gone from Hugging Face and 85a51187 holds
+        # the same files, so the pin moved and what was downloaded at the old commit is linked into the new one
+        repo, rev = "unsloth/Qwen4-35B-A3B-GGUF", "85a51187d937d87d799be9a10fa30732ee31432c"
+        old = "a1d33fca9a3f7cab8a959f600ff3afb9a02d3aa3"
         include = ["UD-Q5_K_M/*", "mmproj-BF16.gguf"]
         build = CATALOG["builds"]["llamacpp-cuda"]
         self.assertEqual(q["kind"], "docker")
         self.assertIn({"do": "docker_build", "build": "llamacpp-cuda"}, q["install"]["steps"])
-        self.assertIn({"do": "hf_snapshot", "repo": repo, "revision": rev, "include": include}, q["install"]["steps"])
+        self.assertIn({"do": "hf_snapshot", "repo": repo, "revision": rev, "include": include, "carry_from": [old]},
+                      q["install"]["steps"])
         self.assertIn({"hf_snapshot": repo, "revision": rev, "include": include}, q["install"]["ready"])
+        for name, v in q["variants"].items():   # the other quantizations were never downloaded at the old commit
+            step = next(s for s in v["fields"]["install"]["steps"] if s["do"] == "hf_snapshot")
+            self.assertEqual((step["revision"], step["include"][1:]), (rev, ["mmproj-BF16.gguf"]), name)
+            self.assertNotIn("carry_from", step, name)
         self.assertIn({"docker_image_or_container": build["image"], "container": q["container"]}, q["install"]["ready"])
         self.assertEqual(Engine.model_hf_repos(q), [repo])
         tag = build["args"]["LLAMA_TAG"]
@@ -227,7 +276,8 @@ class ConfigTests(unittest.TestCase):
         dockerfile = "\n".join(build["dockerfile"])
         self.assertIn("ubuntu-cuda-13.5-arm64", dockerfile)
         self.assertEqual(dockerfile.count("sha256sum -c"), 2, "both downloads are checked before they're unpacked")
-        args = q["docker_run"]
+        self.assertIn("{{ARGS:model}}", q["docker_run"], "the quantization, the window and the drafts are chosen")
+        args = Engine.fill_slots(q["docker_run"], q["arg_slots"])   # as it starts by default: UD-Q5_K_M, 256K, MTP
         self.assertIn(build["image"], args)
         self.assertIn("/home/pat/.cache/huggingface:/root/.cache/huggingface:ro", args)
         snap = f"/root/.cache/huggingface/hub/models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/{rev}/"
@@ -252,7 +302,28 @@ class ConfigTests(unittest.TestCase):
                          {"UD-Q5_K_M/Qwen4-35B-A3B-UD-Q5_K_M-00001-of-00002.gguf",
                           "UD-Q5_K_M/Qwen4-35B-A3B-UD-Q5_K_M-00002-of-00002.gguf", "mmproj-BF16.gguf"})
         self.assertTrue(all(f["repo"] == repo and f["revision"] == rev for f in halo["files"]),
-                        "both cards run the same commit")
+                        "both cards run the same commit (the Halo keeps its files by path: nothing is fetched again)")
+
+    def test_the_sglang_qwen4_image_is_the_published_one_with_the_pull_request_laid_over_it(self):
+        # DFlash2 needs the Qwen4 hidden-state capture of sgl-project/sglang#55182, which lmsysorg/sglang:qwen4
+        # wasn't built with: the image pins that one by digest and lays the pull request's Python over it, checked
+        build = CATALOG["builds"]["sglang-qwen4-pr55182"]
+        ref, sha = build["args"]["SGLANG_REF"], build["args"]["SGLANG_SHA256"]
+        self.assertRegex(ref, r"^[0-9a-f]{40}$")
+        self.assertRegex(sha, r"^[0-9a-f]{64}$")
+        self.assertEqual(build["image"], f"swapper/sglang-qwen4:pr55182-{ref[:7]}")
+        lines = build["dockerfile"]
+        self.assertRegex(lines[0], r"^FROM lmsysorg/sglang@sha256:[0-9a-f]{64}$", "the base is pinned by digest")
+        text = "\n".join(lines)
+        self.assertIn("https://codeload.github.com/sgl-project/sglang/tar.gz/$SGLANG_REF", text)
+        self.assertIn('echo "$SGLANG_SHA256  sglang.tgz" | sha256sum -c -', text)
+        self.assertLess(text.index("sha256sum -c"), text.index("tar -xzf"), "checked before it's unpacked")
+        self.assertIn("grep -q AuxHiddenStateList", text, "the build fails if the capture isn't there")
+        self.assertNotRegex(text, r"pip3? install", "nothing is compiled or fetched from PyPI")
+        nv = CATALOG["models"]["qwen4nvfp4"]
+        self.assertIn(build["image"], nv["docker_run"])
+        self.assertIn({"do": "docker_build", "build": "sglang-qwen4-pr55182"}, nv["install"]["steps"])
+        self.assertGreaterEqual(nv["start_timeout_s"], 1800, "the first start compiles SGLang's kernels")
 
     def test_hugging_face_models_share_weights_with_the_recipes(self):
         models = config.merge(site(), CATALOG, hardware.NVIDIA_GB10)["models"]
@@ -1050,6 +1121,201 @@ class EngineTests(TempDir):
         self.assertEqual(job.state, "done", job.error)
         self.assertEqual(calls, [("stop", "qwen38-flash-next-tf"), ("start", "qwen38-flash-next-tf-long")])
 
+    # ── Qwen4: its quantizations, windows and drafts; the NVFP4 card on SGLang ──
+    QWEN4_QUANTS = {"q4": "UD-Q4_K_XL", "q5": "UD-Q5_K_M", "q6": "UD-Q6_K", "q8": "UD-Q8_K_XL"}
+    QWEN4_REV = "85a51187d937d87d799be9a10fa30732ee31432c"
+
+    def test_each_qwen4_quantization_window_and_draft_setting_has_its_own_command_line(self):
+        eng = self.make(platform="nvidia-gb10")
+        m = eng.models["qwen4"]
+        self.assertEqual((m["build"], m["context"], m["switches_on"]), ("q5", 262144, {"mtp": True}))
+        base = CATALOG["models"]["qwen4"]
+        snap = f"/root/.cache/huggingface/hub/models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/{self.QWEN4_REV}"
+        hashes = set()
+        for name, quant in self.QWEN4_QUANTS.items():
+            need = base["min_free_gib"] if name == "q5" else base["variants"][name]["fields"]["min_free_gib"]
+            for c in base["contexts"]:
+                for mtp in (True, False):
+                    p = eng.preview("qwen4", c["tokens"], {"mtp": mtp}, build=name)
+                    args = p["docker_run"]
+                    self.assertNotIn("{{ARGS:", json.dumps(args))
+                    self.assertEqual(p["build"], name)
+                    self.assertEqual(args[args.index("--model") + 1],
+                                     f"{snap}/{quant}/Qwen4-35B-A3B-{quant}-00001-of-00002.gguf")
+                    step = next(s for s in p["install"]["steps"] if s["do"] == "hf_snapshot")
+                    self.assertEqual(step["include"], [f"{quant}/*", "mmproj-BF16.gguf"], "it runs what it fetched")
+                    self.assertEqual(args[args.index("--mmproj") + 1], f"{snap}/mmproj-BF16.gguf")
+                    self.assertEqual((args.count("--ctx-size"), args[args.index("--ctx-size") + 1]),
+                                     (1, str(c["tokens"])))
+                    self.assertEqual("--spec-type" in args, mtp)
+                    if mtp:
+                        self.assertEqual(args[args.index("--spec-type") + 1], "draft-mtp")
+                    self.assertIn(quant, p["engine"])
+                    self.assertEqual(p["context"], c["tokens"])
+                    self.assertTrue(p["openclaw_model_name"].startswith(f"Qwen4 35B-A3B {quant} ("))
+                    self.assertTrue(p["openclaw_model_name"].endswith(f"{c['label']} ctx)"), p["openclaw_model_name"])
+                    # the build's weights, plus the window's KV cache, must be free before it starts
+                    self.assertEqual(p["min_free_gib"], need + c["add_free_gib"])
+                    self.assertLessEqual(p["min_free_gib"], 110, "it must fit on a Spark")
+                    hashes.add(Engine.args_hash(p))
+        self.assertEqual(len(hashes), 4 * 4 * 2, "each choice recreates the container with its own command line")
+
+    def test_a_qwen4_quantization_is_installed_before_the_card_switches_to_it(self):
+        from unittest import mock
+        eng = self.make(platform="nvidia-gb10")
+        with mock.patch.object(eng, "status", return_value=self.not_serving()):
+            with self.assertRaisesRegex(ValueError, "comes as UD-Q4_K_XL, UD-Q5_K_M, UD-Q6_K or UD-Q8_K_XL only"):
+                eng.begin_settings("qwen4", build="q3")
+            with self.assertRaisesRegex(ValueError, "one build only"):
+                eng.begin_settings("tfflash", build="q5")
+            # nothing installed yet: any can be chosen, and Install then fetches that one
+            self.assertIsNone(eng.begin_settings("qwen4", build="q6"))
+        for e in (eng, self.make(platform="nvidia-gb10")):   # and a restarted Swapper keeps it
+            m = e.models["qwen4"]
+            self.assertEqual(m["build"], "q6")
+            self.assertEqual(next(s for s in m["install"]["steps"] if s["do"] == "hf_snapshot")["include"][0],
+                             "UD-Q6_K/*")
+        self.assertRegex("\n".join(eng.activity_tail()), r"UD-Q5_K_M → UD-Q6_K")
+        self.assertEqual(eng.models["qwen4nvfp4"].get("build"), None, "the other cards have no build to choose")
+        # once one is installed, another must be installed first (from Options…): the card never stops working
+        with mock.patch.object(eng, "status", return_value=self.not_serving()), \
+                mock.patch.object(eng, "install_state", return_value={"installed": True, "detail": ""}), \
+                mock.patch.object(eng, "variant_installed", side_effect=lambda k, v: v != "q8"):
+            with self.assertRaisesRegex(ValueError, "UD-Q8_K_XL isn't installed yet"):
+                eng.begin_settings("qwen4", build="q8")
+            self.assertEqual(eng.models["qwen4"]["build"], "q6")
+            self.assertIsNone(eng.begin_settings("qwen4", build="q4", context=131072, switches={"mtp": False}))
+            m = eng.models["qwen4"]
+            self.assertEqual((m["build"], m["context"], m["switches_on"]), ("q4", 131072, {"mtp": False}))
+            s = eng.model_summary("qwen4", m, False, False, None, {})
+        self.assertEqual(s["builds_label"], "Quantization")
+        self.assertEqual([(b["name"], b["label"]) for b in s["builds"]],
+                         [("q4", "UD-Q4_K_XL"), ("q5", "UD-Q5_K_M"), ("q6", "UD-Q6_K"), ("q8", "UD-Q8_K_XL")],
+                         "smallest first, whichever is the default")
+        self.assertEqual([b["chosen"] for b in s["builds"]], [True, False, False, False])
+        self.assertEqual([b["installed"] for b in s["builds"]], [True, True, True, False])
+        self.assertEqual(s["build"], "q4")
+        self.assertTrue(all(b["install"]["size_gb"] and b["detail"] for b in s["builds"]))
+        self.assertIsNone(eng.model_summary("tfflash", eng.models["tfflash"], False, False, None, {})["builds"])
+
+    def test_changing_the_quantization_of_the_serving_qwen4_restarts_it_and_rolls_back(self):
+        from unittest import mock
+        eng = self.make(platform="nvidia-gb10")
+        calls = []
+
+        def quant(k):
+            args = eng.models[k]["docker_run"]
+            return args[args.index("--model") + 1].split("/")[-2]
+
+        serving = {"active": "qwen4", "loading": None, "models": {"qwen4": {"served_context": 262144}}}
+        with mock.patch.object(eng, "status", return_value=serving), \
+                mock.patch.object(eng, "install_state", return_value={"installed": True, "detail": ""}), \
+                mock.patch.object(eng, "variant_installed", return_value=True), \
+                mock.patch.object(eng, "stop_model", side_effect=lambda k, j: calls.append(("stop", quant(k)))), \
+                mock.patch.object(eng, "wait_memory"), \
+                mock.patch.object(eng, "start_model", side_effect=lambda k, j: calls.append(("start", quant(k)))), \
+                mock.patch.object(eng, "verify", side_effect=SwapFailed("no answer")), \
+                mock.patch.object(eng, "model_running", return_value=True), \
+                mock.patch.object(eng, "running_containers", return_value=set()), \
+                mock.patch.object(eng, "active_units", return_value=set()), \
+                mock.patch.object(eng, "pictures_installed", return_value=False):
+            job = eng.begin_settings("qwen4", build="q8")
+            self.assertEqual((job.kind, job.change), ("settings", "UD-Q5_K_M → UD-Q8_K_XL"))
+            for _ in range(250):
+                if job.finished:      # the rollback runs after the job is marked failed
+                    break
+                time.sleep(0.02)
+        self.assertEqual(job.state, "failed")
+        self.assertEqual(calls, [("stop", "UD-Q5_K_M"), ("start", "UD-Q8_K_XL"), ("stop", "UD-Q8_K_XL"),
+                                 ("start", "UD-Q5_K_M")], "started as UD-Q8_K_XL, then brought back as it was")
+        self.assertEqual(eng.models["qwen4"]["build"], "q5")
+        self.assertIn("previous settings", job.note)
+
+    def test_the_nvfp4_qwen4_card_runs_sglang_with_dflash2_or_mtp_drafts(self):
+        eng = self.make(platform="nvidia-gb10")
+        m = eng.models["qwen4nvfp4"]
+        nvfp4 = ("RadixArk/Qwen4-35B-A3B-NVFP4", "7d83fac3c8f038eebf69d6373e332853fb5001a7")
+        drafter = ("RadixArk/Qwen4-35B-A3B-Dflash2", "cb9d9b21871526620506c9a6fb4d3f5ffff1bdc7")
+
+        def snap(repo, rev):
+            return f"/root/.cache/huggingface/hub/models--{repo.replace('/', '--')}/snapshots/{rev}"
+
+        for repo, rev in (nvfp4, drafter):
+            self.assertIn({"do": "hf_snapshot", "repo": repo, "revision": rev}, m["install"]["steps"])
+            self.assertIn({"hf_snapshot": repo, "revision": rev}, m["install"]["ready"])
+        self.assertEqual(Engine.model_hf_repos(m), [nvfp4[0], drafter[0]])
+        image = CATALOG["builds"]["sglang-qwen4-pr55182"]["image"]
+        self.assertIn({"docker_image_or_container": image, "container": m["container"]}, m["install"]["ready"])
+        self.assertEqual((m["context"], m["switches_on"], m["family"]), (262144, {"dflash2": True}, "qwen4-35b-a3b"))
+        args = m["docker_run"]
+        self.assertNotIn("{{ARGS:", json.dumps(args))
+        self.assertIn(image, args)
+        self.assertEqual(args[args.index("--model-path") + 1], snap(*nvfp4))
+        self.assertEqual(args[args.index("--speculative-algorithm") + 1], "DFLASH")
+        self.assertEqual(args[args.index("--speculative-draft-model-path") + 1], snap(*drafter))
+        self.assertEqual(args[args.index("--context-length") + 1], "262144")
+        self.assertEqual(args[args.index("--host") + 1], "127.0.0.1", "the model server stays off the network")
+        self.assertEqual(args[args.index("--api-key") + 1], "vllm-local")
+        self.assertEqual(args[args.index("--served-model-name") + 1], m["served_id"])
+        self.assertIn("HF_HUB_OFFLINE=1", args, "it serves the commits the install fetched")
+        self.assertIn("/home/pat/.cache/huggingface:/root/.cache/huggingface", args)
+        self.assertIn("/home/pat/.cache/sglang-qwen4:/root/.cache/sglang-swapper", args)
+        self.assertIn("SGLANG_CACHE_DIR=/root/.cache/sglang-swapper", args, "its compiled kernels are kept")
+        # SGLang claims mem-fraction-static × total memory at start, so the free-memory check must cover it
+        self.assertGreaterEqual(m["min_free_gib"], float(args[args.index("--mem-fraction-static") + 1]) * 121)
+        self.assertTrue(m["openclaw_model_name"].endswith("256K ctx) · DFlash2"), m["openclaw_model_name"])
+        self.assertEqual(m["openclaw_context"], 262144)
+        mtp = eng.preview("qwen4nvfp4", 524288, {"dflash2": False})
+        a = mtp["docker_run"]
+        self.assertEqual(a[a.index("--speculative-algorithm") + 1], "NEXTN", "Qwen4's own MTP head drafts instead")
+        self.assertNotIn("--speculative-draft-model-path", a)
+        self.assertEqual((a.count("--context-length"), a[a.index("--context-length") + 1]), (1, "524288"))
+        self.assertTrue(mtp["openclaw_model_name"].endswith("512K ctx)"), mtp["openclaw_model_name"])
+        self.assertNotEqual(Engine.args_hash(m), Engine.args_hash(mtp))
+        self.assertEqual([c["tokens"] for c in Engine.contexts_of(m)], [131072, 262144, 524288])
+        # SGLang's 104 tok/s goes with prompts the drafter predicts well; the card leads with an ordinary prompt's
+        self.assertLess(m["perf"]["decode"], 60)
+        self.assertTrue(m["experimental"] and m["perf"]["estimate"])
+        import storage
+        fp = storage.Storage(eng).footprint(m)
+        self.assertEqual((fp["hf"], fp["images"]), ([nvfp4[0], drafter[0]], [image]), "Delete removes what it fetched")
+        self.assertIn(f"{eng.home}/.cache/sglang-qwen4", fp["dirs"])
+
+    def test_a_download_whose_pin_moved_is_linked_into_the_new_commit_at_start(self):
+        from unittest import mock
+        eng = self.make(platform="nvidia-gb10", openclaw=dict(site()["openclaw"], home=str(self.tmp / "home")))
+        root = eng.hf_hub() / "models--unsloth--Qwen4-35B-A3B-GGUF"
+        old = "a1d33fca9a3f7cab8a959f600ff3afb9a02d3aa3"
+        files = {"UD-Q5_K_M/Qwen4-35B-A3B-UD-Q5_K_M-00001-of-00002.gguf": b"model" * 100,
+                 "UD-Q5_K_M/Qwen4-35B-A3B-UD-Q5_K_M-00002-of-00002.gguf": b"engram" * 50,
+                 "mmproj-BF16.gguf": b"projector"}
+        (root / "blobs").mkdir(parents=True)
+        (root / "refs").mkdir()
+        (root / "refs" / "main").write_text(old)
+        for rel, data in files.items():
+            blob = root / "blobs" / hashlib.sha256(data).hexdigest()
+            blob.write_bytes(data)
+            link = root / "snapshots" / old / rel
+            link.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                link.symlink_to(os.path.relpath(blob, link.parent))
+            except OSError as e:
+                self.skipTest(f"no symlinks here: {e}")
+        (root / f"swapper-manifest.{old}.json").write_text(json.dumps(
+            {"repo": "unsloth/Qwen4-35B-A3B-GGUF", "commit": old, "files": {p: len(d) for p, d in files.items()}}))
+        with mock.patch.object(eng, "image_exists", return_value=True):
+            self.assertFalse(eng.install_state("qwen4", fresh=True)["installed"], "the new pin isn't there yet")
+            self.assertEqual(eng.carry_pins(), [f"unsloth/Qwen4-35B-A3B-GGUF@{self.QWEN4_REV}"])
+            self.assertTrue(eng.install_state("qwen4", fresh=True)["installed"], "installed again, nothing fetched")
+            self.assertEqual(eng.carry_pins(), [], "once is enough")
+        new = root / "snapshots" / self.QWEN4_REV
+        for rel, data in files.items():
+            self.assertTrue((new / rel).is_symlink(), rel)
+            self.assertEqual((new / rel).read_bytes(), data, rel)
+        self.assertEqual((root / "refs" / "main").read_text(), self.QWEN4_REV)
+        self.assertTrue((root / "snapshots" / old).is_dir(), "a container still running the old commit keeps it")
+        self.assertRegex("\n".join(eng.activity_tail()), r"moved from commit a1d33fca to 85a51187")
+
     def test_a_cancelled_switch_goes_back_to_the_model_that_was_serving(self):
         from unittest import mock
         eng = self.make(platform="nvidia-gb10")
@@ -1442,6 +1708,16 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.call("/api/settings", {"key": "tfflash", "switches": {"pdf": 1}}, cookie=cookie)[0], 400)
         self.assertEqual(self.call("/api/settings", {"key": "tfflash", "switches": ["pdf"]}, cookie=cookie)[0], 400)
         self.assertEqual(self.call("/api/settings", {"key": "nope", "context": 131072}, cookie=cookie)[0], 400)
+        # a card's build (Qwen4's quantization): one of its own, by name
+        for bad in (5, "", "q" * 65, ["q6"]):
+            self.assertEqual(self.call("/api/settings", {"key": "qwen4", "build": bad}, cookie=cookie)[0], 400, bad)
+        code, body, _ = self.call("/api/settings", {"key": "qwen4", "build": "q3"}, cookie=cookie)
+        self.assertEqual(code, 400)
+        self.assertIn("UD-Q4_K_XL, UD-Q5_K_M, UD-Q6_K or UD-Q8_K_XL", body["error"])
+        self.assertEqual(self.call("/api/settings", {"key": "tfflash", "build": "q5"}, cookie=cookie)[0], 400)
+        for build in ("q6", "q5"):   # not installed in the demo: any can be chosen, then installed
+            code, body, _ = self.call("/api/settings", {"key": "qwen4", "build": build}, cookie=cookie)
+            self.assertEqual((code, body.get("build"), body.get("restarting")), (200, build, False))
 
 
 if __name__ == "__main__":

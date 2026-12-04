@@ -185,9 +185,12 @@ class Installer:
     @property
     def ACTIONS(self) -> set[str]:
         models = {f"model:{k}" for k, m in self.engine.models.items() if m.get("install")}
-        # a card's other builds install on their own: "model:<key>@<variant>" (Flash Next's long-context build)
+        # a card's other builds install on their own: "model:<key>@<variant>" (Flash Next's long-context build, the
+        # quantizations of a GGUF card — its own one too, for when another is the one chosen)
         variants = {f"model:{k}@{v}" for k, m in self.engine.models.items() for v, x in self.engine.variants_of(m).items()
                     if (x["fields"].get("install") or {}).get("steps")}
+        variants |= {f"model:{k}@{b}" for k, m in self.engine.models.items() for b, x in self.engine.builds_of(m).items()
+                     if x.get("own") and (m.get("install") or {}).get("steps")}
         return set(self.infra_actions) | models | variants
 
     # ── config: where things live ──
@@ -853,7 +856,7 @@ class Installer:
         if not m or not m.get("install"):
             raise InstallFailed("That model has no install steps.")
         if variant:
-            m = {**m, "title": f"{m['title']} ({self.engine.variants_of(m)[variant].get('label', variant)})"}
+            m = {**m, "title": f"{m['title']} ({self.engine.variant_label(m, variant)})"}
         inst = m["install"]
         job.say(f"Installing {m['title']} — {inst.get('time', '')}".rstrip(" —"))
         job.step("requires", "running")
@@ -891,7 +894,7 @@ class Installer:
                 bad = [why for ok, why in (self.engine._ready(m, c) for c in inst.get("ready", [])) if not ok]
                 raise InstallFailed(f"{m['title']} still isn't ready: {'; '.join(bad)}.")
             job.step("check", "done")
-            job.say(f"✓ {m['title']} is installed. Choose its window in Options… on the card.")
+            job.say(f"✓ {m['title']} is installed. Choose it in Options… on the card.")
             return
         st = self.engine.install_state(key, fresh=True)
         if not st["installed"]:
@@ -1000,6 +1003,18 @@ class Installer:
         "include" (patterns) fetches only the files that match: one quantization of a GGUF repo."""
         repo, revision, include = step["repo"], step.get("revision"), step.get("include") or None
         have = self.engine.hf_status(repo, revision, include=include)
+        for old in [] if have["complete"] else step.get("carry_from") or []:
+            # the pin moved to a new commit with the same files (a rewritten history): link what is already here
+            try:
+                n = fetch.hf_carry_snapshot(self.engine.hf_hub(), repo, old, revision, include, self.engine.box_owner())
+            except (OSError, fetch.FetchError) as e:
+                job.say(f"Couldn't link the files downloaded at {old[:8]} into {revision[:8]}: {e}")
+                continue
+            if n:
+                job.say(f"{repo} moved from commit {old[:8]} to {revision[:8]} with the same files: linked the {n} "
+                        "already downloaded.")
+                have = self.engine.hf_status(repo, revision, include=include)
+                break
         what = f"{repo} ({', '.join(include)})" if include else repo
         if have["complete"]:
             job.say(f"{what} is already downloaded ({have.get('hub')}) — nothing to fetch.")

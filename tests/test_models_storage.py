@@ -257,6 +257,73 @@ class HfDownloadTests(HfDownloadBase):
         self.assertFalse(fetch.hf_snapshot_status(self.hub, "owner/gguf", sha, include=["Q8/*"])["complete"])
         self.assertFalse(fetch.hf_snapshot_status(self.hub, "owner/gguf", sha)["complete"], "no config.json: not a whole repo")
 
+    def test_a_shared_file_does_not_make_another_quantization_count(self):
+        # quantizations share the vision projector: one of them downloaded doesn't put another one there
+        self.start()
+        sha = "d" * 40
+        files = {"Q5/m-00001-of-00002.gguf": os.urandom(20_000), "Q8/m-00001-of-00002.gguf": os.urandom(30_000),
+                 "mmproj-BF16.gguf": os.urandom(5_000)}
+        FakeHF.repos["owner/gguf"] = {"sha": sha, "files": files, "lfs": set(files)}
+        fetch.hf_snapshot("owner/gguf", self.hub, revision=sha, include=["Q5/*", "mmproj-BF16.gguf"], say=lambda s: None)
+        st = fetch.hf_snapshot_status(self.hub, "owner/gguf", sha, include=["Q8/*", "mmproj-BF16.gguf"])
+        self.assertFalse(st["complete"])
+        self.assertIn("Q8/*", st["detail"])
+        # the same for what `hf download` left (no manifest)
+        (self.hub / "models--owner--gguf" / f"swapper-manifest.{sha}.json").unlink()
+        self.assertFalse(fetch.hf_snapshot_status(self.hub, "owner/gguf", sha, include=["Q8/*", "mmproj-BF16.gguf"])["complete"])
+        self.assertTrue(fetch.hf_snapshot_status(self.hub, "owner/gguf", sha, include=["Q5/*", "mmproj-BF16.gguf"])["complete"])
+
+    def test_a_pin_moved_to_a_rewritten_commit_links_what_is_already_here(self):
+        # A repo whose history was rewritten (the old commit gone from Hugging Face, the same files at a new one):
+        # what was downloaded at the old commit is linked into the new one, and nothing is fetched
+        self.start()
+        old, new = "d" * 40, "e" * 40
+        q5 = {"Q5/m-00001-of-00002.gguf": os.urandom(20_000), "Q5/m-00002-of-00002.gguf": os.urandom(9_000)}
+        files = {**q5, "Q8/m-00001-of-00002.gguf": os.urandom(30_000), "mmproj-BF16.gguf": os.urandom(5_000)}
+        FakeHF.repos["owner/gguf"] = {"sha": old, "files": files, "lfs": set(files)}
+        want = ["Q5/*", "mmproj-BF16.gguf"]
+        fetch.hf_snapshot("owner/gguf", self.hub, revision=old, include=want, say=lambda s: None)
+        root = self.hub / "models--owner--gguf"
+        FakeHF.seen = []
+        self.assertEqual(fetch.hf_carry_snapshot(self.hub, "owner/gguf", old, new, include=want), 3)
+        self.assertEqual(FakeHF.seen, [], "nothing is asked of Hugging Face")
+        snap = root / "snapshots" / new
+        for rel, data in q5.items():
+            self.assertTrue((snap / rel).is_symlink(), rel)
+            self.assertEqual((snap / rel).read_bytes(), data, rel)
+        self.assertFalse((snap / "Q8").exists())
+        self.assertTrue(fetch.hf_snapshot_status(self.hub, "owner/gguf", new, include=want)["complete"])
+        self.assertFalse(fetch.hf_snapshot_status(self.hub, "owner/gguf", new, include=["Q8/*"])["complete"])
+        manifest = json.loads((root / f"swapper-manifest.{new}.json").read_text())
+        self.assertEqual((manifest["commit"], manifest["carried_from"], set(manifest["files"])),
+                         (new, old, {*q5, "mmproj-BF16.gguf"}))
+        self.assertEqual((root / "refs" / "main").read_text(), new, "an unpinned reader follows it too")
+        self.assertTrue(fetch.hf_snapshot_status(self.hub, "owner/gguf", old, include=want)["complete"],
+                        "a container still running the old commit keeps its files")
+        self.assertEqual(fetch.hf_carry_snapshot(self.hub, "owner/gguf", old, new, include=want), 3, "again: the same")
+        for a, b in (("f" * 40, new), (old, "main"), (old, old)):
+            self.assertEqual(fetch.hf_carry_snapshot(self.hub, "owner/gguf", a, b), 0, (a, b))
+
+    def test_only_this_repos_own_whole_blobs_are_carried(self):
+        self.start()
+        old, new = "d" * 40, "e" * 40
+        files = {"Q5/a.gguf": os.urandom(20_000), "Q5/b.gguf": os.urandom(9_000), "mmproj-BF16.gguf": os.urandom(5_000)}
+        FakeHF.repos["owner/gguf"] = {"sha": old, "files": files, "lfs": set(files)}
+        want = ["Q5/*", "mmproj-BF16.gguf"]
+        fetch.hf_snapshot("owner/gguf", self.hub, revision=old, include=want, say=lambda s: None)
+        root = self.hub / "models--owner--gguf"
+        before = root / "snapshots" / old
+        (before / "Q5" / "a.gguf").resolve().write_bytes(b"short")        # damaged: not the size the manifest lists
+        outside = self.tmp / "elsewhere.gguf"
+        outside.write_bytes(files["Q5/b.gguf"])
+        (before / "Q5" / "b.gguf").unlink()
+        (before / "Q5" / "b.gguf").symlink_to(outside)                     # leads out of the repo's blobs
+        self.assertEqual(fetch.hf_carry_snapshot(self.hub, "owner/gguf", old, new, include=want), 1)
+        snap = root / "snapshots" / new
+        self.assertEqual([p.relative_to(snap).as_posix() for p in snap.rglob("*") if p.is_symlink()], ["mmproj-BF16.gguf"])
+        self.assertFalse(fetch.hf_snapshot_status(self.hub, "owner/gguf", new, include=want)["complete"],
+                         "the rest is fetched again")
+
     def test_a_pinned_commit_only_counts_that_commit(self):
         root = self.hub / "models--owner--name"
         snap = root / "snapshots" / self.sha
@@ -738,6 +805,54 @@ class InstallStepTests(TempDir):
         eng.image_exists = lambda name: True
         eng.install_state("qwen4", fresh=True)
         self.assertIn(("unsloth/Qwen4-35B-A3B-GGUF", step["revision"], want), asked)
+
+    def test_a_moved_pin_links_the_old_download_before_fetching_anything(self):
+        eng, ins = self.make()
+        carried, called, have = [], [], {"complete": False}
+        eng.hf_status = lambda repo, revision=None, home=None, include=None: \
+            {"complete": have["complete"], "present": True, "hub": "/x", "detail": "not at revision"}
+
+        def carry(hub, repo, old, new, include=None, owner=None):
+            carried.append((repo, old, new, include))
+            have["complete"] = True
+            return 3
+
+        for name, fake in (("hf_carry_snapshot", carry), ("hf_snapshot", lambda *a, **k: called.append(a))):
+            self.addCleanup(setattr, fetch, name, getattr(fetch, name))
+            setattr(fetch, name, fake)
+        step = next(s for s in eng.models["qwen4"]["install"]["steps"] if s["do"] == "hf_snapshot")
+        said = []
+        job = a_job("x", ["run"])
+        job.say = said.append
+        ins._step_hf_snapshot(job, eng.models["qwen4"], step)
+        self.assertEqual(carried, [("unsloth/Qwen4-35B-A3B-GGUF", "a1d33fca9a3f7cab8a959f600ff3afb9a02d3aa3",
+                                    step["revision"], step["include"])])
+        self.assertEqual(called, [], "nothing is downloaded")
+        self.assertTrue(any("with the same files" in s for s in said), said)
+
+    def test_each_qwen4_quantization_installs_on_its_own(self):
+        eng, ins = self.make()
+        for name, quant in (("q4", "UD-Q4_K_XL"), ("q5", "UD-Q5_K_M"), ("q6", "UD-Q6_K"), ("q8", "UD-Q8_K_XL")):
+            self.assertIn(f"model:qwen4@{name}", ins.ACTIONS)
+            step = next(s for s in eng.variant_model("qwen4", name)["install"]["steps"] if s["do"] == "hf_snapshot")
+            self.assertEqual(step["include"], [f"{quant}/*", "mmproj-BF16.gguf"], name)
+        self.assertIn("model:qwen4nvfp4", ins.ACTIONS)
+        self.assertFalse({a for a in ins.ACTIONS if a.startswith("model:qwen4nvfp4@")}, "one build only")
+        fetched = []
+        eng.hf_status = lambda repo, revision=None, home=None, include=None: \
+            {"complete": False, "present": False, "detail": ""}
+        self.addCleanup(setattr, fetch, "hf_snapshot", fetch.hf_snapshot)
+        fetch.hf_snapshot = lambda repo, hub, **k: fetched.append(k["include"])
+        eng.variant_installed = lambda key, variant: True
+        eng.ensure_docker_group = lambda job: None
+        ins.check = lambda req: {"present": True, "detail": "here"}
+        said = []
+        job = Job("install:model:qwen4@q6", None, ["requires", "fetch", "check"])
+        job.say = said.append
+        ins._do_model(job, "qwen4@q6")
+        self.assertEqual(fetched, [["UD-Q6_K/*", "mmproj-BF16.gguf"]])
+        self.assertEqual(eng.models["qwen4"]["build"], "q5", "installing one doesn't change the card")
+        self.assertIn("Qwen4 35B-A3B (UD-Q6_K) is installed. Choose it in Options… on the card.", said[-1])
 
     def test_the_llama_cpp_image_is_built_from_the_checked_release(self):
         eng, ins = self.make()

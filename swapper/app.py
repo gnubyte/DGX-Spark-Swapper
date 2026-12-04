@@ -591,11 +591,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(202, {"ok": True, "measuring": key})
 
         if path == "/api/settings":
-            # A card's window and switches together: {key, context?: tokens, switches?: {name: bool}}.
+            # A card's build, window and switches together:
+            # {key, build?: name, context?: tokens, switches?: {name: bool}}.
             key = str(body.get("key", ""))
             context = body.get("context")
             if context is not None and (isinstance(context, bool) or not isinstance(context, int)):
                 return self._json(400, {"error": "context is a number of tokens."})
+            build = body.get("build")
+            if build is not None and not (isinstance(build, str) and 0 < len(build) <= 64):
+                return self._json(400, {"error": "build is the name of one of the card's builds."})
             switches = body.get("switches")
             if switches is not None and not (isinstance(switches, dict) and len(switches) <= 16
                                              and all(isinstance(k, str) and isinstance(v, bool)
@@ -609,7 +613,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(403, {"error": f"Only an admin signed in to this page can turn on "
                                                  f"{', '.join(guarded)}."})
             try:
-                job = self.engine.begin_settings(key, context=context, switches=switches)
+                job = self.engine.begin_settings(key, context=context, switches=switches, build=build)
             except ValueError as e:
                 return self._json(400, {"error": str(e)})
             except RuntimeError as e:
@@ -617,7 +621,7 @@ class Handler(BaseHTTPRequestHandler):
             if job is None:
                 m = self.engine.models[key]
                 return self._json(200, {"ok": True, "restarting": False, "context": m["context"],
-                                        "switches": m.get("switches_on") or {}})
+                                        "switches": m.get("switches_on") or {}, "build": m.get("build")})
             return self._json(202, {"ok": True, "restarting": True, "job": job.to_dict()})
 
         if path in ("/api/install", "/api/models/install"):
