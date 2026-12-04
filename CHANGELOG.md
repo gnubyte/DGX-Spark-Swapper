@@ -1,5 +1,32 @@
 # Changelog
 
+## 2.5.0
+
+- **A Voice tab: choose what Vision Server speaks and hears with.** Until now its voice was fixed: Kokoro v1.0
+  speaking (53 voices, 9 languages) and NVIDIA Parakeet TDT 0.6B v2 listening (English), both on the CPU inside
+  Vision Server. The tab lists, for each role, what this box can use, installs and removes the NVIDIA ones, and
+  switches between them. Vision Server (Sparkia) follows the choice when it's connected to this Spark Swapper and
+  uses its own built-in models whenever a choice isn't ready, so a conversation never goes silent. Vision for Android
+  needs no update: the phone still gets 24 kHz audio and the voice list from the server.
+  - **NVIDIA Magpie TTS Multilingual** (DGX Spark): NVIDIA's speech NIM, which sounds more natural than Kokoro,
+    speaks 12 languages and has voices with emotions (calm, happy, sad, angry, fearful). It runs on the GPU in its
+    own container (`swapper-voice-magpie`, `nvcr.io/nim/nvidia/magpie-tts-multilingual:1.11.0`), with its HTTP API
+    on 127.0.0.1:8897 only. It holds about 18 GiB while it's on, which fits beside Qwen4 35B-A3B and the other
+    llama.cpp models with room to spare. A model switch pauses it while the new model loads and starts it again when
+    there's room; it stays paused (and Vision speaks with Kokoro) next to a model that leaves too little. After a
+    reboot it starts once the model is up, never at the same time. Installing
+    it needs a free **NGC API key** (Settings ▸ NVIDIA NGC). The first start downloads the model (the whole install
+    takes 20–45 minutes). NVIDIA watermarks every clip it makes (Perth), and that can't be turned off.
+  - **NVIDIA Parakeet TDT 0.6B v3** (both platforms): the same recognizer as v2, now hearing 25 European languages.
+    It's sherpa-onnx's int8 export (about 1 GB), downloaded into the Hugging Face cache, and Vision Server loads it on
+    the CPU just as it loads v2.
+- **`/api/status` has a `voice` block** (`speak` and `hear`: the chosen model's `key`, `kind`, `ready`, `state`,
+  and its `url` or `folder`), which Vision Server reads. There are new routes too: `GET /api/voice`,
+  `POST /api/voice {role, key}`, `POST /api/voice/install {key}`, and, admin only, `POST /api/voice/remove {key}`
+  and `GET`/`POST /api/ngc/token`. App connections can't remove a voice model or see the key.
+- Signing in to nvcr.io uses a throwaway docker config that's deleted after the pull, so the NGC key isn't left in
+  root's `~/.docker`. The Storage tab treats the voice models' downloads as theirs rather than as leftovers.
+
 ## 2.4.1
 
 - **Strix Halo: Qwen3.8 27B (4-bit and 8-bit), Qwen3.8 Flash Next and GGUF models added from Hugging Face start on

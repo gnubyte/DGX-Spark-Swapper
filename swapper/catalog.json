@@ -947,6 +947,86 @@
     }
   },
 
+  "voices": {
+    "_comment": "The speech models Vision Server talks with (the Voice tab). \"speak\" turns its replies into speech, \"hear\" turns what is said to it into text. \"builtin\" ones run inside Vision Server itself (it fetches them); \"nim\" is an NVIDIA speech NIM container on 127.0.0.1:port, started and paused by the Swapper; \"hf-transducer\" is a sherpa-onnx NeMo transducer the Swapper downloads into the Hugging Face cache for Vision Server to load. Vision Server reads the choice from /api/status (\"voice\").",
+    "kokoro": {
+      "order": 1,
+      "role": "speak",
+      "kind": "builtin",
+      "platforms": ["nvidia-gb10", "amd-strix-halo"],
+      "title": "Kokoro v1.0",
+      "engine": "Inside Vision Server · CPU · sherpa-onnx",
+      "tagline": "The voice Vision Server has always had: 53 voices in 9 languages, small and quick, on the CPU so the GPU stays the language model's.",
+      "languages": 9,
+      "voices": 53,
+      "notes": ["Vision Server downloads it itself (fetch-voice-models.sh); there is nothing to install here."]
+    },
+    "magpie": {
+      "order": 2,
+      "role": "speak",
+      "kind": "nim",
+      "nvidia": true,
+      "platforms": ["nvidia-gb10"],
+      "title": "NVIDIA Magpie TTS Multilingual",
+      "engine": "NVIDIA speech NIM 26.11 · GPU",
+      "tagline": "NVIDIA's own voice: more natural than Kokoro, in 12 languages, with speakers that can sound calm, happy, sad, angry or fearful. Runs on the GPU beside the language model.",
+      "image": "nvcr.io/nim/nvidia/magpie-tts-multilingual:1.11.0",
+      "profile": "name=magpie-tts-multilingual",
+      "container": "swapper-voice-magpie",
+      "port": 8897,
+      "cache": "{{HOME}}/.cache/nim/magpie-tts-multilingual",
+      "need_gib": 18,
+      "default_voice": "Magpie-Multilingual.EN-US.Aria",
+      "languages": 12,
+      "start_timeout_s": 2700,
+      "needs_ngc_key": true,
+      "install": {
+        "requires": ["docker"],
+        "size_gb": 30,
+        "time": "20–45 minutes: NVIDIA's container, then the model it downloads on its first start"
+      },
+      "notes": [
+        "Needs an NGC API key, free from org.ngc.nvidia.com/setup/api-keys (with \"NGC Catalog\" access): set it on the Settings tab. It is used to pull the container and the model, and kept on this box.",
+        "Holds about 18 GiB of the Spark's memory while it's on (NVIDIA's figures for its default profile: 5.2 GiB host, 12.6 GiB GPU). A model switch pauses it and starts it again once there's room; Vision Server speaks with Kokoro meanwhile.",
+        "Its HTTP API listens on 127.0.0.1 only, so nothing outside the box reaches it.",
+        "NVIDIA marks every clip it makes with an inaudible watermark (Perth) that can't be switched off."
+      ],
+      "repo": "https://docs.nvidia.com/nim/speech/latest/tts/"
+    },
+    "parakeet-v2": {
+      "order": 1,
+      "role": "hear",
+      "kind": "builtin",
+      "nvidia": true,
+      "platforms": ["nvidia-gb10", "amd-strix-halo"],
+      "title": "NVIDIA Parakeet TDT 0.6B v2",
+      "engine": "Inside Vision Server · CPU · sherpa-onnx int8",
+      "tagline": "English speech recognition on the CPU inside Vision Server: what it has always used.",
+      "languages": 1,
+      "notes": ["Vision Server downloads it itself (fetch-voice-models.sh); there is nothing to install here."]
+    },
+    "parakeet-v3": {
+      "order": 2,
+      "role": "hear",
+      "kind": "hf-transducer",
+      "nvidia": true,
+      "platforms": ["nvidia-gb10", "amd-strix-halo"],
+      "title": "NVIDIA Parakeet TDT 0.6B v3",
+      "engine": "Inside Vision Server · CPU · sherpa-onnx int8",
+      "tagline": "Hears 25 European languages (English, Spanish, French, German, Italian, Portuguese, Dutch, Polish and more) and works out which by itself. As quick as v2, on the CPU.",
+      "repo_id": "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
+      "revision": "ed5d745623472f97cfc2e6c2916ee248798fc5a8",
+      "include": ["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"],
+      "languages": 25,
+      "install": {
+        "size_gb": 1,
+        "time": "a minute or two"
+      },
+      "notes": ["sherpa-onnx's int8 export of nvidia/parakeet-tdt-0.6b-v3 (CC-BY-4.0), in the layout Vision Server loads v2 from."],
+      "repo": "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3"
+    }
+  },
+
   "recipes": {
     "sglang_recipe": {
       "repo": "MiaAI-Lab/Qwen3.8-27B-SGLang-DGX-Spark",

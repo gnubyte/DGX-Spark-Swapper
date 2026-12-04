@@ -40,6 +40,7 @@
       <div class="brand"><span class="mark small" aria-hidden="true"></span>Spark Swapper<span class="plat" id="plat"></span></div>
       <nav class="tabs" aria-label="Sections">
         <button class="tab" data-tab="models" id="tab-models">Models</button>
+        <button class="tab" data-tab="voice" id="tab-voice">Voice</button>
         <button class="tab" data-tab="storage" id="tab-storage">Storage</button>
         <button class="tab" data-tab="connect" id="tab-connect">Connect</button>
         <button class="tab" data-tab="provision" id="tab-provision">Provisioning</button>
@@ -171,6 +172,43 @@
             <span id="h-oc" class="muted"></span>
           </div>
         </footer>
+      </div>
+
+      <!-- ── Voice tab ── -->
+      <div id="pane-voice" hidden>
+        <section class="panel">
+          <div class="panel-head">
+            <h2>The voice Vision talks with</h2>
+            <span class="muted small" id="voice-mem"></span>
+          </div>
+          <p class="muted small">How Vision Server speaks and listens, in the Vision apps and on your phone (Vision for Android). It follows the choice here once it is connected to this Spark Swapper (on Vision Server's Models page, with a code from the <a href="#connect" data-goto="connect">Connect</a> tab), and uses its own built-in voice whenever a choice isn't ready, so a conversation never goes silent. A switch applies from the next conversation.</p>
+          <p class="note slim" id="voice-note" hidden></p>
+        </section>
+
+        <div class="vgroup">
+          <div class="eyebrow">Speaks with</div>
+          <span class="muted small">Turns Vision's replies into speech.</span>
+        </div>
+        <div class="cards" id="voice-speak"></div>
+
+        <div class="vgroup">
+          <div class="eyebrow">Hears with</div>
+          <span class="muted small">Turns what you say into text.</span>
+        </div>
+        <div class="cards" id="voice-hear"></div>
+
+        <section class="panel" id="vjob" hidden>
+          <div class="panel-head">
+            <h2 id="vjob-title">Installing</h2>
+            <span class="muted small" id="vjob-time"></span>
+          </div>
+          <ol class="steps" id="vjob-steps"></ol>
+          <p class="note" id="vjob-note" hidden></p>
+          <details id="vjob-log-wrap">
+            <summary>Details</summary>
+            <pre id="vjob-log" class="log"></pre>
+          </details>
+        </section>
       </div>
 
       <!-- ── Storage tab ── -->
@@ -331,6 +369,16 @@
             <input id="hf-token" type="password" autocomplete="off" spellcheck="false" placeholder="hf_…" aria-label="Hugging Face token">
             <button class="btn ghost" id="btn-hf-token">Save</button>
             <button class="btn ghost danger" id="btn-hf-token-clear" hidden>Remove</button>
+          </div>
+        </section>
+        <section class="panel">
+          <div class="panel-head"><h2>NVIDIA NGC</h2></div>
+          <p class="muted small">Needed for NVIDIA's speech models on the <a href="#voice" data-goto="voice">Voice</a> tab (Magpie TTS): they come from NVIDIA's registry, nvcr.io. Create a free key at org.ngc.nvidia.com/setup/api-keys with <em>NGC Catalog</em> access. It is kept on this box and sent only to NVIDIA (to download the container and its model).</p>
+          <p id="ngc-key-status" class="small"></p>
+          <div class="row wrap">
+            <input id="ngc-key" type="password" autocomplete="off" spellcheck="false" placeholder="nvapi-…" aria-label="NGC API key">
+            <button class="btn ghost" id="btn-ngc-key">Save</button>
+            <button class="btn ghost danger" id="btn-ngc-key-clear" hidden>Remove</button>
           </div>
         </section>
         <section class="panel">

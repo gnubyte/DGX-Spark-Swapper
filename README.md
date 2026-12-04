@@ -43,6 +43,11 @@ no npm on the host.
   entry — after showing exactly what goes and what stays because another installed model
   uses it.
 
+**Voice tab** — what Vision Server (Sparkia) speaks and hears with, in the Vision apps and on
+the phone: Kokoro or **NVIDIA Magpie TTS Multilingual** for speaking, **NVIDIA Parakeet TDT**
+v2 (English) or v3 (25 languages) for listening. Install, use and remove the NVIDIA ones;
+Vision Server follows the choice from its next conversation. See [Voice](#voice-what-vision-server-speaks-and-hears-with).
+
 **Storage tab** — how full the disk is (with the models' share of it), what each model
 takes (weights, image, recipe, caches — expandable), how much deleting it would really give
 back, and a list of **other things on the disk** that no model accounts for (old
@@ -73,8 +78,8 @@ builds its image from llama.cpp's official CUDA release.
 
 **Users tab** (admin) — add users, reset passwords, remove accounts.
 
-**Settings tab** (admin) — updates (see below), a Hugging Face token for gated models, and
-what this box is.
+**Settings tab** (admin) — updates (see below), a Hugging Face token for gated models, an
+NGC API key for NVIDIA's speech models, and what this box is.
 
 ---
 
@@ -312,6 +317,58 @@ pictures switch. With a Qwen3.8 Flash Next (vLLM) model serving:
 `deploy/pictures/` has that setup: the `qwen-image` command (`--status` says whether a picture can be
 made now, as JSON), its units, and the ComfyUI node that loads a GGUF text encoder for Qwen-Image 2.1.
 
+### Voice: what Vision Server speaks and hears with
+
+Vision Server (Sparkia's assistant, behind the Vision apps and Vision for Android) talks with two speech
+models: one turns its replies into speech, one turns what you say into text. Out of the box both run on the
+CPU inside Vision Server — **Kokoro v1.0** (53 voices, 9 languages) and **NVIDIA Parakeet TDT 0.6B v2**
+(English). The **Voice** tab adds NVIDIA's bigger ones and switches between them:
+
+| Role | Model | Where it runs | Memory | Install |
+|---|---|---|---|---|
+| Speaks | Kokoro v1.0 | inside Vision Server, CPU | small | built in |
+| Speaks | **NVIDIA Magpie TTS Multilingual** (DGX Spark) — more natural, 12 languages, voices with emotions | NVIDIA's speech NIM, GPU, `swapper-voice-magpie` on 127.0.0.1:8897 | ~18 GiB while on | ~30 GB, 20–45 min, needs an NGC API key |
+| Hears | NVIDIA Parakeet TDT 0.6B v2 (English) | inside Vision Server, CPU | small | built in |
+| Hears | **NVIDIA Parakeet TDT 0.6B v3** — 25 European languages, found by itself | inside Vision Server, CPU (sherpa-onnx int8, from the Hugging Face cache) | small | ~1 GB, a minute |
+
+- **Magpie** needs a free NGC API key (org.ngc.nvidia.com/setup/api-keys, with *NGC Catalog* access) on the
+  Settings tab. The install signs in to nvcr.io with a throwaway docker config, pulls the container, starts it
+  (`NIM_TAGS_SELECTOR=name=magpie-tts-multilingual`, the model cache in `~/.cache/nim/magpie-tts-multilingual`)
+  and waits until `/v1/health/ready` answers; the first start downloads the model. While it's chosen it holds
+  about 18 GiB beside the language model (NVIDIA's figures for the default profile: 5.2 GiB host + 12.6 GiB GPU).
+  **A model switch pauses it** while the new model loads, then starts it again if at least ~20 GiB are free;
+  otherwise it stays paused (*Start it* on its card tries again) and Vision speaks with Kokoro meanwhile.
+  After a reboot the Swapper starts it again once the model is up (docker doesn't revive it by itself, so the
+  two never load at once). Choosing Kokoro stops it, so its memory goes back to the model. NVIDIA watermarks every clip it makes (Perth).
+- **Parakeet v3** is downloaded into the box user's Hugging Face cache (pinned commit), and Vision Server loads
+  it from there, between conversations, when it's chosen.
+- Vision Server follows the choice once it's connected to this Spark Swapper (Vision Server's Models page, with
+  a connection code). Whatever isn't ready — not installed, starting, paused — it replaces with its built-in
+  model, so a conversation never goes silent. Vision for Android needs nothing: it plays the 24 kHz audio and
+  lists the voices the server gives it.
+
+`/api/status` carries the choice for Vision Server:
+
+```json
+"voice": {
+  "speak": {"key": "magpie", "title": "NVIDIA Magpie TTS Multilingual", "kind": "riva-tts", "ready": true,
+            "state": "ready", "detail": "…", "url": "http://127.0.0.1:8897",
+            "default_voice": "Magpie-Multilingual.EN-US.Aria"},
+  "hear":  {"key": "parakeet-v3", "title": "NVIDIA Parakeet TDT 0.6B v3", "kind": "sherpa-transducer",
+            "ready": true, "state": "ready", "detail": "…",
+            "folder": "/home/<user>/.cache/huggingface/hub/models--csukuangfj--…/snapshots/<commit>"}
+}
+```
+
+`kind` is `builtin` (use your own), `riva-tts` (NVIDIA's speech NIM HTTP API at `url`) or `sherpa-transducer`
+(the encoder/decoder/joiner/tokens files in `folder`); `state` is `ready`, `starting`, `paused`, `stopped` or
+`not_installed`. Anything but a `ready` NVIDIA model means "use your own".
+
+The models are the catalog's `"voices"` section: each entry has a `role` (`speak` or `hear`), a `kind`
+(`builtin`, `nim` with its `image`, `profile`, `container`, `port`, `cache` and `need_gib`, or `hf-transducer`
+with its `repo_id`, pinned `revision` and `include` files), `platforms`, and the card's `title`, `engine`,
+`tagline`, `languages`, `notes` and `install` (`size_gb`, `time`, `requires`).
+
 ---
 
 ## sparkctl: the terminal manager
@@ -415,10 +472,13 @@ the model restarts; turning on an `admin_only` switch such as `ablit` needs an a
 session), `POST /api/models/install {"key": …, "variant": "long"}` for a card's other build,
 `POST /api/swap/cancel`, `POST /api/measure` (the serving model; `/api/status` says `measuring`)
 and `GET /api/activity`. Each model in `/api/status` lists its `contexts`, `switches` and
-`inputs`.
-Everything about storage (`/api/storage`), deleting models, adding one from Hugging Face and the
-Hugging Face token needs a signed-in browser session — app tokens are refused, and the changes
-are admin-only.
+`inputs`, and its `voice` block says what Vision Server speaks and hears with
+([Voice](#voice-what-vision-server-speaks-and-hears-with)); `GET /api/voice` has the Voice tab's cards,
+`POST /api/voice {"role": "speak"|"hear", "key": …}` chooses one and `POST /api/voice/install {"key": …}`
+installs one.
+Everything about storage (`/api/storage`), deleting models, adding one from Hugging Face, removing a voice
+model (`POST /api/voice/remove`) and the Hugging Face and NGC keys needs a signed-in browser session — app
+tokens are refused, and the changes are admin-only.
 
 **Anything OpenAI-compatible:** base URL `https://<box>:11443/v1`, the API key, and the
 model ID — the Connect tab has copy-paste setups for common tools.
@@ -520,6 +580,10 @@ check its fingerprint against the one the Connect tab shows
   available to app connections. A link is parsed strictly (`owner/name`, never a path or a
   shell fragment); an added model can only use the catalog's engine templates, and what an admin
   types as extra arguments is passed as plain arguments, not through a shell.
+- The NGC API key (for NVIDIA's speech NIM) is kept in the 0700 state dir. nvcr.io is signed in to with a
+  throwaway docker config, deleted after the pull, so the key isn't left in root's `~/.docker`; the container
+  gets it in its environment (as NVIDIA's docs run it), and its HTTP API listens on 127.0.0.1 only, with the
+  gRPC port not published at all.
 - Strict CSP (no inline scripts), TLS 1.2+ only, `X-Frame-Options: DENY`.
 - **The first visitor creates the admin login, so open the page yourself right
   after installing** — anyone else on the LAN could claim it.
@@ -538,6 +602,8 @@ check its fingerprint against the one the Connect tab shows
 - `swapper/installer.py` — provisioning: presence detection, infrastructure installs,
   model installs (and the delete jobs).
 - `swapper/storage.py` — disk usage, what each model takes, safe deletion.
+- `swapper/voice.py` — the Voice tab: the speech models Vision Server uses, the NVIDIA NIM container,
+  pausing it around model switches, and the `voice` block of `/api/status`.
 - `swapper/hfmodels.py` — Add from Hugging Face: inspect a repo, build a model entry from a profile.
 - `swapper/updater.py` — the weekly update check and self-install.
 - `swapper/hardware.py`, `config.py`, `fetch.py`, `tokens.py` — platform detection,
@@ -566,6 +632,7 @@ SWAPPER_DEMO=1 SWAPPER_DEMO_HTTP=1 SWAPPER_BIND=127.0.0.1 SWAPPER_PORT=18999 \
 - Updates: `/var/lib/spark-swapper/update.log`
 - What changed (switches, context changes, pictures on/off): `/var/lib/spark-swapper/activity.log`
 - Pictures: `journalctl --user -u qwen-image -f` (as the box user)
+- Magpie TTS (the Voice tab's NVIDIA voice): `docker logs -f swapper-voice-magpie`
 - Docker: `docker logs -f spark-swapper`
 - Each recipe launch log is kept under the state dir (`/var/lib/spark-swapper/` or
   the `/state` volume).

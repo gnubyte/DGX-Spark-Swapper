@@ -303,6 +303,8 @@ class Engine:
         self.deleting: str | None = None       # the model being deleted: it can't be switched to meanwhile
         self.measuring: str | None = None      # the model whose speed is being measured again
         self._demo_removed: set[str] = set()   # demo mode only: models "deleted" in this run
+        import voice as voice_mod              # the Voice tab (imported here: it imports this module)
+        self.voice = voice_mod.Voice(self)
 
     # ── persistent state ──
     @property
@@ -657,6 +659,18 @@ class Engine:
 
     def hf_token(self) -> str | None:
         return self.hf_token_source()[0]
+
+    def ngc_key_source(self) -> tuple[str | None, str | None]:
+        """(NGC API key, where it came from): the one saved on the Settings tab, else the site config's
+        "ngc_api_key" or the service's NGC_API_KEY. NVIDIA's registry (nvcr.io) and its speech NIMs need it."""
+        for source, key in (("settings", self.load_state().get("ngc_api_key")), ("config", self.cfg.get("ngc_api_key")),
+                            ("environment", os.environ.get("NGC_API_KEY"))):
+            if key:
+                return str(key), source
+        return None, None
+
+    def ngc_key(self) -> str | None:
+        return self.ngc_key_source()[0]
 
     def box_owner(self) -> tuple[int, int] | None:
         """(uid, gid) of the box's user when the Swapper runs as root: files it puts in that
@@ -1726,6 +1740,17 @@ class Engine:
                           f"{self.models.get(job.target, {}).get('title', job.target)}")
         return job
 
+    def _voice(self, what: str, job: Job):
+        """Around a model load: pause the voice NIM (it holds memory and the GPU) and start it again afterwards.
+        A voice problem is said in the log and never fails or holds up the switch."""
+        voice = getattr(self, "voice", None)
+        if voice is None:
+            return
+        try:
+            getattr(voice, what)(job)
+        except Exception as e:  # noqa: BLE001
+            job.say(f"⚠ Voice: {e}")
+
     @staticmethod
     def check_cancel(job: Job | None):
         # only while the job runs: the rollback that follows a cancel (the job is "failed" by then) must not stop too
@@ -1783,6 +1808,7 @@ class Engine:
                     self.stop_model(target, job)
                 cur = "memory"; job.step(cur, "running")
                 self.check_cancel(job)
+                self._voice("pause_for_switch", job)
                 self.wait_memory(target, job)
                 job.step(cur, "done")
                 cur = "start"; job.step(cur, "running")
@@ -1841,6 +1867,7 @@ class Engine:
                 except Exception as e2:  # noqa: BLE001
                     job.say(f"Couldn't stop it: {e2}")
         finally:
+            self._voice("resume_after_switch", job)
             job.finished = time.time()
             self._status_cache = None
             self._swap_lock.release()
@@ -2001,6 +2028,7 @@ class Engine:
             job.step(cur, "done")
             cur = "memory"; job.step(cur, "running")
             self.check_cancel(job)
+            self._voice("pause_for_switch", job)
             self.wait_memory(key, job)
             job.step(cur, "done")
             cur = "start"; job.step(cur, "running")
@@ -2035,6 +2063,7 @@ class Engine:
             if cur in ("memory", "start", "verify"):
                 self._settings_rollback(job, key, old if has_contexts else None, old_sw)
         finally:
+            self._voice("resume_after_switch", job)
             job.finished = time.time()
             self._status_cache = None
             self._swap_lock.release()
@@ -2197,6 +2226,29 @@ class Engine:
 
     # ── boot reconcile ──
     def reconcile_at_boot(self):
+        """Bring the last chosen model back (see _reconcile_model), then the voice NIM Vision Server was using:
+        after the model, so a loading model always gets its memory first."""
+        try:
+            self._reconcile_model()
+        finally:
+            self._reconcile_voice()
+
+    def _reconcile_voice(self):
+        voice = getattr(self, "voice", None)
+        if voice is None:
+            return
+        try:
+            for _ in range(90):             # a model docker revived by itself may still be loading
+                if not self.status(fresh=True).get("loading"):
+                    break
+                time.sleep(10)
+            msg = voice.at_start()
+            if msg:
+                self.activity(f"Voice, at start: {msg}")
+        except Exception as e:  # noqa: BLE001 — never stops the service
+            self.activity(f"Voice: couldn't start it at boot: {e}")
+
+    def _reconcile_model(self):
         """If nothing is serving a few minutes after the service starts, bring
         up the model that was last chosen. Docker already revives SGLang on its
         own (restart=unless-stopped), so in practice this restarts the recipe
