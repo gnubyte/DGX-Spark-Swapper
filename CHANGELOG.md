@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.7.0
+
+- **A new card: Qwen4 35B-A3B NVFP4 on vLLM with MTP drafts**, the setup tonyd2wild's DGX Spark runs call the best
+  all-round.
+  - **What it runs:** RadixArk's NVFP4 checkpoint (the SGLang card's 46.9 GB download, so with that card installed
+    only the image is fetched) on `vllm/vllm-openai:qwen4`, the image vLLM's own Qwen4 recipe points to. The
+    install pins it by digest and tags it `swapper/vllm-qwen4:f247de7`, adding nothing. Qwen4's MTP head drafts one
+    token a step, the KV cache is FP8 and the n-gram table is read from the disk, which leaves room for ~3.5M
+    tokens of cache at 62% of the memory.
+  - **Options…** chooses a window of 128K, 256K or 512K (eight chats at once) and turns MTP drafts on or off.
+  - **What speed to expect:** on a Spark it measured 48.1 tok/s alone, 140.9 across four and a ~9.6K-token prompt
+    in 1.79 s: about 2% behind SGLang with DFlash2 for one chat, ahead with several, and ready in about 2 minutes
+    instead of 9–13.
+  - Experimental, and not yet run on a box with Spark Swapper. Neither NVFP4 card's accuracy has been measured.
+- The Qwen4 cards now sit llama.cpp, vLLM, SGLang in that order, and their notes point to each other.
+
 ## 2.6.0
 
 - **Qwen4 35B-A3B on the DGX Spark: choose the quantization, the window and the drafts.** **Options…** on the card

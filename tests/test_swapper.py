@@ -170,7 +170,8 @@ class ConfigTests(unittest.TestCase):
 
     def test_new_spark_recipes_are_in_the_catalog(self):
         models = config.merge(site(), CATALOG, hardware.NVIDIA_GB10)["models"]
-        for key in ("tf27b", "tfflash", "qwen4", "bolt", "nemotron", "laguna", "inkling", "ornith", "vllmfp4"):
+        for key in ("tf27b", "tfflash", "qwen4", "qwen4vllm", "qwen4nvfp4", "bolt", "nemotron", "laguna", "inkling",
+                    "ornith", "vllmfp4"):
             self.assertIn(key, models)
         bolt, flash, laguna = models["bolt"], models["tfflash"], models["laguna"]
         self.assertEqual(bolt["kind"], "recipe-script")
@@ -324,6 +325,20 @@ class ConfigTests(unittest.TestCase):
         self.assertIn(build["image"], nv["docker_run"])
         self.assertIn({"do": "docker_build", "build": "sglang-qwen4-pr55182"}, nv["install"]["steps"])
         self.assertGreaterEqual(nv["start_timeout_s"], 1800, "the first start compiles SGLang's kernels")
+
+    def test_the_vllm_qwen4_image_is_vllms_own_pinned_by_digest(self):
+        # vllm/vllm-openai:qwen4 is a tag vLLM can push again: the build pins its manifest list by digest and only
+        # names it, so a re-pushed tag doesn't change what the card runs and the Storage tab can track the image
+        build = CATALOG["builds"]["vllm-qwen4"]
+        self.assertEqual(build["dockerfile"], [
+            "FROM vllm/vllm-openai@sha256:63a160daa7b2c7eac713d2097c6d84d52d4ccf9a935788acdd610a563d39d286"])
+        self.assertEqual(build["image"], "swapper/vllm-qwen4:f247de7", "vLLM 0.1.dev26393+gf247de72b")
+        card = CATALOG["models"]["qwen4vllm"]
+        self.assertIn(build["image"], card["docker_run"])
+        self.assertIn({"do": "docker_build", "build": "vllm-qwen4"}, card["install"]["steps"])
+        self.assertFalse([a for a in card["docker_run"] if "vllm/vllm-openai" in a], "never the moving tag")
+        self.assertNotIn("vllm/vllm-openai", json.dumps(card["install"]))
+        self.assertGreaterEqual(card["start_timeout_s"], 900, "the first start compiles FlashInfer kernels")
 
     def test_hugging_face_models_share_weights_with_the_recipes(self):
         models = config.merge(site(), CATALOG, hardware.NVIDIA_GB10)["models"]
@@ -1280,6 +1295,56 @@ class EngineTests(TempDir):
         fp = storage.Storage(eng).footprint(m)
         self.assertEqual((fp["hf"], fp["images"]), ([nvfp4[0], drafter[0]], [image]), "Delete removes what it fetched")
         self.assertIn(f"{eng.home}/.cache/sglang-qwen4", fp["dirs"])
+
+    def test_the_vllm_qwen4_card_runs_the_nvfp4_checkpoint_with_mtp_drafts(self):
+        eng = self.make(platform="nvidia-gb10")
+        m, sg = eng.models["qwen4vllm"], eng.models["qwen4nvfp4"]
+        repo, rev = "RadixArk/Qwen4-35B-A3B-NVFP4", "7d83fac3c8f038eebf69d6373e332853fb5001a7"
+        self.assertIn({"do": "hf_snapshot", "repo": repo, "revision": rev}, m["install"]["steps"])
+        self.assertIn({"hf_snapshot": repo, "revision": rev}, m["install"]["ready"])
+        self.assertEqual(Engine.model_hf_repos(m), [repo])
+        self.assertIn(repo, Engine.model_hf_repos(sg), "the same download as the SGLang card")
+        image = CATALOG["builds"]["vllm-qwen4"]["image"]
+        self.assertIn({"docker_image_or_container": image, "container": m["container"]}, m["install"]["ready"])
+        self.assertEqual((m["context"], m["switches_on"], m["family"]), (262144, {"mtp": True}, "qwen4-35b-a3b"))
+        args = m["docker_run"]
+        self.assertNotIn("{{ARGS:", json.dumps(args))
+        self.assertEqual(args[args.index(image) + 1],
+                         f"/root/.cache/huggingface/hub/models--RadixArk--Qwen4-35B-A3B-NVFP4/snapshots/{rev}")
+        self.assertIn("HF_HUB_OFFLINE=1", args, "it serves the commit the install fetched")
+        self.assertIn("VLLM_USE_RUST_FRONTEND=1", args)
+        # read-write: --trust-remote-code copies the checkpoint's tokenizer code into the cache's modules folder
+        self.assertIn("/home/pat/.cache/huggingface:/root/.cache/huggingface", args)
+        self.assertIn("/home/pat/.cache/vllm-qwen4/flashinfer:/root/.cache/flashinfer", args, "compiled kernels are kept")
+        self.assertEqual(args[args.index("--host") + 1], "127.0.0.1", "the model server stays off the network")
+        self.assertEqual(args[args.index("--api-key") + 1], "vllm-local")
+        self.assertEqual(args[args.index("--served-model-name") + 1], m["served_id"])
+        self.assertEqual(args[args.index("--max-model-len") + 1], "262144")
+        self.assertEqual(args[args.index("--kv-cache-dtype") + 1], "fp8", "the FP4 cache needs sources the image lacks")
+        self.assertEqual(json.loads(args[args.index("--engram-config") + 1]), {"disk_offload": True},
+                         "the n-gram table is read from the disk, which leaves room for the KV cache")
+        self.assertEqual(json.loads(args[args.index("--speculative-config") + 1]),
+                         {"method": "mtp", "num_speculative_tokens": 1, "index_share_for_mtp_iteration": True})
+        # vLLM claims gpu-memory-utilization x total memory at start, so the free-memory check must cover it
+        self.assertGreaterEqual(m["min_free_gib"], float(args[args.index("--gpu-memory-utilization") + 1]) * 121)
+        self.assertTrue(m["openclaw_model_name"].endswith("256K ctx) · MTP"), m["openclaw_model_name"])
+        self.assertEqual(m["openclaw_context"], 262144)
+        plain = eng.preview("qwen4vllm", 524288, {"mtp": False})
+        a = plain["docker_run"]
+        self.assertNotIn("--speculative-config", a, "plain decoding")
+        self.assertEqual((a.count("--max-model-len"), a[a.index("--max-model-len") + 1]), (1, "524288"))
+        self.assertTrue(plain["openclaw_model_name"].endswith("512K ctx)"), plain["openclaw_model_name"])
+        self.assertNotEqual(Engine.args_hash(m), Engine.args_hash(plain))
+        self.assertEqual([c["tokens"] for c in Engine.contexts_of(m)], [131072, 262144, 524288])
+        self.assertFalse({m["served_id"], m["container"], m["openclaw_provider"]}
+                         & {sg["served_id"], sg["container"], sg["openclaw_provider"]})
+        self.assertTrue(m["experimental"] and m["perf"]["estimate"])
+        self.assertLess(m["perf"]["decode"], sg["perf"]["decode"], "about 2% behind SGLang + DFlash2 for one chat")
+        self.assertGreater(m["perf"]["decode_concurrent"], sg["perf"]["decode_concurrent"], "and ahead across four")
+        import storage
+        fp = storage.Storage(eng).footprint(m)
+        self.assertEqual((fp["hf"], fp["images"]), ([repo], [image]), "Delete removes what it fetched")
+        self.assertIn(f"{eng.home}/.cache/vllm-qwen4", fp["dirs"])
 
     def test_a_download_whose_pin_moved_is_linked_into_the_new_commit_at_start(self):
         from unittest import mock

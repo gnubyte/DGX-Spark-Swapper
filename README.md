@@ -96,6 +96,7 @@ measures every model on your box when it loads it, and shows that next to these.
 | **Qwen3.8 27B** (TensorFold, DFlash2) | [MiaAI-Lab/Qwen3.8-27B-DGX-Spark-TensorFold](https://github.com/MiaAI-Lab/Qwen3.8-27B-DGX-Spark-TensorFold) | 262,144 | 58.3 prose · 136.9 code · 220.6 across 8 |
 | **Qwen3.8 Flash Next** (TensorFold v1.2.7 Zig engine, NVIDIA FP4, MTP) — images; video, PDFs and abliterated optional | [MiaAI-Lab/Qwen3.8-Flash-Next-Single-DGX-Spark-TensorFold](https://github.com/MiaAI-Lab/Qwen3.8-Flash-Next-Single-DGX-Spark-TensorFold) | 262,144 or 131,072; 524,288 or 1,048,576 on its long-context build | 58.5 prose · 51.9 code · 230.1 across 5 (prefill ≈2,300/s); long-context build 64.4 · 200.9 across 8 at 262K |
 | **Qwen4 35B-A3B** UD-Q4_K_XL, UD-Q5_K_M, UD-Q6_K or UD-Q8_K_XL (llama.cpp b12973 CUDA, MTP) — takes images · *experimental* | [unsloth/Qwen4-35B-A3B-GGUF](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) · [Unsloth's guide](https://unsloth.ai/docs/models/qwen4) | 131,072 to 1,048,576 (262,144 by default) | UD-Q4_K_XL 75–81 with MTP, 62.8–65.5 without (Unsloth's RTX Spark runs); UD-Q5_K_M ≈65, UD-Q6_K ≈60, UD-Q8_K_XL ≈45 estimated; measured on your box · 25–41 GB of weights + an 11.5–22 GB engram read from the disk |
+| **Qwen4 35B-A3B NVFP4** (vLLM Qwen4 image, MTP drafts) — takes images · *experimental* | [RadixArk/Qwen4-35B-A3B-NVFP4](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) · [tonyd2wild/Qwen4-35B-A3B-DGX-Spark](https://github.com/tonyd2wild/Qwen4-35B-A3B-DGX-Spark) | 262,144 (131,072 or 524,288) | 48.1 prose · 140.9 across 4, a ~9.6K-token prompt in 1.79 s (tonyd2wild's Spark runs) · 46.9 GB of weights, the SGLang card's download |
 | **Qwen4 35B-A3B NVFP4** (SGLang Qwen4 branch, DFlash2 drafts) — takes images · *experimental* | [RadixArk/Qwen4-35B-A3B-NVFP4](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) + [RadixArk/Qwen4-35B-A3B-Dflash2](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2) · [SGLang cookbook](https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen4-35B-A3B) | 262,144 (131,072 or 524,288) | 49.1 prose · 115.6 across 4 ([tonyd2wild's Spark runs](https://github.com/tonyd2wild/Qwen4-35B-A3B-DGX-Spark)); SGLang's 104.1 is at the drafter card's acceptance (4.35 a step, against 2.09 on prose) · 46.9 GB of weights |
 | **Nemotron 3.5 Bolt** 74B-A9B (TensorFold Zig engine, IQ2_XXS + NVFP4, LiLiCorr drafts) | [MiaAI-Lab/Nemotron-3.5-Bolt-TensorFold-DGX-Spark](https://github.com/MiaAI-Lab/Nemotron-3.5-Bolt-TensorFold-DGX-Spark) | 262,144 | 73.7 prose · 137.3 code · 240.3 across 8 · 16 streams, 23 GB of weights |
 | **Nemotron 3.5 Lightning** 30B-A3B (SGLang, DSpark) | [MiaAI-Lab/Nemotron3.5-Lightning-DGX-Spark-RTX-5090-6000-PRO](https://github.com/MiaAI-Lab/Nemotron3.5-Lightning-DGX-Spark-RTX-5090-6000-PRO) | 1,048,576 | ≈124 · ≈355 across 8 (community measurement with vLLM; the recipe publishes none) |
@@ -176,6 +177,22 @@ SGLang's 104.1 tok/s goes with the acceptance on the drafter's card, 4.35, poole
 code and chat benchmarks: 49.1 × 4.35 / 2.09 ≈ 102. So expect about 50 on prose and more on
 predictable text. vLLM with the same NVFP4 weights and MTP measured 48.1 alone and 140.9 across
 four on the same box. The DFlash2 drafter's model card names no license.
+
+**Qwen4 35B-A3B NVFP4 on vLLM** runs the same checkpoint on the image vLLM's own Qwen4 recipe
+points to, `vllm/vllm-openai:qwen4` (vLLM `0.1.dev26393+gf247de72b`: Qwen4 support,
+[vllm-project/vllm#71659](https://github.com/vllm-project/vllm/pull/71659), wasn't merged yet).
+The install pins it by the digest of its manifest list and tags it `swapper/vllm-qwen4:f247de7`,
+adding nothing, so a re-pushed tag can't change what the card runs. It follows the setting
+tonyd2wild's runs call the best all-round: Qwen4's MTP head drafting one token a step,
+`--gpu-memory-utilization 0.62` (0.75 froze the box), an FP8 KV cache (the model's own FP4
+cache needs FlashInfer sources the image doesn't ship) and the n-gram table read from the disk
+(`--engram-config '{"disk_offload":true}'`), which leaves room for ~3.5M tokens of KV cache.
+It measured 48.1 tok/s alone, 140.9 across four and a ~9.6K-token prompt in 1.79 s: about 2%
+behind SGLang with DFlash2 for one chat, ahead with several, and ready in about 2 minutes
+instead of 9–13. The weights are the SGLang card's download, so with one card installed the
+other adds only its image. Neither setup's accuracy has been measured on a Spark; the drafts
+(MTP or DFlash2) don't change what the model says, so any difference from the FP8 model comes
+from the NVFP4 weights.
 
 Weights live in the shared Hugging Face cache (`~/.cache/huggingface/hub`), so two models
 that use the same checkpoint — the Flash Next recipe and the vLLM FP4 card — take the disk
@@ -301,6 +318,14 @@ config isn't touched. The card's chips and the *Now serving* line say what's set
   and any one of them can use all of it. 1M (~22 GiB of cache) leaves no room for Qwen-Image.
 - **MTP drafts**: on, Qwen4's own head drafts two tokens a step (`--spec-type draft-mtp`); off
   decodes plainly.
+
+**Qwen4 35B-A3B NVFP4** (vLLM):
+
+- **Context window: 128K, 256K or 512K**, eight chats at once. vLLM takes 62% of the memory
+  whatever the window, so pictures don't fit beside it. The native 1M wasn't started on a
+  Spark, so it isn't offered.
+- **MTP drafts**: on, Qwen4's own head drafts one token a step (`--speculative-config`, method
+  `mtp`); off decodes plainly.
 
 **Qwen4 35B-A3B NVFP4** (SGLang):
 

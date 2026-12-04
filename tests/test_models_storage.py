@@ -838,6 +838,8 @@ class InstallStepTests(TempDir):
             self.assertEqual(step["include"], [f"{quant}/*", "mmproj-BF16.gguf"], name)
         self.assertIn("model:qwen4nvfp4", ins.ACTIONS)
         self.assertFalse({a for a in ins.ACTIONS if a.startswith("model:qwen4nvfp4@")}, "one build only")
+        self.assertIn("model:qwen4vllm", ins.ACTIONS)
+        self.assertFalse({a for a in ins.ACTIONS if a.startswith("model:qwen4vllm@")}, "one build only")
         fetched = []
         eng.hf_status = lambda repo, revision=None, home=None, include=None: \
             {"complete": False, "present": False, "detail": ""}
