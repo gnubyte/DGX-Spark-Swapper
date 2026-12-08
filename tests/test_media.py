@@ -88,7 +88,7 @@ FIX_IMAGES = {
     "zimage": {"order": 1, "platforms": SPARK, "family": "z-image", "title": "Z-Image Turbo", "version_label": "BF16",
                "engine": "vLLM-Omni v0.34.0", "tagline": "The fast one.", "kind": "docker",
                "tasks": ["text-to-image"], "served_id": "z-image-turbo", "mode": "beside", "need_gib": 30,
-               "peak_gib": 34, "start_timeout_s": 5, "license": OPEN, "perf": {"seconds": 6.1},
+               "peak_gib": 27, "start_timeout_s": 5, "license": OPEN, "perf": {"seconds": 6.1},
                "defaults": {"size": "1024x1024", "steps": 8, "cfg_scale": 1.0}, "sizes": ["1024x1024", "1328x1328"],
                "experimental": False, "tested": False, "notes": [], "repo": "https://huggingface.co/Tongyi-MAI/Z-Image-Turbo",
                "image": OMNI, "docker_run": omni_run("Tongyi-MAI/Z-Image-Turbo"), "health": "/health",
@@ -401,7 +401,7 @@ class MediaBase(TempDir):
         self.addCleanup(setattr, obj, name, old)
 
     def make(self, platform: str = hardware.NVIDIA_GB10, windows: bool = False, available: float = 100.0,
-             sections: bool = True, **extra) -> Engine:
+             sections: bool = True, videos: dict | None = None, **extra) -> Engine:
         self.patch(winplat, "IS_WINDOWS", windows)
         old = os.environ.get("SWAPPER_PLATFORM")
         os.environ["SWAPPER_PLATFORM"] = platform
@@ -419,7 +419,7 @@ class MediaBase(TempDir):
         self.home.mkdir(exist_ok=True)
         catalog = {k: v for k, v in CATALOG.items() if k not in ("images", "videos")}
         if sections:
-            catalog.update(images=FIX_IMAGES, videos=FIX_VIDEOS)
+            catalog.update(images=FIX_IMAGES, videos=FIX_VIDEOS if videos is None else videos)
         (self.tmp / "catalog.json").write_text(json.dumps(catalog), encoding="utf-8")
         cfg = self.tmp / "models.json"
         cfg.write_text(json.dumps(site(openclaw={"user": "pat", "home": str(self.home)}, **extra)))
@@ -577,6 +577,25 @@ class MediaCatalogTests(unittest.TestCase):
         self.assertEqual(frames(5, 24, "minimax-h3"), 124, "MiniMax H3: 17n+5")
         self.assertEqual(frames(0.1, 24, "minimax-h3"), 5, "at least 5")
         self.assertEqual(frames(0.01, 16, "hunyuanvideo-1.5"), 1)
+
+    def test_a_cards_request_fields_go_as_form_text(self):
+        # objects, lists and true/false as JSON (str() would send {'task': 't2va'} and True); nothing for a None
+        fields = media_mod._request_fields
+        guides = [{"frame_index": 0, "image": {"upload_index": 0}}]
+        request = {"aspect_ratio": "16:9", "flow_shift": 12, "generate_sound": False, "timeline_guides": guides,
+                   "lora": None, "extra_params": {"task": "t2va", "duration": 8.0, "audio_flow_shift": 3.0}}
+        out = fields(request, 107, 24, False)
+        self.assertEqual(out, {"aspect_ratio": "16:9", "flow_shift": 12, "generate_sound": "false",
+                               "timeline_guides": json.dumps(guides),
+                               "extra_params": json.dumps({"task": "t2va", "duration": 4.458, "audio_flow_shift": 3.0})})
+        self.assertEqual(request["extra_params"], {"task": "t2va", "duration": 8.0, "audio_flow_shift": 3.0})
+        self.assertEqual(json.loads(fields(request, 192, 24, True)["extra_params"]),
+                         {"duration": 8.0, "audio_flow_shift": 3.0}, "from a picture: not text-to-video")
+        self.assertEqual(fields({"extra_params": {"task": "t2va"}}, 192, 24, True), {}, "nothing left to say")
+        self.assertEqual(fields({"extra_params": {"task": "ref2va"}}, 192, 24, True),
+                         {"extra_params": json.dumps({"task": "ref2va"})}, "only text-to-video is taken out")
+        for nothing in (None, {}, "16:9", ["aspect_ratio"]):
+            self.assertEqual(fields(nothing, 192, 24, False), {})
 
     def test_the_demo_picture_is_a_real_png_in_the_asked_shape(self):
         url = media_mod.demo_png("a lighthouse", 3, "1664x928")
@@ -782,16 +801,19 @@ class MediaServerTests(MediaBase):
 
     def test_what_runs_shows_in_the_memory_view(self):
         eng = self.make()
-        self.mark(self.img, "zimage")
+        self.mark(self.img, "zimage", "both")
         self.img.start("zimage")
+        # what it holds while it works (peak_gib 27), not the 30 GiB it needs free to start, which keeps some to spare
         self.assertEqual(self.img.memory_parts(), [{"kind": "image", "key": "zimage", "label": "Z-Image Turbo",
-                                                    "gib": 30.0, "estimate": True}])
+                                                    "gib": 27.0, "estimate": True}])
         self.assertEqual(self.vid.memory_parts(), [])
         ov = media_mod.overview(eng)
         self.assertEqual(set(ov), {"images", "videos", "memory"})
         self.assertEqual((ov["images"]["running"], ov["images"]["section"], ov["videos"]["running"]),
                          ("zimage", "images", None))
         self.assertNotIn("gpu_total_gib", ov["memory"], "a DGX Spark has one memory")
+        self.img.start("both")                      # no peak_gib in its entry: what it needs to start stands in
+        self.assertEqual([(p["key"], p["gib"]) for p in self.img.memory_parts()], [("both", 20.0)])
         self.img.stop()
         self.fresh()
         self.assertEqual(self.img.memory_parts(), [])
@@ -869,6 +891,37 @@ class MediaSwitchTests(MediaBase):
         self.assertIn("Wan 2.2 TI2V-5B stays paused", log_of(job))
         self.assertTrue(self.vid._state()["paused"], "the next switch tries again")
 
+    def test_a_switch_waits_for_a_start_that_is_launching_and_pauses_it(self):
+        # start() holds the lock from its "is a model loading?" look until its server is launched. A switch that
+        # pauses in between must wait for it (not find "nothing was started here"), then pause what it launched.
+        self.make()
+        self.mark(self.img, "zimage")
+        job = Job("x", None, ["memory"])
+        seen: dict = {}
+        room = self.img.room
+
+        def room_then_a_switch(e, budget=None, replacing=None):
+            if "switch" not in seen:              # one switch
+                seen["switch"] = t = threading.Thread(
+                    target=lambda: seen.update(paused=self.img.pause_for_switch(job)), daemon=True)
+                t.start()
+                t.join(0.5)
+                seen["waited"] = t.is_alive()
+            return room(e, budget, replacing)
+        self.img.room = room_then_a_switch
+        # start() returns the tab's view, read from state.json while the switch writes it: on Windows that write can
+        # fail while the file is open, so the view is left out here (it isn't what this test is about)
+        self.img.status = lambda: {}
+        self.img.start("zimage")
+        seen["switch"].join(10)
+        self.assertTrue(seen["waited"], "the switch waited for the start")
+        self.assertIs(seen["paused"], True)
+        self.assertEqual(self.box.containers["swapper-media-images"]["status"], "exited")
+        st = self.img._state()
+        self.assertEqual((st["on"], st["paused"], st.get("started")), ("zimage", True, None),
+                         "it starts again after the switch, if there's room")
+        self.assertIn("Paused Z-Image Turbo while the model loads", log_of(job))
+
 
 class MediaBootTests(MediaBase):
     def test_after_a_reboot_the_one_beside_the_model_starts_after_it(self):
@@ -887,6 +940,23 @@ class MediaBootTests(MediaBase):
         self.img.stop()
         self.assertIsNone(self.img.at_start(), "switched off: left off")
         self.assertEqual(self.box.containers["swapper-media-images"]["status"], "exited")
+
+    def test_at_boot_a_switch_that_began_meanwhile_starts_it_afterwards(self):
+        # at_start looked for a switch, found none, and then one began: the boot's resume (job None) leaves it paused
+        # for that switch, which may already have paused nothing here; it's started after the model, not beside it
+        # while it loads
+        eng = self.make()
+        self.mark(self.img, "zimage")
+        self.img.start("zimage")
+        self.assertTrue(self.img.pause_for_switch(Job("x", None, ["memory"])))
+        eng.job = Job("tfflash", None, ["memory"])
+        n = len(self.box.calls)
+        self.assertIsNone(self.img.resume_after_switch(None))
+        self.assertEqual(self.box.calls[n:], [], "nothing is started beside a loading model")
+        self.assertTrue(self.img._state()["paused"])
+        eng.job.state = "done"                      # the switch's own resume
+        self.assertIn("Started Z-Image Turbo again", self.img.resume_after_switch(eng.job))
+        self.assertEqual(self.box.containers["swapper-media-images"]["status"], "running")
 
     def test_one_that_ran_instead_of_the_chat_model_is_never_started_at_boot(self):
         self.make()
@@ -1023,6 +1093,90 @@ class MediaInsteadTests(MediaBase):
         finally:
             eng._swap_lock.release()
         self.assertIsNone(eng.job)
+
+    def test_a_switch_that_fails_early_leaves_the_one_beside_paused_while_another_runs_instead(self):
+        eng = self.make()
+        model = self.chat()
+        eng.save_state(desired=model)
+        self.mark(self.img, "zimage", "h3-image")
+        self.img.start("zimage")
+        self.up.models = ["minimax-h3-image"]
+        job = wait_job(self.img.begin_instead("h3-image"), eng._swap_lock)
+        self.assertEqual(job.state, "done", job.error)
+
+        def missing(k, job):
+            raise engine_mod.SwapFailed(f"{eng.models[k]['title']}'s files are missing.")
+        eng.preflight = missing                       # a switch back that fails before it stops anything
+        back = self.switch(model)
+        self.assertEqual(back.state, "failed")
+        st = self.img._state()
+        self.assertEqual((st["on"], st["paused"]), ("zimage", True), "MiniMax H3 Image still runs instead")
+        self.assertEqual(self.card(self.img, "zimage")["detail"],
+                         "Paused while MiniMax H3 Image runs instead of the chat model")
+        c = self.box.containers["swapper-media-images"]
+        self.assertEqual((c["status"], c["key"]), ("running", "h3-image"), "and nothing was started over it")
+        eng.preflight = lambda k, job: None
+        back = self.switch(model)
+        self.assertEqual(back.state, "done", back.error)
+        c = self.box.containers["swapper-media-images"]
+        self.assertEqual((c["status"], c["key"]), ("running", "zimage"), "the picture model is beside it again")
+        self.assertFalse(self.img._state()["paused"])
+
+    def test_a_failed_run_instead_leaves_the_same_model_running_beside_alone(self):
+        # Wan runs beside the chat model; running it instead fails before the job stopped it, so it stays as it was
+        eng = self.make()
+        model = self.chat()
+        self.mark(self.vid, "wan")
+        self.up.models = ["wan22-ti2v"]
+        self.vid.start("wan")
+
+        def beside():
+            st = self.vid._state()
+            return (self.box.containers["swapper-media-videos"]["status"], st["on"], st["paused"],
+                    (st.get("started") or {}).get("key"))
+
+        def stuck(k, job):
+            raise engine_mod.SwapFailed(f"{eng.models[k]['title']} would not stop.")
+        eng.stop_model = stuck
+        job = wait_job(self.vid.begin_instead("wan"), eng._swap_lock)
+        self.assertEqual(job.state, "failed")
+        self.assertIn("would not stop", job.error)
+        self.assertIn(f"{eng.models[model]['title']} is still running; nothing to bring back.", log_of(job))
+        self.assertNotIn("Stopped Wan 2.2 TI2V-5B", log_of(job))
+        self.assertEqual(beside(), ("running", "wan", False, "wan"), "still running beside the chat model")
+
+        def no_gpu(e):
+            raise media_mod.MediaError("Wan 2.2 TI2V-5B needs more GPU memory.")
+        self.vid._preflight = no_gpu                  # and one that fails before the stop step
+        job = wait_job(self.vid.begin_instead("wan"), eng._swap_lock)
+        self.assertEqual((job.state, job.error), ("failed", "Wan 2.2 TI2V-5B needs more GPU memory."))
+        self.assertEqual(beside(), ("running", "wan", False, "wan"))
+        self.assertEqual(self.serving["active"], model)
+
+    def test_a_rollback_pauses_what_still_runs_beside_and_starts_it_again_after(self):
+        # the chat model was stopped, then the stop step failed before Wan (beside it) was paused: the rollback pauses
+        # Wan as a switch would, so the chat model loads alone, and Wan starts again once it's back
+        eng = self.make()
+        model = self.chat()
+        self.mark(self.vid, "wan")
+        self.up.models = ["wan22-ti2v"]
+        self.vid.start("wan")
+
+        def gone(job):
+            raise RuntimeError("docker is gone")
+        self.img.pause_for_switch = gone
+        eng.wait_memory = lambda k, job: self.calls.append(
+            ("wait_memory", k, self.box.containers["swapper-media-videos"]["status"]))
+        job = wait_job(self.vid.begin_instead("wan"), eng._swap_lock)
+        self.assertEqual((job.state, job.error), ("failed", "RuntimeError: docker is gone"))
+        self.assertEqual(self.calls, [("stop", model), ("wait_memory", model, "exited"), ("start", model),
+                                      "voice-resume"])
+        self.assertEqual(next(s for s in job.steps if s["key"] == "rollback")["state"], "done")
+        self.assertIn("Paused Wan 2.2 TI2V-5B while the model loads", log_of(job))
+        self.assertIn("Started Wan 2.2 TI2V-5B again", log_of(job))
+        c = self.box.containers["swapper-media-videos"]
+        self.assertEqual((c["status"], c["key"]), ("running", "wan"))
+        self.assertEqual((self.vid._state()["on"], self.vid._state()["paused"]), ("wan", False))
 
 
 # ─────────────────────────────── Strix Halo: sd-server ───────────────────────────────
@@ -1560,6 +1714,61 @@ class MediaGenerateTests(MediaBase):
         self.vid.begin_video({"prompt": "the fox runs", "image": picture})
         fields = form_fields(self.up.posted("/v1/videos")[-1][1])
         self.assertEqual(json.loads(fields["image_reference"]), {"image_url": picture})
+
+    def test_minimax_h3_on_the_spark_sends_what_its_recipe_asks_for(self):
+        # The catalog's own card. vLLM-Omni refuses H3 text-to-video without an aspect_ratio, and the GB10 recipe
+        # samples with flow_shift 12 and extra_params {task, duration, audio_flow_shift}: defaults.request.
+        h3 = CATALOG["videos"]["minimax-h3"]
+        self.make(videos={**FIX_VIDEOS, "minimax-h3": h3})
+        self.up.models = ["minimax-h3"]
+        self.vid._launch(self.vid.entry("minimax-h3"))        # as running it instead of the chat model leaves it
+        self.up.states = [{"status": "failed", "error": {"message": "stopped by the test"}}]
+        self.vid.begin_video({"prompt": "Three cats march into a bedroom", "seed": 1101})
+        fields = form_fields(self.up.posted("/v1/videos")[-1][1])
+        self.assertEqual(json.loads(fields.pop("extra_params")),
+                         {"task": "t2va", "duration": 8.0, "audio_flow_shift": 3.0})
+        self.assertEqual(fields, {"prompt": "Three cats march into a bedroom", "model": "minimax-h3", "width": "960",
+                                  "height": "576", "num_frames": "192", "fps": "24", "num_inference_steps": "50",
+                                  "seed": "1101", "aspect_ratio": "16:9", "flow_shift": "12"})
+        self.vid.begin_video({"prompt": "Three cats", "seconds": 4})
+        fields = form_fields(self.up.posted("/v1/videos")[-1][1])
+        self.assertEqual((fields["num_frames"], fields["aspect_ratio"], fields["flow_shift"]), ("107", "16:9", "12"))
+        self.assertEqual(json.loads(fields["extra_params"]),
+                         {"task": "t2va", "duration": round(107 / 24, 3), "audio_flow_shift": 3.0},
+                         "a 4 s clip is 107 frames (17k+5), and its duration says so, not the card's 8 s")
+        self.assertEqual(self.vid.entry("minimax-h3")["defaults"]["request"]["extra_params"]["duration"], 8.0)
+        # vLLM-Omni's docs show no first-frame (FL2VA) request for H3, so the card makes videos from words only
+        picture = "data:image/png;base64," + base64.b64encode(PNG).decode()
+        with self.assertRaisesRegex(ValueError, "from words only"):
+            self.vid.begin_video({"prompt": "The cats march on", "image": picture})
+        self.assertEqual(len(self.up.posted("/v1/videos")), 2)
+
+    def test_a_cards_request_fields_fill_in_and_never_replace_the_swappers(self):
+        wan = FIX_VIDEOS["wan"]
+        request = {"aspect_ratio": "16:9", "flow_shift": 12, "generate_sound": True, "num_inference_steps": 4,
+                   "seed": None, "extra_params": {"task": "t2va", "duration": 8.0, "audio_flow_shift": 3.0}}
+        self.make(videos={**FIX_VIDEOS, "wan": {**wan, "defaults": {**wan["defaults"], "request": request}}})
+        self.mark(self.vid, "wan")
+        self.up.models = ["wan22-ti2v"]
+        self.vid.start("wan")
+        self.up.states = [{"status": "failed", "error": {"message": "stopped by the test"}}]
+        self.vid.begin_video({"prompt": "waves at dusk", "seconds": 2, "seed": 11})
+        fields = form_fields(self.up.posted("/v1/videos")[-1][1])
+        self.assertEqual(json.loads(fields.pop("extra_params")),
+                         {"task": "t2va", "duration": round(33 / 16, 3), "audio_flow_shift": 3.0})
+        self.assertEqual(fields, {"prompt": "waves at dusk", "model": "wan22-ti2v", "width": "832", "height": "480",
+                                  "num_frames": "33", "fps": "16", "num_inference_steps": "30", "seed": "11",
+                                  "guidance_scale": "5.0", "aspect_ratio": "16:9", "flow_shift": "12",
+                                  "generate_sound": "true"})
+        # a video from a picture never asks for text-to-video: the server works the task out from what it's given
+        picture = "data:image/png;base64," + base64.b64encode(PNG).decode()
+        self.vid.begin_video({"prompt": "the fox runs", "image": picture})
+        fields = form_fields(self.up.posted("/v1/videos")[-1][1])
+        self.assertEqual(json.loads(fields["extra_params"]), {"duration": round(81 / 16, 3), "audio_flow_shift": 3.0})
+        self.assertEqual((json.loads(fields["image_reference"]), fields["aspect_ratio"]),
+                         ({"image_url": picture}, "16:9"))
+        self.assertEqual(self.vid.entry("wan")["defaults"]["request"]["extra_params"],
+                         {"task": "t2va", "duration": 8.0, "audio_flow_shift": 3.0}, "the card's own stays as it is")
 
     def test_only_the_last_twenty_videos_are_kept(self):
         self.make()

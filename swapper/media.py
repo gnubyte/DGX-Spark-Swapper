@@ -164,6 +164,25 @@ def _multipart(fields: dict) -> tuple[bytes, str]:
     return b"".join(out), f"multipart/form-data; boundary={boundary}"
 
 
+def _request_fields(request, frames: int, fps: int, image: bool) -> dict:
+    """A vLLM-Omni video card's defaults.request (what its server needs on every request, such as MiniMax H3's
+    aspect_ratio, flow_shift and extra_params) as form fields. Objects, lists and true/false go as JSON: a form field
+    is text, and str() would spell them the Python way. extra_params' duration follows the clip asked for, and a
+    video that starts from a picture never asks for text-to-video (t2va): the server works the task out itself."""
+    if not isinstance(request, dict):
+        return {}
+    req = json.loads(json.dumps(request))          # a copy: the catalog's own stays as it is
+    extra = req.get("extra_params")
+    if isinstance(extra, dict):
+        if "duration" in extra:
+            extra["duration"] = round(frames / fps, 3)
+        if image and extra.get("task") == "t2va":
+            del extra["task"]
+        if not extra:
+            del req["extra_params"]
+    return {k: json.dumps(v) if isinstance(v, (dict, list, bool)) else v for k, v in req.items() if v is not None}
+
+
 def _image_type(data: bytes) -> str:
     if data[:8] == b"\x89PNG\r\n\x1a\n":
         return "image/png"
@@ -556,14 +575,15 @@ class Media:
         return f" next to {m['title']}" if m else ""
 
     def memory_parts(self) -> list[dict]:
-        """What the server here holds, for the memory view: [{"kind": "image"|"video", "key", "label", "gib"}] (its
-        catalog figure: what it needs free to start)."""
+        """What the server here holds, for the memory view: [{"kind": "image"|"video", "key", "label", "gib"}]. That's
+        its catalog peak_gib, what it holds while it works (need_gib where there's none): need_gib is what it needs
+        free to start, which keeps some to spare."""
         srv = self.server()
         if not srv or not srv["alive"]:
             return []
         e = self.entries.get(srv["key"]) or {}
         return [{"kind": ROLE[self.section], "key": srv["key"], "label": e.get("title", srv["key"]),
-                 "gib": float(e.get("need_gib") or 0), "estimate": True}]
+                 "gib": float(e.get("peak_gib") or e.get("need_gib") or 0), "estimate": True}]
 
     # ── each entry ──
     def installed(self, e: dict) -> bool:
@@ -819,9 +839,9 @@ class Media:
         """Before a model loads: stop the server here (it holds memory and the GPU, and a loading model needs both).
         One that runs beside the chat model starts again afterwards (resume_after_switch); one that runs instead of it
         doesn't: the switch is the way back to the chat model. True if one was running."""
-        if not self._started():           # nothing was started here: nothing to ask docker or systemd
-            return False
-        with self._lock:
+        with self._lock:                      # not while start() or a resume is launching one: it's paused once it is
+            if not self._started():           # nothing was started here: nothing to ask docker or systemd
+                return False
             srv = self.server(fresh=True)
             if not srv:
                 return False
@@ -849,13 +869,16 @@ class Media:
             e = self.entries.get(key) if key else None
             if not st.get("paused"):
                 return None
+            if job is None and self.switching():
+                return None                   # at boot, a switch began meanwhile: its own resume starts it afterwards
             if not e or not self.installed(e) or e.get("mode") == "instead":
                 self._update(paused=False)
                 return None
             srv = self.server(fresh=True)
             if srv and srv["alive"]:
-                self._update(paused=False)
-                return None
+                if srv["key"] == key:         # the paused one runs again already
+                    self._update(paused=False)
+                return None                   # another runs instead of the chat model: this one stays paused meanwhile
             ok, why = self.room(e, self.budget())
             if not ok:
                 msg = (f"{e['title']} stays paused: {why} It starts again after a switch to a smaller model, or with "
@@ -969,6 +992,7 @@ class Media:
         key, title = e["key"], e.get("title", e["key"])
         cur = None
         ok = False
+        launched = False          # whether this job started the server: the same model running beside isn't its own
         try:
             cur = "prepare"; job.step(cur, "running")
             self._preflight(e)
@@ -1000,6 +1024,7 @@ class Media:
 
             cur = "start"; job.step(cur, "running")
             eng.check_cancel(job)
+            launched = True                     # before it: a launch that fails clears its own record of the server
             self._launch(e, say=job.say)
             job.step(cur, "done")
 
@@ -1021,7 +1046,7 @@ class Media:
             job.state = "failed"
             eng.activity(f"{self.tab}: running {title} instead of the chat model failed: {msg}")
             try:
-                if (self._started() or {}).get("key") == key:
+                if launched and (self._started() or {}).get("key") == key:
                     self._halt(job.say)       # not left holding the memory
             except Exception as e2:  # noqa: BLE001
                 job.say(f"Couldn't stop it: {e2}")
@@ -1045,6 +1070,9 @@ class Media:
         job.step("rollback", "running")
         job.say(f"Bringing {title} back so you are not left without a model…")
         try:
+            # what still runs beside it (the stop failed before it was paused) is paused as a switch pauses it: the
+            # model needs the memory and the GPU while it loads. It starts again afterwards, if there's room.
+            eng._media("pause_for_switch", job)
             eng.wait_memory(source, job)
             eng.start_model(source, job)
             job.step("rollback", "done")
@@ -1448,6 +1476,10 @@ class Media:
                           "negative_prompt": negative or None,
                           "guidance_scale": d.get("cfg_scale", d.get("guidance_scale")),
                           "image_reference": json.dumps({"image_url": image}) if image else None}
+                # the card's own request fields fill in what isn't set above, and never replace it
+                for k, v in _request_fields(d.get("request"), frames, fps, bool(image)).items():
+                    if fields.get(k) is None:
+                        fields[k] = v
                 data, ctype = _multipart(fields)
                 code, raw = self._request("POST", "/v1/videos", data, {"Content-Type": ctype}, timeout=120)
             remote = _json_of(raw).get("id")

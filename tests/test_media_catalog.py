@@ -280,6 +280,8 @@ class MediaCatalogTests(unittest.TestCase):
                     self.assertTrue(is_num(d["cfg_scale"]) and d["cfg_scale"] >= 0)
                 if "request" in d:
                     self.assertIsInstance(d["request"], dict)
+                    # sent with vLLM-Omni's /v1/videos form; sd-server's requests don't read it
+                    self.assertEqual((sec, e["kind"]), ("videos", "docker"), "only vLLM-Omni video cards send it")
                 if sec == "videos":
                     for f in ("seconds", "fps", "frames"):
                         self.assertIn(f, d)
@@ -327,6 +329,8 @@ class MediaCatalogTests(unittest.TestCase):
         self.assertEqual(args[args.index("--quantization") + 1], "fp8", "a BF16 partition doesn't fit on a Spark")
         self.assertIn("--vae-use-tiling", args)
         self.assertEqual(h3["defaults"]["request"]["extra_params"]["task"], "t2va")
+        # vLLM-Omni's docs show no first-frame (FL2VA) request for H3: the task and the field for the frame
+        self.assertEqual(h3["tasks"], ["text-to-video"], "no video from a picture until that request is documented")
         # HyperFlow H3 Flash uses H3's VAEs and text encoder: the same pins, so they download once for both.
         def besides_the_transformer(e):
             return {(f["repo"], f["revision"], f["path"]) for f in e["files"][1:]}

@@ -2861,7 +2861,7 @@
       "engine": "vLLM-Omni v0.34.0 · GPU · FP8 (online)",
       "tagline": "MiniMax H3, the full model: 8 s of video with stereo audio at 960×576. It takes the whole Spark (instead of the chat model) and about 36 minutes per clip.",
       "kind": "docker",
-      "tasks": ["text-to-video", "image-to-video"],
+      "tasks": ["text-to-video"],
       "served_id": "minimax-h3",
       "mode": "instead",
       "need_gib": 110,
@@ -2881,6 +2881,7 @@
         "Memory: the allocator peaked at 97.7 GiB for T2VA, and during a Ref2VA run the true pool use was about 11.4 GiB above the allocator's figure, so it runs only instead of the chat model and every other sidecar.",
         "Validated on vLLM 0.26.0 and an earlier vLLM-Omni commit; newer versions changed what --quantization fp8 covers, so its memory and speed need re-checking on v0.34.0.",
         "Text-to-video requests must name aspect_ratio, flow_shift 12 and extra_params {task: t2va, duration, audio_flow_shift: 3.0} (defaults.request); frame counts follow 17k+5 at 24 fps. The recipe suggests a 10-step smoke test before a full 50-step clip.",
+        "Video from words only, for now: the FL2VA partition can also start from a first frame, but neither vLLM-Omni's video API docs nor its GB10 recipe show that request (the task to name and the field that carries the frame), so this card doesn't offer it yet. The recipe's picture-led run, Ref2VA, needs the other 135 GiB partition.",
         "Downloads only the FL2VA partition of MiniMaxAI/MiniMax-H3 at 12253298 (144.1 GB) and the shared vLLM-Omni image (14.5 GB)."
       ],
       "repo": "https://huggingface.co/MiniMaxAI/MiniMax-H3",
