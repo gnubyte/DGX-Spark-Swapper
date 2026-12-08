@@ -84,9 +84,11 @@ def sh(*args, **kwargs):
     return engine_mod.sh(*args, **kwargs)
 
 
-def meminfo() -> dict:
+def meminfo(engine=None) -> dict:
+    """The box's memory. The demo has none to read: it's what `engine`'s tenants leave (engine.demo_meminfo), the
+    figure the demo's status shows."""
     if engine_mod.DEMO:
-        return {"total": 128.0, "available": 97.4, "free": 41.2}    # what the demo's status shows
+        return engine_mod.demo_meminfo(engine)
     return engine_mod.meminfo()
 
 
@@ -528,7 +530,7 @@ class Media:
         (the reported memory lags while a server loads): the other section's server or the voice NIM. On a Strix
         Halo (and the Windows edition) the GPU's own budget counts too: what the chat model and the other section's
         server take of it."""
-        mem = meminfo()
+        mem = meminfo(self.engine)
         out = {"available": float(mem.get("available") or 0), "total": float(mem.get("total") or 0),
                "reserve": self._voice_loading(), "gpu_total": None, "gpu_used": 0.0}
         other = self._other()
@@ -1597,7 +1599,7 @@ class Media:
 
 def overview(engine) -> dict:
     """GET /api/media: both tabs, and the memory there is."""
-    mem = meminfo()
+    mem = meminfo(engine)
     out: dict = {s: getattr(engine, s).status() for s in SECTIONS}
     memory = {"available_gib": float(mem.get("available") or 0), "total_gib": float(mem.get("total") or 0)}
     if engine.platform == hardware.AMD_STRIX_HALO:

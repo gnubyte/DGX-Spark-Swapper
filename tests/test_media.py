@@ -412,7 +412,7 @@ class MediaBase(TempDir):
         self.gpu: dict | None = None
         self.patch(media_mod, "sh", self.box)
         self.patch(engine_mod, "sh", self.box)
-        self.patch(media_mod, "meminfo", lambda: dict(self.mem))
+        self.patch(media_mod, "meminfo", lambda engine=None: dict(self.mem))
         self.patch(media_mod, "gpu_memory", lambda: dict(self.gpu) if self.gpu else None)
         self.patch(media_mod, "POLL_S", 0.02)
         self.home = self.tmp / "home"
@@ -2066,14 +2066,18 @@ class MediaApiTests(unittest.TestCase):
         code, _, headers = self.call("/api/login", {"username": "admin", "password": "admin"})
         self.assertEqual(code, 200)
         cookie = headers["Set-Cookie"].split(";", 1)[0]
+        st = self.call("/api/status", cookie=cookie)[1]
         code, ov, _ = self.call("/api/media", cookie=cookie)
         self.assertEqual(code, 200)
         self.assertEqual(set(ov), {"images", "videos", "memory"})
         self.assertEqual((ov["images"]["port"], ov["videos"]["port"]), (8898, 8899))
         self.assertEqual((ov["images"]["url"], ov["videos"]["url"]),
                          ("http://127.0.0.1:8898/v1", "http://127.0.0.1:8899/v1"))
-        self.assertEqual(ov["memory"]["available_gib"], 97.4)
-        media = self.call("/api/status", cookie=cookie)[1]["media"]
+        # the memory the tabs count is the status's: what the demo runs leaves of its box, so its bar isn't scaled down
+        self.assertEqual((ov["memory"]["available_gib"], ov["memory"]["total_gib"]),
+                         (st["memory_use"]["available_gib"], st["memory_use"]["total_gib"]))
+        self.assertFalse(st["memory_use"]["capped"])
+        media = st["media"]
         self.assertEqual(set(media), {"image", "video"})
         for role, v in media.items():
             if v is not None:

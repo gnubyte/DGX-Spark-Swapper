@@ -213,7 +213,7 @@ class VoiceBase(TempDir):
             eng.save_state(ngc_api_key=key)
         self.docker = FakeDocker(key)
         self.mem = {"total": 121.0, "available": available, "free": 10.0}
-        for name, value in (("sh", self.docker), ("meminfo", lambda: dict(self.mem))):
+        for name, value in (("sh", self.docker), ("meminfo", lambda engine=None: dict(self.mem))):
             old = getattr(voice_mod, name)
             setattr(voice_mod, name, value)
             self.addCleanup(setattr, voice_mod, name, old)
@@ -984,6 +984,14 @@ class VoiceApiTests(unittest.TestCase):
         self.assertEqual((code, body["set"], body["source"]), (200, True, "settings"))
         self.assertEqual(self.call("/api/ngc/token", cookie=cookie)[1], {"set": True, "source": "settings"})
 
+        # as on a Spark, the demo's chat model and picture model leave too little for Magpie: it starts once the
+        # picture model stops
+        code, body, _ = self.call("/api/voice/install", {"key": "magpie"}, cookie=cookie)
+        self.assertEqual(code, 202, body)
+        job = self.finished_job(cookie)
+        self.assertEqual(job["state"], "failed")
+        self.assertIn("GiB free to start", job["error"])
+        self.assertEqual(self.call("/api/media/stop", {"section": "images"}, cookie=cookie)[0], 200)
         code, body, _ = self.call("/api/voice/install", {"key": "magpie"}, cookie=cookie)
         self.assertEqual(code, 202, body)
         job = self.finished_job(cookie)

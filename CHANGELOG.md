@@ -139,7 +139,8 @@
   in. Such a request now has an empty body, and `POST /api/media/generate` answers 400.
 - **The demo** (`SWAPPER_DEMO=1`) of the Windows edition shows the Strix Halo's catalog, the only one that edition
   runs, instead of an empty Spark list; `SWAPPER_DEMO_PLATFORM` still picks either. Both Ripple cards show as not
-  downloaded, and a picture model runs and makes placeholder pictures.
+  downloaded, and a picture model runs and makes placeholder pictures. The demo's memory now follows what it runs,
+  so its memory bar adds up like a box's.
 - **For apps:** `/api/status` adds `media`, `bandwidth` and `memory_use`, and each model `memory` and `speed`;
   `/api/session` adds `released` (`"2026-12-08"`, or null for a version that isn't a date) and `platform_short`, and
   `/api/updates` adds `released`. New routes: `GET /api/media`, `POST /api/media/start`, `/stop`, `/instead` and

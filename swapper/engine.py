@@ -126,6 +126,22 @@ def meminfo() -> dict:
             "free": round(out.get("MemFree", 0), 1)}
 
 
+# The demo (SWAPPER_DEMO=1) has no memory to read, so it makes up a box's: 128 GiB, of which what its tenants hold now
+# (the chat model and what runs beside it, as the memory bar counts them) and this much for the system (the OS, Spark
+# Swapper, a browser) are in use. Engine.demo_memory works it out.
+DEMO_TOTAL_GIB = 128.0
+DEMO_SYSTEM_GIB = 5.6
+# The fixed figure the demo had before: still what a caller without an engine is told (demo_meminfo), and its share of
+# free memory (MemFree; the rest of what's available is page cache the kernel gives back) is the one demo_memory keeps.
+DEMO_MEMORY = {"total": 128.0, "available": 97.4, "free": 41.2}
+
+
+def demo_meminfo(engine=None) -> dict:
+    """meminfo() in the demo: what `engine`'s tenants leave of the demo's box (Engine.demo_memory), the figure its
+    status shows. A caller without an engine gets the old fixed one."""
+    return engine.demo_memory() if isinstance(engine, Engine) else dict(DEMO_MEMORY)
+
+
 def _tls_context() -> ssl.SSLContext:
     ctx = ssl.create_default_context()
     ctx.check_hostname = False
@@ -1217,9 +1233,39 @@ class Engine:
         model serving or loading (memplan.holds: what llama.cpp loads, or the start gate of an engine that reserves
         its memory up front), the voice NIM, ComfyUI while pictures run, and the image and video servers. "other" is
         the rest of what is in use (total less available), so the parts and what's free add up to the total. `st` is
-        the status being made (its models and memory). A part that can't be worked out is left out."""
+        the status being made (its models and memory). A part that can't be worked out is left out.
+
+        The demo has no memory to read: its status's memory is what these same tenants leave of its box (demo_memory),
+        set here from the parts the bar shows, so the two agree."""
+        parts = self._tenant_parts(st)
+        if DEMO:
+            st["memory"] = self.demo_memory(parts)
         mem = st.get("memory") or {}
         total, available = memplan.num(mem.get("total")), memplan.num(mem.get("available"))
+        out = {"total_gib": total, "available_gib": available, "parts": parts, "capped": False}
+        if total is not None and available is not None:
+            # what is in use, in tenths of a GiB as the parts are rounded. The tenants' figures are estimates (a start
+            # gate is the most an engine takes, and one still loading holds less), so they can come to more than that:
+            # then they are scaled down to fit and marked, and the parts and what's free still add up to the total
+            used = max(0, round((total - available) * 10))
+            tenths = [round(p["gib"] * 10) for p in parts]
+            if sum(tenths) > used:
+                tenths = memplan.fit(tenths, used)
+                for p, t in zip(parts, tenths):
+                    p.update(gib=t / 10, capped=True)
+                out["capped"] = True
+            parts.append({"kind": "other", "key": "other", "label": "Everything else", "gib": (used - sum(tenths)) / 10,
+                          "estimate": True})
+        gpu = st.get("gpu")
+        if isinstance(gpu, dict):
+            for k, field in (("total_gib", "gpu_total_gib"), ("used_gib", "gpu_used_gib")):
+                if memplan.num(gpu.get(k)) is not None:
+                    out[field] = gpu[k]
+        return out
+
+    def _tenant_parts(self, st: dict) -> list[dict]:
+        """memory_use's tenants, each with what it holds now, the chat model's as status `st` has it: [{"kind": chat|
+        voice|pictures|image|video, "key", "label", "gib", "estimate": True}]."""
         parts: list[dict] = []
 
         def add(kind: str, key, label, gib):
@@ -1254,26 +1300,42 @@ class Engine:
                             p.get("label") or p.get("key") or kind, p.get("gib"))
             except Exception:  # noqa: BLE001
                 pass
-        out = {"total_gib": total, "available_gib": available, "parts": parts, "capped": False}
-        if total is not None and available is not None:
-            # what is in use, in tenths of a GiB as the parts are rounded. The tenants' figures are estimates (a start
-            # gate is the most an engine takes, and one still loading holds less), so they can come to more than that:
-            # then they are scaled down to fit and marked, and the parts and what's free still add up to the total
-            used = max(0, round((total - available) * 10))
-            tenths = [round(p["gib"] * 10) for p in parts]
-            if sum(tenths) > used:
-                tenths = memplan.fit(tenths, used)
-                for p, t in zip(parts, tenths):
-                    p.update(gib=t / 10, capped=True)
-                out["capped"] = True
-            parts.append({"kind": "other", "key": "other", "label": "Everything else", "gib": (used - sum(tenths)) / 10,
-                          "estimate": True})
-        gpu = st.get("gpu")
-        if isinstance(gpu, dict):
-            for k, field in (("total_gib", "gpu_total_gib"), ("used_gib", "gpu_used_gib")):
-                if memplan.num(gpu.get(k)) is not None:
-                    out[field] = gpu[k]
-        return out
+        return parts
+
+    # ── the demo's memory ──
+    def demo_memory(self, parts: list[dict] | None = None) -> dict:
+        """The demo's memory, as meminfo() gives a box's: of DEMO_TOTAL_GIB, what the tenants hold (memory_use's
+        `parts`) and DEMO_SYSTEM_GIB for the system are in use, and the rest is available (MemFree keeps the old fixed
+        figure's share of it). So the memory bar adds up as on a box, and what wouldn't fit beside them on a box
+        doesn't fit in the demo either.
+
+        Without `parts` the tenants are counted now, the chat model the demo serves first (_demo_serving): that's the
+        room checks of the Images, Video and Voice tabs (media.meminfo, voice.meminfo), which see what runs at that
+        moment, as on a box. Never through status() or memory_use(): the status is cached for a few seconds, and is
+        made from what those tabs report, so it would go round in circles should one of them ever check the room. The
+        tenants' own reports (the voice's for_vision, the servers' memory_parts) never ask for the memory."""
+        if parts is None:
+            parts = self._tenant_parts(self._demo_serving())
+        held = sum(round(p["gib"] * 10) for p in parts)          # in tenths of a GiB, as memory_use counts them
+        available = max(0, round(DEMO_TOTAL_GIB * 10) - held - round(DEMO_SYSTEM_GIB * 10)) / 10
+        free = round(available * DEMO_MEMORY["free"] / DEMO_MEMORY["available"], 1)
+        return {"total": DEMO_TOTAL_GIB, "available": available, "free": free}
+
+    def _demo_served(self) -> dict | None:
+        """What the demo's model API answers: its recommended card (or its first) serves, at the card's window."""
+        key = next((k for k, m in self.models.items() if m.get("recommended")), None) or next(iter(self.models), None)
+        return {"id": self.models[key]["served_id"], "context": self.models[key]["context"]} if key else None
+
+    def _demo_serving(self) -> dict:
+        """The part of the demo's status that memory_use reads for the chat model, without making the status: the
+        card that answers to the demo's served id (the last, as status() finds it) and its memory plan."""
+        served = self._demo_served()
+        models = list(self.models.items())
+        key = next((k for k, m in reversed(models) if self.serves(m, served)), None)
+        m = dict(models).get(key) if key else None
+        if not m:
+            return {"active": None, "models": {}}
+        return {"active": key, "models": {key: {"title": m["title"], "memory": self._plans(m, None)["memory"]}}}
 
     def _context_summary(self, key: str, m: dict, c: dict, installed: bool, need: float | None = None) -> dict:
         """One window of a card for the page; a window that runs another build says which, and whether it's installed.
@@ -1375,11 +1437,8 @@ class Engine:
         st = self.load_state()
         measured = st.get("measured") or {}
         if DEMO:
-            demo_active = next((k for k, m in self.models.items() if m.get("recommended")), None) \
-                or next(iter(self.models), None)
             containers, units = set(), set()
-            served = {"id": self.models[demo_active]["served_id"], "context": self.models[demo_active]["context"]} \
-                if demo_active else None
+            served = self._demo_served()
         else:
             containers = self.running_containers()
             units = self.active_units()
@@ -1403,7 +1462,8 @@ class Engine:
             "desired": st.get("desired"),
             "last_swap": st.get("last_swap"),
             "models": models,
-            "memory": {"total": 128.0, "available": 97.4, "free": 41.2} if DEMO else meminfo(),
+            # the demo's is what its tenants leave; memory_use sets it again from the parts it shows, so they agree
+            "memory": self.demo_memory() if DEMO else meminfo(),
             "openclaw_primary": self.openclaw_primary() if not DEMO else
                 (f"{self.models[active]['openclaw_provider']}/{self.models[active]['served_id']}" if active else None),
             "nginx": True if DEMO else port_open(self.cfg.get("nginx_port", 11443)),

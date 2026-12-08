@@ -1820,7 +1820,9 @@ import contextlib  # noqa: E402
 from unittest import mock  # noqa: E402
 
 import engine as engine_mod  # noqa: E402
+import media as media_mod  # noqa: E402
 import memplan  # noqa: E402
+import voice as voice_mod  # noqa: E402
 import winplat  # noqa: E402
 
 
@@ -2453,10 +2455,14 @@ class PageTypesAndSessionTests(unittest.TestCase):
         st = json.loads(raw)
         self.assertEqual((st["bandwidth"]["spec_gbs"], st["bandwidth"]["effective_gbs"]), (273, 220))
         use = st["memory_use"]
-        self.assertEqual((use["total_gib"], use["available_gib"]), (128.0, 97.4))
+        # the demo's memory is what it runs and the system's share, so the bar adds up without scaling anything down
+        self.assertEqual((use["total_gib"], use["available_gib"]), (st["memory"]["total"], st["memory"]["available"]))
+        self.assertEqual(use["total_gib"], 128.0)
+        self.assertFalse(use["capped"])
         self.assertEqual(use["parts"][0]["kind"], "chat")
         self.assertEqual(use["parts"][0]["key"], st["active"])
         self.assertEqual(use["parts"][-1]["kind"], "other")
+        self.assertAlmostEqual(use["parts"][-1]["gib"], engine_mod.DEMO_SYSTEM_GIB, delta=0.1 + 1e-9)
         self.assertTrue(all("memory" in m and "speed" in m for m in st["models"].values()))
 
 
@@ -2524,7 +2530,8 @@ class MemoryHeldTests(LinuxEdition):
     """The memory bar counts what each tenant holds (llama.cpp what it loads, an engine that reserves its memory up
     front its start gate), and its parts and what's free add up to the box's memory: tenants that come to more than
     is in use are scaled down to fit, and marked. A card whose KV figure is one chat, under an engine that reserves a
-    pool for many chats, says so in its memory strip."""
+    pool for many chats, says so in its memory strip. The demo's memory is what its tenants leave of its box, so its
+    bar adds up the same way, and its room checks see what runs."""
 
     ONE_CHAT = {"tf27b", "tfflash", "bolt", "nemotron", "laguna", "flash"}
     HELD = ("weights", "kv", "state", "mmproj", "draft")
@@ -2621,20 +2628,35 @@ class MemoryHeldTests(LinuxEdition):
         self.assertEqual((ps["need_gib"], next(c["ok"] for c in ps["checks"] if c["key"] == "memory")), (22, False),
                          "ComfyUI starts with 22 GiB free, as before")
 
-    def demo_adds_up(self, platform: str):
-        """The demo's memory bar on `platform`, worked out in this process, adds up."""
-        with mock.patch.dict(os.environ, {"SWAPPER_DEMO_PLATFORM": platform}), \
-                mock.patch.object(engine_mod, "DEMO", True), \
-                mock.patch.object(engine_mod, "sh", return_value=(1, "")), \
-                mock.patch.object(engine_mod, "port_open", return_value=False):
-            eng = self.make(platform)
-            st = eng.status(fresh=True)
+    def demo(self, platform: str) -> Engine:
+        """An engine in the demo (SWAPPER_DEMO=1) on `platform`, made in this process, for the rest of the test."""
+        for p in (mock.patch.dict(os.environ, {"SWAPPER_DEMO_PLATFORM": platform}),
+                  mock.patch.object(engine_mod, "DEMO", True),
+                  mock.patch.object(engine_mod, "sh", return_value=(1, "")),
+                  mock.patch.object(engine_mod, "port_open", return_value=False)):
+            p.start()
+            self.addCleanup(p.stop)
+        eng = self.make(platform)
         self.assertEqual(eng.platform, platform)
-        use = st["memory_use"]
-        # the demo's memory is fixed, as it was: what it serves can come to more than the 30.6 GiB that leaves in
-        # use, and then it is scaled to fit like anything else
-        self.assertEqual((use["total_gib"], use["available_gib"]), (128.0, 97.4))
-        self.assertEqual((use["parts"][0]["kind"], use["parts"][0]["key"]), ("chat", st["active"]))
+        return eng
+
+    def demo_adds_up(self, platform: str):
+        """The demo's memory bar on `platform` adds up as a box's does: its memory is what the chat model and the
+        picture model beside it hold and the system's share, so nothing is scaled down to fit."""
+        eng = self.demo(platform)
+        st = eng.status(fresh=True)
+        use, mem = st["memory_use"], st["memory"]
+        self.assertEqual((use["total_gib"], use["available_gib"]), (mem["total"], mem["available"]))
+        self.assertEqual(mem["total"], engine_mod.DEMO_TOTAL_GIB)
+        self.assertTrue(0 < mem["free"] <= mem["available"], mem)
+        picture = eng.images.status()["running"]
+        self.assertTrue(picture, "the demo runs a picture model")
+        self.assertEqual([(p["kind"], p["key"]) for p in use["parts"]],
+                         [("chat", st["active"]), ("image", picture), ("other", "other")])
+        self.assertFalse(use["capped"])
+        self.assertAlmostEqual(use["parts"][-1]["gib"], engine_mod.DEMO_SYSTEM_GIB, delta=0.1 + 1e-9)
+        held = sum(p["gib"] for p in use["parts"][:-1])
+        self.assertAlmostEqual(mem["available"], mem["total"] - held - engine_mod.DEMO_SYSTEM_GIB, delta=0.1 + 1e-9)
         self.adds_up(use)
 
     def test_the_demo_adds_up_on_a_spark(self):
@@ -2642,6 +2664,110 @@ class MemoryHeldTests(LinuxEdition):
 
     def test_the_demo_adds_up_on_a_strix_halo(self):
         self.demo_adds_up("amd-strix-halo")
+
+    def test_the_demos_memory_follows_what_it_runs(self):
+        # On the Spark the chat model (its 90 GiB start gate) and the picture model leave too little for the voice
+        # NIM; once the picture model stops there's room, and the voice then holds what the picture model would need.
+        # Each start and stop shows at once, in the room checks as in the status, as a box's meminfo would.
+        eng = self.demo("nvidia-gb10")
+        st = eng.status(fresh=True)
+        before = st["memory"]["available"]
+        image = {p["kind"]: p for p in st["memory_use"]["parts"]}["image"]
+        magpie = eng.voice.entries["magpie"]
+        eng.voice._update(installed={"magpie": time.time()})
+        self.assertLess(before, magpie["need_gib"] + 2)
+        with self.assertRaisesRegex(voice_mod.VoiceError, "GiB free"):
+            eng.voice.choose("speak", "magpie")
+        eng.images.stop()
+        self.assertAlmostEqual(voice_mod.meminfo(eng)["available"], before + image["gib"], delta=0.1 + 1e-9)
+        eng.voice.choose("speak", "magpie")
+        st = eng.status(fresh=True)
+        self.assertEqual([p["kind"] for p in st["memory_use"]["parts"]], ["chat", "voice", "other"])
+        self.assertAlmostEqual(st["memory"]["available"], before + image["gib"] - magpie["need_gib"], delta=0.1 + 1e-9)
+        self.assertEqual(media_mod.meminfo(eng), st["memory"])
+        with self.assertRaises(media_mod.MediaError) as cm:
+            eng.images.start(image["key"])
+        self.assertEqual(cm.exception.reason, "no_room")
+        eng.voice.choose("speak", "kokoro")                     # Magpie stops: its memory goes back
+        self.assertAlmostEqual(eng.status(fresh=True)["memory"]["available"], before + image["gib"],
+                               delta=0.1 + 1e-9)
+
+    def test_the_demos_room_checks_count_the_memory_its_status_shows(self):
+        # the Images, Video and Voice tabs and /api/media see the status's figure; a video model started beside the
+        # chat model (a Strix Halo has room for one) shows in all of them
+        eng = self.demo("amd-strix-halo")
+        video = min((k for k, e in eng.videos.entries.items() if e.get("mode") != "instead"),
+                    key=lambda k: eng.videos.entries[k]["need_gib"])
+        sd = self.tmp / "sd-server"             # stable-diffusion.cpp, which the Strix Halo's video models run on
+        sd.write_text("")
+        eng.update_state("sdcpp", lambda v: {"bin": str(sd)})
+        seen = []
+        for running in ([], [video]):
+            if running:
+                eng.videos.start(video)
+            st = eng.status(fresh=True)
+            mem = st["memory"]
+            self.assertEqual([p["key"] for p in st["memory_use"]["parts"] if p["kind"] == "video"], running)
+            self.assertFalse(st["memory_use"]["capped"])
+            self.assertEqual([media_mod.meminfo(eng), voice_mod.meminfo(eng), eng.voice.status()["memory"]], [mem] * 3)
+            self.assertEqual([media_mod.overview(eng)["memory"]["available_gib"], eng.images.budget()["available"],
+                              eng.videos.budget()["available"], eng.voice.room({"need_gib": 18})[1]],
+                             [mem["available"]] * 4)
+            seen.append((mem["available"], st["memory_use"]["parts"]))
+        held = {p["kind"]: p["gib"] for p in seen[1][1]}["video"]
+        self.assertAlmostEqual(seen[1][0], seen[0][0] - held, delta=0.1 + 1e-9)
+
+    def test_the_demos_figure_never_asks_the_status(self):
+        # The status is made from what the tabs report, and their room checks ask for the demo's memory: the figure
+        # counts the tenants itself, never through status() or memory_use(), and no tenant's report asks for memory,
+        # so nothing can go round in circles
+        eng = self.demo("nvidia-gb10")
+        mem = eng.status(fresh=True)["memory"]
+        again = mock.Mock(side_effect=AssertionError("asked again"))
+        with mock.patch.object(eng, "status", again), mock.patch.object(eng, "memory_use", again):
+            with mock.patch.object(media_mod, "meminfo", again), mock.patch.object(voice_mod, "meminfo", again):
+                self.assertEqual(eng.demo_memory(), mem)
+                self.assertEqual(engine_mod.demo_meminfo(eng), mem)
+            self.assertEqual(eng.images.budget()["available"], mem["available"])
+            self.assertEqual(eng.voice.room({"need_gib": 18})[1], mem["available"])
+
+    def test_on_the_spark_demo_a_big_video_model_runs_instead_of_the_chat_model(self):
+        # as on a real Spark, a video model doesn't fit beside the chat model and the picture model; it can run instead
+        eng = self.demo("nvidia-gb10")
+        free = eng.status(fresh=True)["memory"]["available"]
+        key, e = min(((k, e) for k, e in eng.videos.entries.items() if e.get("mode") == "either"),
+                     key=lambda ke: ke[1]["need_gib"])
+        self.assertGreater(e["need_gib"] + media_mod.MARGIN_GIB, free)
+        with self.assertRaises(media_mod.MediaError) as cm:
+            eng.videos.start(key)
+        self.assertEqual((cm.exception.reason, cm.exception.instead), ("no_room", True))
+        self.assertIn(f"{free:.0f} GiB are free next to {eng.models[eng.status()['active']]['title']}",
+                      str(cm.exception))
+        job = eng.videos.begin_instead(key)
+        for _ in range(200):
+            if job.state != "running":
+                break
+            time.sleep(0.05)
+        self.assertEqual(job.state, "done", job.error)
+        st = eng.videos.status()
+        self.assertEqual((st["running"], (st["instead"] or {}).get("key")), (key, key))
+
+    def test_off_the_demo_the_memory_is_the_boxs(self):
+        # a box's status, room checks and /api/media read its meminfo, and never the demo's figure
+        eng = self.make("nvidia-gb10")
+        box = {"total": 121.0, "available": 60.0, "free": 5.0}
+        with self.quiet(eng, mem=box), \
+                mock.patch.object(eng, "demo_memory", side_effect=AssertionError("the demo's memory on a box")):
+            self.assertEqual(eng.status(fresh=True)["memory"], box)
+            self.assertEqual([media_mod.meminfo(eng), voice_mod.meminfo(eng), media_mod.meminfo(), voice_mod.meminfo()],
+                             [box] * 4)
+            self.assertEqual(eng.images.budget()["available"], 60.0)
+            self.assertEqual(media_mod.overview(eng)["memory"], {"available_gib": 60.0, "total_gib": 121.0})
+            self.assertEqual(eng.voice.room({"need_gib": 18}), (True, 60.0))
+        # in the demo, a caller without an engine still gets the fixed figure the demo had
+        with mock.patch.object(engine_mod, "DEMO", True):
+            self.assertEqual([media_mod.meminfo(), voice_mod.meminfo()],
+                             [{"total": 128.0, "available": 97.4, "free": 41.2}] * 2)
 
     def test_fit_scales_whole_tenths_down_to_the_room(self):
         self.assertEqual(memplan.fit([233, 73], 400), [233, 73], "they fit: as they are")

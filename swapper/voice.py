@@ -54,9 +54,11 @@ def sh(*args, **kwargs):
     return engine_mod.sh(*args, **kwargs)
 
 
-def meminfo() -> dict:
+def meminfo(engine=None) -> dict:
+    """The box's memory. The demo has none to read: it's what `engine`'s tenants leave (engine.demo_meminfo), the
+    figure the demo's status shows."""
     if engine_mod.DEMO:
-        return {"total": 128.0, "available": 97.4, "free": 41.2}    # what the demo's status shows
+        return engine_mod.demo_meminfo(engine)
     return engine_mod.meminfo()
 
 
@@ -236,7 +238,7 @@ class Voice:
     def room(self, e: dict, freed: float = 0.0) -> tuple[bool, float]:
         """(whether there's memory to start it beside what runs now, GiB available). `freed`: what another voice NIM
         that stops first gives back (less what one still loading will take: see _loading)."""
-        available = float(meminfo().get("available") or 0) + freed
+        available = float(meminfo(self.engine).get("available") or 0) + freed
         return available >= float(e.get("need_gib", 18)) + 2, available
 
     def _installed_mark(self, e: dict) -> bool:
@@ -376,7 +378,7 @@ class Voice:
 
     def status(self) -> dict:
         chosen = self.chosen()
-        mem = meminfo()
+        mem = meminfo(self.engine)
         cards = [self.describe(k, e, chosen) for k, e in self._ordered() if e.get("role") in ROLES]
         for card in cards:     # the page (not Vision Server) also gets a NIM's last lines while it isn't ready
             if card["kind"] == "nim" and card["installed"] and card["state"] in ("starting", "stopped", "paused"):
