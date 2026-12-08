@@ -379,6 +379,7 @@ class Handler(BaseHTTPRequestHandler):
                 "via": u["via"] if u else None,
                 "demo": DEMO,
                 "version": VERSION,
+                "released": self.updater.released,    # the day VERSION came out, "2026-12-08"; None if it isn't a date
                 "edition": "windows" if WINDOWS else "linux",
                 "platform": self.engine.platform,
                 "platform_label": hardware.label(self.engine.platform),

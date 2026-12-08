@@ -599,11 +599,25 @@ newer one it **installs it automatically** — unless you opt out.
   GitHub), or store the private key in the repo secret `RELEASE_SIGNING_KEY` to have the
   release workflow sign — automatic, but it then trusts anyone who can push to `main`.
 
-**Publishing a release** (maintainers): bump `swapper/VERSION` and add a `## <version>`
-section to `CHANGELOG.md`, then merge to `main`. `.github/workflows/release.yml` runs the
-tests, builds `spark-swapper-<version>.tar.gz` (`git archive`), builds and smoke-tests the Windows
-edition's `SparkSwapper-<version>-win-x64.msi` on a Windows runner, writes `SHA256SUMS` for both,
-and publishes release `v<version>` with that changelog section as its notes.
+**Publishing a release** (maintainers): a release is named by the day it ships, `YYYY.M.D`
+without leading zeros — `2026.12.8` came out on 8 December 2026. Another release the same day
+adds `.1`, `.2`, … (`2026.12.8.1`, up to `.99`). Set `swapper/VERSION` to that and add a
+`## <version>` section to `CHANGELOG.md`, then merge to `main`. `.github/workflows/release.yml`
+checks the version (one spelling, a real date, newer than the latest release), runs the tests,
+builds `spark-swapper-<version>.tar.gz` (`git archive`), builds the Windows edition's
+`SparkSwapper-<version>-win-x64.msi` on a Windows runner and smoke-tests it (installed fresh, and
+as an update over the latest release's MSI), writes `SHA256SUMS` for both, and publishes release
+`v<version>`, marked latest, with that changelog section as its notes. The page shows the version
+and the day it came out.
+
+- Installed copies compare up to four numbers, so `2026.12.8.1` follows `2026.12.8`. Copies up
+  to 2.8.0, from when releases were numbered `X.Y.Z`, compare three and see any dated release as
+  newer than their own, so they update to it as usual.
+- Windows Installer versions stop at 255.255.65535, so the MSI's own ProductVersion is
+  `(YYYY-2000).M.(D×100+N)`: `26.12.800` for `2026.12.8`, `26.12.801` for `2026.12.8.1`. It's what
+  Windows' *Installed apps* shows; the file name keeps the real version. These sort like the
+  releases and stay above 2.8.0, so each MSI replaces the one before. `build-msi.ps1` works it out
+  and stops on a version that doesn't fit; `build-msi.ps1 -SelfTest` checks the mapping (CI runs it).
 
 To update by hand: `git -C ~/spark-swapper pull && sudo bash ~/spark-swapper/deploy/install.sh`.
 

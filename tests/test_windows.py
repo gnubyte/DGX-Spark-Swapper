@@ -333,9 +333,10 @@ class WindowsUpdaterTests(WindowsEdition):
         eng = self.make()
         upd = updater.Updater(eng)
         self.assertEqual(upd.package_name("2.8.0"), "SparkSwapper-2.8.0-win-x64.msi")
-        rel = {"tag_name": "v9.9.9", "html_url": "https://github.com/x/y/releases/v9.9.9", "body": "notes",
-               "assets": [{"name": "spark-swapper-9.9.9.tar.gz", "browser_download_url": "https://x/tgz", "size": 1},
-                          {"name": "SparkSwapper-9.9.9-win-x64.msi", "browser_download_url": "https://x/msi",
+        rel = {"tag_name": "v9999.12.31", "html_url": "https://github.com/x/y/releases/v9999.12.31", "body": "notes",
+               "assets": [{"name": "spark-swapper-9999.12.31.tar.gz", "browser_download_url": "https://x/tgz",
+                           "size": 1},
+                          {"name": "SparkSwapper-9999.12.31-win-x64.msi", "browser_download_url": "https://x/msi",
                            "size": 2},
                           {"name": "SHA256SUMS", "browser_download_url": "https://x/sums"}]}
         with mock.patch.object(updater.fetch, "gh_latest_release", return_value=rel):

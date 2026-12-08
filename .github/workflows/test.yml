@@ -33,6 +33,9 @@ jobs:
           python-version: "3.15"   # the version the MSI embeds
       - name: Windows edition unit tests
         run: python -m unittest discover -s tests -p "test_windows.py" -v
+      - name: The MSI version mapping (a release date into Windows Installer's 255.255.65535)
+        shell: pwsh
+        run: packaging/windows/build-msi.ps1 -SelfTest
       - name: Build the MSI (and an older one to update from)
         shell: pwsh
         run: |

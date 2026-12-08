@@ -16,6 +16,9 @@
 
   Properties:
     SPARKSWAPPER_UPDATE=1   don't start Spark Swapper after the install; the in-app updater and CI set it
+
+  Versions: DisplayVersion is the release's (2026.12.8); Version, the MSI's ProductVersion, is that date mapped into
+  Windows Installer's range by build-msi.ps1 (26.12.800), which is what upgrades compare.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package Name="Spark Swapper"
@@ -25,7 +28,7 @@
            Scope="perUser"
            Compressed="yes"
            Language="1033">
-    <SummaryInformation Description="Spark Swapper $(var.Version), Windows edition" Manufacturer="Spark Swapper" />
+    <SummaryInformation Description="Spark Swapper $(var.DisplayVersion), Windows edition" Manufacturer="Spark Swapper" />
 
     <MajorUpgrade DowngradeErrorMessage="A newer Spark Swapper is already installed. Uninstall it first to go back to this one." />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />

@@ -39,7 +39,7 @@ import threading
 import time
 import urllib.request
 from collections import deque
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import fetch
@@ -121,14 +121,43 @@ def verify_signature(archive: Path, signature: Path, signers: Path = SIGNERS) ->
     return p.returncode == 0, (p.stdout + p.stderr).strip()
 
 
-def parse_version(v: str | None) -> tuple[int, int, int]:
-    nums = re.findall(r"\d+", (v or "").lstrip("vV").split("-")[0].split("+")[0])[:3]
-    nums += ["0"] * (3 - len(nums))
-    return tuple(int(n) for n in nums)  # type: ignore[return-value]
+def parse_version(v: str | None) -> tuple[int, ...]:
+    """The numbers versions are compared by. A release is named by the day it came out, 2026.12.8 -> (2026, 12, 8),
+    and another release that day adds a fourth number, 2026.12.8.1 -> (2026, 12, 8, 1). Up to four count. Missing
+    ones are 0 (2.1 -> (2, 1, 0)) and a fourth 0 is left off (2026.12.8.0 is 2026.12.8), so the tuples compare like
+    the versions: (2, 8, 0) < (2026, 12, 8) < (2026, 12, 8, 1) < (2026, 12, 9).
+
+    Copies up to 2.8.0 compare only the first three numbers: to them any dated release is newer than their own."""
+    nums = [int(n) for n in re.findall(r"\d+", (v or "").lstrip("vV").split("-")[0].split("+")[0])[:4]]
+    nums += [0] * (3 - len(nums))
+    if len(nums) == 4 and not nums[3]:
+        del nums[3]
+    return tuple(nums)
 
 
 def newer(candidate: str | None, current: str | None) -> bool:
     return bool(candidate) and parse_version(candidate) > parse_version(current)
+
+
+def release_date(version: str | None) -> str | None:
+    """The day a release came out, read from its version: "2026-12-08" for 2026.12.8 and for 2026.12.8.1. None for
+    a version that isn't a date, such as 2.8.0 (releases were numbered until then)."""
+    m = re.fullmatch(r"(\d{4})\.(\d{1,2})\.(\d{1,2})(?:\.\d+)?", (version or "").strip().lstrip("vV"))
+    if not m or int(m[1]) < 2000:
+        return None
+    try:
+        return date(int(m[1]), int(m[2]), int(m[3])).isoformat()
+    except ValueError:      # 2026.2.30 isn't a day
+        return None
+
+
+def demo_release(current: str | None) -> str:
+    """The newer release DEMO mode makes up (sparkctl's end-to-end test expects one): the same day's next release
+    for a dated version (2026.12.8 -> 2026.12.8.1), else the next minor version (2.8.0 -> 2.9.0)."""
+    nums = parse_version(current) + (0,)
+    if release_date(current):
+        return f"{nums[0]}.{nums[1]}.{nums[2]}.{nums[3] + 1}"
+    return f"{nums[0]}.{nums[1] + 1}.0"
 
 
 def next_slot(now: datetime, hour: int, minute: int) -> datetime:
@@ -196,6 +225,11 @@ class Updater:
             return cur
         self.engine.update_state("updates", put)
 
+    @property
+    def released(self) -> str | None:
+        """The day this version came out ("2026-12-08"), or None when its version isn't a date."""
+        return release_date(self.engine.version)
+
     def package_name(self, ver: str) -> str:
         """The release asset this edition installs."""
         if self.engine.windows_edition:
@@ -242,6 +276,7 @@ class Updater:
             log_tail = []
         return {
             "current": self.engine.version,
+            "released": self.released,
             "repo": self.repo,
             "latest": st.get("latest"),
             "latest_url": st.get("latest_url"),
@@ -299,9 +334,7 @@ class Updater:
     def check(self, auto: bool = False) -> dict:
         now = time.time()
         if DEMO:
-            cur = self.engine.version
-            major, minor, _ = parse_version(cur)
-            latest = f"{major}.{minor + 1}.0"
+            latest = demo_release(self.engine.version)
             self.engine.update_state("updates", lambda c: {**(c or {}), "latest": latest,
                                                            "latest_url": f"https://github.com/{self.repo}/releases",
                                                            "notes": "Demo: no real release was fetched.",
