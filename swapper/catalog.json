@@ -2288,5 +2288,759 @@
         }
       }
     }
+  },
+
+  "images": {
+    "_comment": "Picture models the Swapper runs as their own server on 127.0.0.1:8898, one at a time (the Images tab); never on the chat API port or behind nginx. \"docker\" cards (DGX Spark) run vLLM-Omni v0.34.0 (vllm/vllm-omni:v0.34.0) on a Hugging Face snapshot; {{PORT}}, {{SERVED_ID}} and {{API_KEY}} in docker_run are filled in when it starts. \"sdcpp\" cards (Strix Halo: Linux and the Windows edition) run stable-diffusion.cpp's sd-server, release master-1204-682da3a (Vulkan), on the downloaded files; {{FILE:n}} in args is the local path of files[n], and the Swapper adds --listen-ip, --listen-port, --api-key and --output-dir itself. need_gib is the free memory a card needs to start, peak_gib what it holds while generating, gpu_gib its GPU budget on Strix Halo; mode says whether it runs beside the chat model, instead of it, or either. license.ack: the install asks for the license to be accepted; license.gated: the download uses the Hugging Face token from Settings. Strix Halo cards keep every weight on the GPU (no --offload-to-cpu): on unified memory that flag only adds a GPU copy of the active part, and on the Windows edition it would put the weights in the 32 GB a 96 GB graphics-memory split leaves Windows. Nothing here has run on our hardware yet (tested: false); experimental marks cards whose engine has no published recipe for that model on that kind of GPU, whose transformer file isn't the one the engine guide links, or that have failed on this hardware before. Left out: MiniMax-H3-Image on the Spark (vLLM-Omni has no GB10 setup for it; its H200 recipe needs about 135 GiB fully resident, and offloading saves nothing on unified memory; SGLang's Spark recipe is another engine) and FLUX.3 Image Klein on the Spark (vLLM-Omni's Flux3Pipeline names no checkpoint and has no recipe).",
+    "z-image-turbo": {
+      "order": 1,
+      "platforms": ["nvidia-gb10"],
+      "family": "z-image",
+      "title": "Z-Image Turbo",
+      "version_label": "BF16",
+      "engine": "vLLM-Omni v0.34.0 · GPU · BF16",
+      "tagline": "Tongyi-MAI's fast picture model: a 1024×1024 image in 9 steps. Apache-2.0.",
+      "kind": "docker",
+      "tasks": ["text-to-image"],
+      "served_id": "z-image-turbo",
+      "mode": "either",
+      "need_gib": 28,
+      "peak_gib": 25,
+      "start_timeout_s": 1800,
+      "license": {"name": "Apache-2.0", "url": "https://huggingface.co/Tongyi-MAI/Z-Image-Turbo", "commercial": true, "gated": false, "ack": false, "notice": null},
+      "perf": {"seconds": 12.1, "at": "1024×1024 · 9 steps", "estimate": true, "source": "diffusers BF16 (uncompiled) on a DGX Spark, NVIDIA developer forum; vLLM-Omni not measured on a Spark"},
+      "defaults": {"size": "1024x1024", "steps": 9, "cfg_scale": 0.0},
+      "sizes": ["1024x1024", "512x1024"],
+      "experimental": false,
+      "tested": false,
+      "notes": [
+        "vLLM-Omni's Z-Image-Turbo recipe serves the checkpoint as is (BF16): about 9.5 s and a 24,987 MB peak for a 1024×1024 image with 9 steps on an RTX 5880 Ada. peak_gib is that peak; the Spark hasn't been measured.",
+        "9 steps with guidance 0 (cfg_scale 0.0), as the model card and the recipe use.",
+        "Downloads Tongyi-MAI/Z-Image-Turbo at f332072a (32.8 GB) into the Hugging Face cache, and the vllm/vllm-omni:v0.34.0 image (14.5 GB compressed; every Spark image and video card shares it)."
+      ],
+      "repo": "https://huggingface.co/Tongyi-MAI/Z-Image-Turbo",
+      "image": "vllm/vllm-omni:v0.34.0",
+      "docker_run": [
+        "--gpus", "all", "--ipc", "host", "--restart", "no", "-p", "127.0.0.1:{{PORT}}:8000",
+        "-v", "{{HOME}}/.cache/huggingface:/root/.cache/huggingface", "-e", "HF_HUB_OFFLINE=1",
+        "vllm/vllm-omni:v0.34.0", "vllm", "serve",
+        "/root/.cache/huggingface/hub/models--Tongyi-MAI--Z-Image-Turbo/snapshots/f332072aa78be7aecdf3ee76d5c247082da564a6",
+        "--omni", "--host", "0.0.0.0", "--port", "8000", "--served-model-name", "{{SERVED_ID}}", "--api-key", "{{API_KEY}}"
+      ],
+      "health": "/health",
+      "install": {
+        "requires": ["docker"],
+        "size_gb": 48,
+        "time": "20–60 minutes: the vLLM-Omni image (14.5 GB) and 32.8 GB of weights",
+        "steps": [
+          { "do": "docker_pull", "image": "vllm/vllm-omni:v0.34.0" },
+          { "do": "hf_snapshot", "repo": "Tongyi-MAI/Z-Image-Turbo", "revision": "f332072aa78be7aecdf3ee76d5c247082da564a6" }
+        ]
+      }
+    },
+    "halo-z-image-turbo": {
+      "order": 1,
+      "platforms": ["amd-strix-halo"],
+      "family": "z-image",
+      "title": "Z-Image Turbo",
+      "version_label": "Q8_0 GGUF",
+      "engine": "stable-diffusion.cpp master-1204-682da3a · Vulkan · Q8_0 GGUF",
+      "tagline": "The fast default on Strix Halo: about 29 s for a 1024×1024 image. Apache-2.0.",
+      "kind": "sdcpp",
+      "tasks": ["text-to-image"],
+      "served_id": "z-image-turbo",
+      "mode": "either",
+      "need_gib": 15,
+      "peak_gib": 13,
+      "gpu_gib": 13,
+      "start_timeout_s": 300,
+      "license": {"name": "Apache-2.0", "url": "https://huggingface.co/Tongyi-MAI/Z-Image-Turbo", "commercial": true, "gated": false, "ack": false, "notice": null},
+      "perf": {"seconds": 28.7, "at": "1024×1024 · 8 steps", "estimate": false, "source": "omarchy-local-ai PR #46: a 64 GB Strix Halo, sd.cpp Vulkan, Q8 (a patched sd-server build)"},
+      "defaults": {"size": "1024x1024", "steps": 8, "cfg_scale": 1.0},
+      "sizes": ["1024x1024", "512x1024"],
+      "experimental": false,
+      "tested": false,
+      "notes": [
+        "stable-diffusion.cpp's Z-Image guide: leejet's Q8_0 transformer, Qwen3-4B-Instruct-2507 Q8_0 as the text encoder and the FLUX VAE; 8 steps at CFG 1.0.",
+        "Measured on a 64 GB Strix Halo (omarchy-local-ai PR #46): 28.7 s per 1024×1024 image, 12.9 GiB GPU peak, 4 s to load. That run used a patched sd-server build; this card runs the stock release.",
+        "The unsloth/Qwen3-4B-Instruct-2507-GGUF revision was read from the live Hugging Face API on 2026-12-08 (read-only)."
+      ],
+      "repo": "https://huggingface.co/Tongyi-MAI/Z-Image-Turbo",
+      "files": [
+        { "repo": "leejet/Z-Image-Turbo-GGUF", "revision": "c61c0e422dc8b541b7548cf33a4ef8302b0f8085", "path": "z_image_turbo-Q8_0.gguf" },
+        { "repo": "unsloth/Qwen3-4B-Instruct-2507-GGUF", "revision": "a06e946bb6b655725eafa393f4a9745d460374c9", "path": "Qwen3-4B-Instruct-2507-Q8_0.gguf" },
+        { "repo": "Comfy-Org/Z-Image-Turbo", "revision": "6fc90a3b1b653e935a0d175e260736de25b84df5", "path": "split_files/vae/ae.safetensors" }
+      ],
+      "args": ["--diffusion-model", "{{FILE:0}}", "--llm", "{{FILE:1}}", "--vae", "{{FILE:2}}", "--cfg-scale", "1.0", "--steps", "8"],
+      "install": {
+        "requires": ["vulkan", "sdcpp"],
+        "size_gb": 12,
+        "time": "5–15 minutes: 11.2 GB of weights",
+        "steps": [ { "do": "hf_files" } ]
+      }
+    },
+    "qwen-image-21-turbo": {
+      "order": 2,
+      "platforms": ["nvidia-gb10"],
+      "family": "qwen-image-21",
+      "title": "Qwen-Image 2.1 Turbo",
+      "version_label": "BF16",
+      "engine": "vLLM-Omni v0.34.0 · GPU · BF16",
+      "tagline": "Qwen's newest picture model (2.1, September 2026) in its 8-step Turbo form (October 2026): makes and edits images. Research and non-commercial use only.",
+      "kind": "docker",
+      "tasks": ["text-to-image", "image-edit"],
+      "served_id": "qwen-image-2.1-turbo",
+      "mode": "either",
+      "need_gib": 42,
+      "peak_gib": 39,
+      "start_timeout_s": 1800,
+      "license": {"name": "Qwen Research License", "url": "https://huggingface.co/Qwen/Qwen-Image-2.1/blob/main/LICENSE", "commercial": false, "gated": false, "ack": false, "notice": "Non-commercial: research or evaluation use only. Any commercial use needs a separate license from Qwen."},
+      "perf": {"seconds": 8, "at": "1024×1024 · 8 steps", "estimate": true, "source": "estimate: Qwen-Image-2.1 took 35.4 s with 40 steps on GB10 (SGLang), and the Turbo is about 4.8 times quicker (gufo's measured ratio); not measured"},
+      "defaults": {"size": "1024x1024", "cfg_scale": 1.0},
+      "sizes": ["1024x1024", "2048x2048", "2400x1792", "1792x2400", "2528x1696", "1696x2528", "2752x1536", "1536x2752"],
+      "experimental": false,
+      "tested": false,
+      "notes": [
+        "vLLM-Omni's Qwen-Image-2.1 recipe: the Turbo carries its own 8-step schedule, so a request must not set num_inference_steps (defaults have no steps) and keeps true_cfg_scale at 1.0. Sizes must be multiples of 32; the larger ones are the model card's presets.",
+        "Memory: 36.9 GB peak in BF16 on an H200 (recipe); diffusers on a Spark used 31.6 GB at 1024×1024 and 33.7 GB at 2048×2048. peak_gib allows for the 2K presets (estimate); vLLM-Omni not measured on a Spark.",
+        "--vae-use-tiling would lower the peak, but VAE tiling drew a pink vertical line through Qwen-Image 2.1 images on a Spark (diffusers; NVIDIA developer forum), so it stays off.",
+        "Downloads Qwen/Qwen-Image-2.1-Turbo at fc13ba19 (32.5 GB) and the shared vLLM-Omni image (14.5 GB)."
+      ],
+      "repo": "https://huggingface.co/Qwen/Qwen-Image-2.1-Turbo",
+      "image": "vllm/vllm-omni:v0.34.0",
+      "docker_run": [
+        "--gpus", "all", "--ipc", "host", "--restart", "no", "-p", "127.0.0.1:{{PORT}}:8000",
+        "-v", "{{HOME}}/.cache/huggingface:/root/.cache/huggingface", "-e", "HF_HUB_OFFLINE=1",
+        "vllm/vllm-omni:v0.34.0", "vllm", "serve",
+        "/root/.cache/huggingface/hub/models--Qwen--Qwen-Image-2.1-Turbo/snapshots/fc13ba1986fcb905854dc8de2f52eee395f49b5b",
+        "--omni", "--host", "0.0.0.0", "--port", "8000", "--served-model-name", "{{SERVED_ID}}", "--api-key", "{{API_KEY}}"
+      ],
+      "health": "/health",
+      "install": {
+        "requires": ["docker"],
+        "size_gb": 47,
+        "time": "20–60 minutes: the vLLM-Omni image (14.5 GB) and 32.5 GB of weights",
+        "steps": [
+          { "do": "docker_pull", "image": "vllm/vllm-omni:v0.34.0" },
+          { "do": "hf_snapshot", "repo": "Qwen/Qwen-Image-2.1-Turbo", "revision": "fc13ba1986fcb905854dc8de2f52eee395f49b5b" }
+        ]
+      }
+    },
+    "halo-qwen-image-21-turbo": {
+      "order": 2,
+      "platforms": ["amd-strix-halo"],
+      "family": "qwen-image-21",
+      "title": "Qwen-Image 2.1 Turbo",
+      "version_label": "Q8_0 GGUF",
+      "engine": "stable-diffusion.cpp master-1204-682da3a · Vulkan · Q8_0 GGUF",
+      "tagline": "Qwen's newest picture model (2.1, September 2026) in its 8-step Turbo form (October 2026), on Strix Halo: makes and edits images. Research and non-commercial use only.",
+      "kind": "sdcpp",
+      "tasks": ["text-to-image", "image-edit"],
+      "served_id": "qwen-image-2.1-turbo",
+      "mode": "either",
+      "need_gib": 23,
+      "peak_gib": 21,
+      "gpu_gib": 21,
+      "start_timeout_s": 300,
+      "license": {"name": "Qwen Research License", "url": "https://huggingface.co/Qwen/Qwen-Image-2.1/blob/main/LICENSE", "commercial": false, "gated": false, "ack": false, "notice": "Non-commercial: research or evaluation use only. Any commercial use needs a separate license from Qwen."},
+      "perf": {"seconds": 35, "at": "1024×1024 · 8 steps", "estimate": true, "source": "estimate (20–35 s): gufo on ROCm measured 18.6 s for the Turbo on a Strix Halo, and sd.cpp Vulkan has run 1.2–1.6 times slower than the ROCm engines on Z-Image"},
+      "defaults": {"size": "1024x1024", "steps": 8, "cfg_scale": 1.0},
+      "sizes": ["1024x1024", "2048x2048", "2400x1792", "1792x2400", "2528x1696", "1696x2528", "2752x1536", "1536x2752"],
+      "experimental": true,
+      "tested": false,
+      "notes": [
+        "stable-diffusion.cpp's Qwen Image 2.1 guide with its Turbo schedule: --sigmas qwen-image-2.1-turbo, 8 steps, CFG 1.0, Euler. Image sizes must be multiples of 32.",
+        "The Q8_0 Turbo transformer is unsloth's GGUF; the guide links only the base model's GGUF (leejet), so this pairing is experimental.",
+        "mmproj-Qwen3VL-8B-Instruct-F16.gguf (--llm_vision) is what editing needs with a GGUF text encoder.",
+        "Memory: 16.9 GiB of weights, all on the GPU; peak_gib adds about 4 GiB of working memory for the 2K presets (estimate).",
+        "The unsloth/Qwen-Image-2.1-Turbo-GGUF and Qwen/Qwen3-VL-8B-Instruct-GGUF revisions were read from the live Hugging Face API on 2026-12-08 (read-only)."
+      ],
+      "repo": "https://huggingface.co/Qwen/Qwen-Image-2.1-Turbo",
+      "files": [
+        { "repo": "unsloth/Qwen-Image-2.1-Turbo-GGUF", "revision": "bd53e520a64472adaff780da0b2f2d7eb1605e30", "path": "qwen-image-2.1-turbo-Q8_0.gguf" },
+        { "repo": "Qwen/Qwen3-VL-8B-Instruct-GGUF", "revision": "f982a07559d4a2f6c8744d840bf6fccab30eea96", "path": "Qwen3VL-8B-Instruct-Q8_0.gguf" },
+        { "repo": "Qwen/Qwen3-VL-8B-Instruct-GGUF", "revision": "f982a07559d4a2f6c8744d840bf6fccab30eea96", "path": "mmproj-Qwen3VL-8B-Instruct-F16.gguf" },
+        { "repo": "Comfy-Org/Qwen-Image-2.1", "revision": "aacf31a6d48e707f352ecba714cee0680da3479b", "path": "vae/qwen_image_2.1_vae_bf16.safetensors" }
+      ],
+      "args": [
+        "--diffusion-model", "{{FILE:0}}", "--llm", "{{FILE:1}}", "--llm_vision", "{{FILE:2}}", "--vae", "{{FILE:3}}",
+        "--sigmas", "qwen-image-2.1-turbo", "--steps", "8", "--cfg-scale", "1.0", "--sampling-method", "euler"
+      ],
+      "install": {
+        "requires": ["vulkan", "sdcpp"],
+        "size_gb": 19,
+        "time": "10–25 minutes: 18.2 GB of weights",
+        "steps": [ { "do": "hf_files" } ]
+      }
+    },
+    "flux2-klein-4b": {
+      "order": 3,
+      "platforms": ["nvidia-gb10"],
+      "family": "flux2-klein",
+      "title": "FLUX.2 [klein] 4B",
+      "version_label": "BF16",
+      "engine": "vLLM-Omni v0.34.0 · GPU · BF16",
+      "tagline": "Black Forest Labs' small FLUX.2: 4 steps per image, and it edits pictures by instruction. Apache-2.0.",
+      "kind": "docker",
+      "tasks": ["text-to-image", "image-edit"],
+      "served_id": "flux.2-klein-4b",
+      "mode": "either",
+      "need_gib": 23,
+      "peak_gib": 20,
+      "start_timeout_s": 1800,
+      "license": {"name": "Apache-2.0", "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B", "commercial": true, "gated": false, "ack": false, "notice": null},
+      "perf": {"seconds": 4.4, "at": "1024×1024 · 4 steps", "estimate": true, "source": "FLUX.2 [klein] 9B with diffusers on a DGX Spark, NVIDIA developer forum; the 4B should be no slower; not measured"},
+      "defaults": {"size": "1024x1024", "steps": 4, "cfg_scale": 1.0},
+      "sizes": ["1024x1024"],
+      "experimental": true,
+      "tested": false,
+      "notes": [
+        "vLLM-Omni lists FLUX.2-klein-4B (Flux2KleinPipeline) as supported on NVIDIA, but its FLUX.2-klein recipe only qualified offline editing of the 4B on an Intel GPU, so serving it here is experimental.",
+        "Memory is an estimate: about 15 GiB of BF16 weights (transformer and Qwen3-4B text encoder) plus the working memory Z-Image Turbo measured in vLLM-Omni (about 4 GB).",
+        "4 steps at CFG 1.0, as stable-diffusion.cpp's FLUX.2 guide runs the distilled klein.",
+        "The repo also holds a 7.75 GB single-file copy of the transformer for other tools; the snapshot includes it.",
+        "The black-forest-labs/FLUX.2-klein-4B revision (e7b7dc27) and its size were read from the live Hugging Face API on 2026-12-08 (read-only)."
+      ],
+      "repo": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B",
+      "image": "vllm/vllm-omni:v0.34.0",
+      "docker_run": [
+        "--gpus", "all", "--ipc", "host", "--restart", "no", "-p", "127.0.0.1:{{PORT}}:8000",
+        "-v", "{{HOME}}/.cache/huggingface:/root/.cache/huggingface", "-e", "HF_HUB_OFFLINE=1",
+        "vllm/vllm-omni:v0.34.0", "vllm", "serve",
+        "/root/.cache/huggingface/hub/models--black-forest-labs--FLUX.2-klein-4B/snapshots/e7b7dc27f91deacad38e78976d1f2b499d76a294",
+        "--omni", "--host", "0.0.0.0", "--port", "8000", "--served-model-name", "{{SERVED_ID}}", "--api-key", "{{API_KEY}}"
+      ],
+      "health": "/health",
+      "install": {
+        "requires": ["docker"],
+        "size_gb": 39,
+        "time": "15–45 minutes: the vLLM-Omni image (14.5 GB) and 23.7 GB of weights",
+        "steps": [
+          { "do": "docker_pull", "image": "vllm/vllm-omni:v0.34.0" },
+          { "do": "hf_snapshot", "repo": "black-forest-labs/FLUX.2-klein-4B", "revision": "e7b7dc27f91deacad38e78976d1f2b499d76a294" }
+        ]
+      }
+    },
+    "halo-flux2-klein-4b": {
+      "order": 3,
+      "platforms": ["amd-strix-halo"],
+      "family": "flux2-klein",
+      "title": "FLUX.2 [klein] 4B",
+      "version_label": "Q8_0 GGUF",
+      "engine": "stable-diffusion.cpp master-1204-682da3a · Vulkan · Q8_0 GGUF",
+      "tagline": "Black Forest Labs' small FLUX.2 on Strix Halo: about 10 s for a 1024×1024 image, and it edits pictures by instruction. Apache-2.0.",
+      "kind": "sdcpp",
+      "tasks": ["text-to-image", "image-edit"],
+      "served_id": "flux.2-klein-4b",
+      "mode": "either",
+      "need_gib": 12,
+      "peak_gib": 10,
+      "gpu_gib": 10,
+      "start_timeout_s": 300,
+      "license": {"name": "Apache-2.0", "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B", "commercial": true, "gated": false, "ack": false, "notice": null},
+      "perf": {"seconds": 10.1, "at": "1024×1024 · 4 steps", "estimate": false, "source": "omarchy-local-ai PR #46: a 64 GB Strix Halo, sd.cpp Vulkan, Q8 (a patched sd-server build)"},
+      "defaults": {"size": "1024x1024", "steps": 4, "cfg_scale": 1.0},
+      "sizes": ["1024x1024"],
+      "experimental": false,
+      "tested": false,
+      "notes": [
+        "stable-diffusion.cpp's FLUX.2 guide (klein 4B): leejet's Q8_0 transformer, Qwen3-4B Q8_0 as the text encoder and the FLUX.2 VAE; 4 steps at CFG 1.0.",
+        "Measured on a 64 GB Strix Halo (omarchy-local-ai PR #46): 10.1 s per 1024×1024 image, 9.7 GiB GPU peak, with a patched sd-server build.",
+        "The VAE is Comfy-Org's copy of the FLUX.2 VAE (the guide links the gated FLUX.2-dev repo for it); FLUX.3 Image Klein uses the same file.",
+        "The leejet/FLUX.2-klein-4B-GGUF, unsloth/Qwen3-4B-GGUF and Comfy-Org/Flux-2-Klein-4B revisions were read from the live Hugging Face API on 2026-12-08 (read-only)."
+      ],
+      "repo": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B",
+      "files": [
+        { "repo": "leejet/FLUX.2-klein-4B-GGUF", "revision": "3b1f5a9dc3abb32238b053aeb3d823c30afdacbd", "path": "flux-2-klein-4b-Q8_0.gguf" },
+        { "repo": "unsloth/Qwen3-4B-GGUF", "revision": "22c9fc8a8c7700b76a1789366280a6a5a1ad1120", "path": "Qwen3-4B-Q8_0.gguf" },
+        { "repo": "Comfy-Org/Flux-2-Klein-4B", "revision": "5b3abca5c0dc1ecd4eaf3340868d09063fc1c965", "path": "split_files/vae/flux2-vae.safetensors" }
+      ],
+      "args": ["--diffusion-model", "{{FILE:0}}", "--llm", "{{FILE:1}}", "--vae", "{{FILE:2}}", "--cfg-scale", "1.0", "--steps", "4"],
+      "install": {
+        "requires": ["vulkan", "sdcpp"],
+        "size_gb": 9,
+        "time": "5–15 minutes: 8.9 GB of weights",
+        "steps": [ { "do": "hf_files" } ]
+      }
+    },
+    "halo-flux3-klein": {
+      "order": 4,
+      "platforms": ["amd-strix-halo"],
+      "family": "flux3-klein",
+      "title": "FLUX.3 Image Klein",
+      "version_label": "Q8_0 GGUF",
+      "engine": "stable-diffusion.cpp master-1204-682da3a · Vulkan · Q8_0 GGUF",
+      "tagline": "Black Forest Labs' FLUX.3 Image Klein (16 steps): makes images and edits them with up to 10 references. Free under US$5M revenue.",
+      "kind": "sdcpp",
+      "tasks": ["text-to-image", "image-edit"],
+      "served_id": "flux.3-image-klein",
+      "mode": "either",
+      "need_gib": 16,
+      "peak_gib": 14,
+      "gpu_gib": 14,
+      "start_timeout_s": 300,
+      "license": {"name": "FLUX Kommunity License v1.0", "url": "https://huggingface.co/black-forest-labs/flux-3-image-klein", "commercial": true, "gated": false, "ack": true, "notice": "Free for non-commercial use, and for commercial use under US$5M annual revenue; above that you need a license from Black Forest Labs. Their own repos gate this license on Hugging Face; these files come from leejet's ungated copy, so it is accepted here instead."},
+      "perf": {"seconds": 35, "at": "1024×1024 · 16 steps", "estimate": true, "source": "estimate (20–35 s): about 8 s on a Spark (derived from BFL's 43.8 s for the 50-step base model) times the 2.5–4 times gap between GB10 and Strix Halo; not measured"},
+      "defaults": {"size": "1024x1024", "steps": 16, "cfg_scale": 1.0},
+      "sizes": ["1024x1024", "2048x2048"],
+      "experimental": false,
+      "tested": false,
+      "notes": [
+        "stable-diffusion.cpp's FLUX.3 guide (recipe flux3-klein): leejet's Q8_0 transformer, Qwen3-VL-4B-Instruct Q8_0 as the text encoder and the FLUX.2 VAE; 16 steps, CFG 1.0, Euler.",
+        "Memory: 10.0 GiB of weights, all on the GPU, plus working memory (estimate). No Strix Halo measurement exists for any engine.",
+        "leejet's GGUF copy carries no license tag, but it is FLUX.3, so the FLUX Kommunity License applies: the install asks you to accept it.",
+        "Not offered on the Spark: vLLM-Omni v0.34.0 added a Flux3Pipeline but names no checkpoint for it and has no recipe.",
+        "The leejet/flux-3-image-klein-GGUF, Qwen/Qwen3-VL-4B-Instruct-GGUF and Comfy-Org/Flux-2-Klein-4B revisions were read from the live Hugging Face API on 2026-12-08 (read-only)."
+      ],
+      "repo": "https://huggingface.co/black-forest-labs/flux-3-image-klein",
+      "files": [
+        { "repo": "leejet/flux-3-image-klein-GGUF", "revision": "57dfa91df2284f4985a4107c399d05d12e0f9b63", "path": "flux3-image-klein-Q8_0.gguf" },
+        { "repo": "Qwen/Qwen3-VL-4B-Instruct-GGUF", "revision": "1cd86afb9a95c410a6038ab3b40d8b578c892266", "path": "Qwen3VL-4B-Instruct-Q8_0.gguf" },
+        { "repo": "Comfy-Org/Flux-2-Klein-4B", "revision": "5b3abca5c0dc1ecd4eaf3340868d09063fc1c965", "path": "split_files/vae/flux2-vae.safetensors" }
+      ],
+      "args": ["--diffusion-model", "{{FILE:0}}", "--llm", "{{FILE:1}}", "--vae", "{{FILE:2}}", "--cfg-scale", "1.0", "--steps", "16", "--sampling-method", "euler"],
+      "install": {
+        "requires": ["vulkan", "sdcpp"],
+        "size_gb": 11,
+        "time": "5–15 minutes: 10.8 GB of weights",
+        "steps": [ { "do": "hf_files" } ]
+      }
+    },
+    "qwen-image-2512": {
+      "order": 4,
+      "platforms": ["nvidia-gb10"],
+      "family": "qwen-image-2512",
+      "title": "Qwen-Image-2512",
+      "version_label": "BF16",
+      "engine": "vLLM-Omni v0.34.0 · GPU · BF16",
+      "tagline": "The Qwen picture model you may use commercially (Apache-2.0): 50 steps per image, about a minute at 1024×1024.",
+      "kind": "docker",
+      "tasks": ["text-to-image"],
+      "served_id": "qwen-image-2512",
+      "mode": "either",
+      "need_gib": 64,
+      "peak_gib": 61,
+      "start_timeout_s": 1800,
+      "license": {"name": "Apache-2.0", "url": "https://huggingface.co/Qwen/Qwen-Image-2512", "commercial": true, "gated": false, "ack": false, "notice": null},
+      "perf": {"seconds": 61.0, "at": "1024×1024 · 50 steps", "estimate": true, "source": "diffusers on a DGX Spark, NVIDIA developer forum; vLLM-Omni not measured on a Spark"},
+      "defaults": {"size": "1328x1328", "steps": 50, "cfg_scale": 4.0},
+      "sizes": ["1328x1328", "1664x928", "928x1664", "1472x1104", "1104x1472", "1584x1056", "1056x1584", "1024x1024"],
+      "experimental": false,
+      "tested": false,
+      "notes": [
+        "vLLM-Omni's Qwen-Image-2512 recipe, BF16: a 58,979 MiB peak and 7.7 s mean for 1024×1024 with 20 steps on an A800. peak_gib adds about 3 GiB for the card's 1328×1328 default (estimate).",
+        "Defaults follow the model card: 50 steps, true CFG 4.0, and its seven aspect-ratio sizes.",
+        "Text-to-image only; Qwen's editing model of the same generation is the separate Qwen-Image-Edit-2511.",
+        "The Qwen/Qwen-Image-2512 revision (25468b98) and its size were read from the live Hugging Face API on 2026-12-08 (read-only)."
+      ],
+      "repo": "https://huggingface.co/Qwen/Qwen-Image-2512",
+      "image": "vllm/vllm-omni:v0.34.0",
+      "docker_run": [
+        "--gpus", "all", "--ipc", "host", "--restart", "no", "-p", "127.0.0.1:{{PORT}}:8000",
+        "-v", "{{HOME}}/.cache/huggingface:/root/.cache/huggingface", "-e", "HF_HUB_OFFLINE=1",
+        "vllm/vllm-omni:v0.34.0", "vllm", "serve",
+        "/root/.cache/huggingface/hub/models--Qwen--Qwen-Image-2512/snapshots/25468b98e3276ca6700de15c6628e51b7de54a26",
+        "--omni", "--host", "0.0.0.0", "--port", "8000", "--served-model-name", "{{SERVED_ID}}", "--api-key", "{{API_KEY}}"
+      ],
+      "health": "/health",
+      "install": {
+        "requires": ["docker"],
+        "size_gb": 73,
+        "time": "30–90 minutes: the vLLM-Omni image (14.5 GB) and 57.7 GB of weights",
+        "steps": [
+          { "do": "docker_pull", "image": "vllm/vllm-omni:v0.34.0" },
+          { "do": "hf_snapshot", "repo": "Qwen/Qwen-Image-2512", "revision": "25468b98e3276ca6700de15c6628e51b7de54a26" }
+        ]
+      }
+    }
+  },
+
+  "videos": {
+    "_comment": "Video models the Swapper runs as their own server on 127.0.0.1:8899, one at a time (the Videos tab). The same rules as \"images\": \"docker\" cards (DGX Spark) run vLLM-Omni v0.34.0 and answer /v1/videos; \"sdcpp\" cards (Strix Halo, Linux and Windows) run sd-server and answer /sdcpp/v1/vid_gen. defaults is the clip a request gets when it names none (size, seconds, fps, frames); a \"request\" object inside it holds extra fields that server needs on every request. Strix Halo cards keep every weight on the GPU (no --offload-to-cpu); their peak_gib is the weights plus about 10 GiB of working memory, an estimate, because no sd.cpp Vulkan memory figures are published for these models. The MiniMax H3 family and HunyuanVideo ask for their license to be accepted at install (ack): H3 isn't licensed in the USA, the EU, the UK or South Korea without a separate license from MiniMax, HunyuanVideo not in the EU, the UK or South Korea. Alibaba's recent HappyWan is closed/API-only; Wan 2.2 is its open model. Kling 3.0 is closed too, and multi-GPU releases (SparkStreamer-H3, Invoker-Render) are left out. \"hytale\" and \"linq\" most likely meant Tencent HY (HunyuanVideo) and Ant's LingBot-Video; LingBot is left out because its prompts must first be rewritten by a 27B LLM. Not offered on the Spark: HunyuanVideo 1.5 (vLLM-Omni's only recipe for it is an offline run on an Intel GPU, and there is no GB10 memory figure) and HyperFlow H3 Flash (its card lists H100, H200, B200, B300 and 24 GB RTX cards, not the Spark, and vLLM-Omni has no recipe for it).",
+    "wan22-ti2v-5b": {
+      "order": 1,
+      "platforms": ["nvidia-gb10"],
+      "family": "wan22",
+      "title": "Wan 2.2 TI2V-5B",
+      "version_label": "BF16",
+      "engine": "vLLM-Omni v0.34.0 · GPU · BF16",
+      "tagline": "Alibaba's open Wan 2.2 TI2V-5B: 5 s of 720p video at 24 fps, from text or a first frame. Apache-2.0, the safe choice.",
+      "kind": "docker",
+      "tasks": ["text-to-video", "image-to-video"],
+      "served_id": "wan2.2-ti2v-5b",
+      "mode": "either",
+      "need_gib": 44,
+      "peak_gib": 40,
+      "start_timeout_s": 1800,
+      "license": {"name": "Apache-2.0", "url": "https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B", "commercial": true, "gated": false, "ack": false, "notice": null},
+      "perf": {"seconds": 848, "at": "1280×704 · 121 frames · 30 steps", "estimate": true, "source": "ComfyUI FP16 on a DGX Spark, warm (935 s cold), NVIDIA developer forum; vLLM-Omni not measured on a Spark"},
+      "defaults": {"size": "1280x704", "seconds": 5, "fps": 24, "frames": 121, "steps": 30},
+      "sizes": ["1280x704", "704x1280"],
+      "experimental": true,
+      "tested": false,
+      "notes": [
+        "vLLM-Omni serves Wan2.2-TI2V-5B-Diffusers with its WanPipeline (supported on NVIDIA in its model table) through /v1/videos. Its Wan 2.2 recipe covers the A14B text-to-video model and leaves TI2V online serving out of scope, so this card is experimental.",
+        "Memory is an estimate: about 22 GiB of weights in BF16, plus working memory for 720p and 121 frames. The Wan 2.2 README's only guidance is for its own code: an 80 GB GPU runs 720p without offloading.",
+        "720p for this model is 1280×704 or 704×1280, at 24 fps. Defaults match the Spark run in perf (30 steps).",
+        "Downloads Wan-AI/Wan2.2-TI2V-5B-Diffusers at b8fff731 (34.2 GB) and the shared vLLM-Omni image (14.5 GB)."
+      ],
+      "repo": "https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B-Diffusers",
+      "image": "vllm/vllm-omni:v0.34.0",
+      "docker_run": [
+        "--gpus", "all", "--ipc", "host", "--restart", "no", "-p", "127.0.0.1:{{PORT}}:8000",
+        "-v", "{{HOME}}/.cache/huggingface:/root/.cache/huggingface", "-e", "HF_HUB_OFFLINE=1",
+        "vllm/vllm-omni:v0.34.0", "vllm", "serve",
+        "/root/.cache/huggingface/hub/models--Wan-AI--Wan2.2-TI2V-5B-Diffusers/snapshots/b8fff7315c768468a5333511427288870b2e9635",
+        "--omni", "--host", "0.0.0.0", "--port", "8000", "--served-model-name", "{{SERVED_ID}}", "--api-key", "{{API_KEY}}"
+      ],
+      "health": "/health",
+      "install": {
+        "requires": ["docker"],
+        "size_gb": 49,
+        "time": "20–60 minutes: the vLLM-Omni image (14.5 GB) and 34.2 GB of weights",
+        "steps": [
+          { "do": "docker_pull", "image": "vllm/vllm-omni:v0.34.0" },
+          { "do": "hf_snapshot", "repo": "Wan-AI/Wan2.2-TI2V-5B-Diffusers", "revision": "b8fff7315c768468a5333511427288870b2e9635" }
+        ]
+      }
+    },
+    "halo-wan22-ti2v-5b": {
+      "order": 1,
+      "platforms": ["amd-strix-halo"],
+      "family": "wan22",
+      "title": "Wan 2.2 TI2V-5B",
+      "version_label": "Q8_0 GGUF",
+      "engine": "stable-diffusion.cpp master-1204-682da3a · Vulkan · Q8_0 GGUF",
+      "tagline": "Alibaba's open Wan 2.2 TI2V-5B on Strix Halo: short clips from text or a first frame. Apache-2.0, the safe choice.",
+      "kind": "sdcpp",
+      "tasks": ["text-to-video", "image-to-video"],
+      "served_id": "wan2.2-ti2v-5b",
+      "mode": "either",
+      "need_gib": 29,
+      "peak_gib": 27,
+      "gpu_gib": 27,
+      "start_timeout_s": 300,
+      "license": {"name": "Apache-2.0", "url": "https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B", "commercial": true, "gated": false, "ack": false, "notice": null},
+      "perf": {"seconds": null, "at": "480×832 · 33 frames", "estimate": true, "source": "not measured: no sd.cpp timings for Wan 2.2 on Strix Halo yet"},
+      "defaults": {"size": "480x832", "seconds": 1.4, "fps": 24, "frames": 33, "cfg_scale": 6.0},
+      "sizes": ["480x832", "1280x704", "704x1280"],
+      "experimental": false,
+      "tested": false,
+      "notes": [
+        "stable-diffusion.cpp's Wan guide (recipe wan22-ti2v-5b): QuantStack's Q8_0 transformer, the Wan 2.2 VAE and umt5-xxl as the text encoder (--t5xxl); CFG 6.0, Euler, flow shift 3.0, as in its example.",
+        "Defaults are the guide's example clip (480×832, 33 frames). The model's native 720p (1280×704 or 704×1280) takes much longer.",
+        "The guide's example uses a Q8_0 GGUF of umt5-xxl (city96); that repo wasn't pinned in our research, so the 11.4 GB FP16 file from Comfy-Org is used.",
+        "Memory: 16.9 GiB of weights, all on the GPU, plus about 10 GiB of working memory (estimate).",
+        "The Comfy-Org/Wan-2.2 revision (the repo was Wan_2.2_ComfyUI_Repackaged) was read from the live Hugging Face API on 2026-12-08 (read-only)."
+      ],
+      "repo": "https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B",
+      "files": [
+        { "repo": "QuantStack/Wan2.2-TI2V-5B-GGUF", "revision": "57437632ddd08bdcbd1508c866aa22e126ed51d2", "path": "Wan2.2-TI2V-5B-Q8_0.gguf" },
+        { "repo": "Comfy-Org/Wan-2.2", "revision": "5df3a4a3ed0628002308022198249dbbbd045d09", "path": "split_files/vae/wan2.2_vae.safetensors" },
+        { "repo": "Comfy-Org/Wan-2.2", "revision": "5df3a4a3ed0628002308022198249dbbbd045d09", "path": "split_files/text_encoders/umt5_xxl_fp16.safetensors" }
+      ],
+      "args": [
+        "--diffusion-model", "{{FILE:0}}", "--vae", "{{FILE:1}}", "--t5xxl", "{{FILE:2}}",
+        "--cfg-scale", "6.0", "--sampling-method", "euler", "--flow-shift", "3.0"
+      ],
+      "install": {
+        "requires": ["vulkan", "sdcpp"],
+        "size_gb": 19,
+        "time": "10–25 minutes: 18.2 GB of weights",
+        "steps": [ { "do": "hf_files" } ]
+      }
+    },
+    "ltx-25": {
+      "order": 2,
+      "platforms": ["nvidia-gb10"],
+      "family": "ltx25",
+      "title": "LTX-2.5",
+      "version_label": "distilled · FP8",
+      "engine": "vLLM-Omni v0.34.0 · GPU · FP8 (online) · distilled one-stage",
+      "tagline": "Lightricks' LTX-2.5, distilled: 5 s clips with their sound at 960×544 in 8 steps. Free under US$10M revenue.",
+      "kind": "docker",
+      "tasks": ["text-to-video", "image-to-video"],
+      "served_id": "ltx-2.5",
+      "mode": "either",
+      "need_gib": 80,
+      "peak_gib": 75,
+      "start_timeout_s": 1800,
+      "license": {"name": "LTX-2 Community License", "url": "https://github.com/Lightricks/LTX-2/blob/main/LICENSE-2_x", "commercial": true, "gated": true, "ack": false, "notice": "Free for individuals and companies under US$10M annual revenue; above that you need a paid license from Lightricks. The Hugging Face repo is gated: accept it on huggingface.co with the account whose token is in Settings."},
+      "perf": {"seconds": 70, "at": "768×512 · 121 frames · with audio", "estimate": true, "source": "ltx-pipelines NVFP4 distilled on a DGX Spark, including load (gpuwerk.com, second-hand); vLLM-Omni not measured on a Spark"},
+      "defaults": {"size": "960x544", "seconds": 5, "fps": 24, "frames": 121, "steps": 8},
+      "sizes": ["960x544"],
+      "experimental": false,
+      "tested": false,
+      "notes": [
+        "vLLM-Omni's LTX-2.5 recipe for one 80 GB H100: the merged-distilled one-stage pipeline (--model-class-name LTX2DistilledOneStagePipeline) with online FP8 and cuDNN attention; 960×544, 121 frames at 24 fps and 8 steps by default. Frame counts follow 8k+1.",
+        "Memory: the recipe fits one 80 GB H100, so need_gib/peak_gib take that as the bound (estimate); not measured on a Spark.",
+        "Downloads all of Lightricks/LTX-2.5-Diffusers at 6c8059af (174.4 GB), because the recipe doesn't say which of its folders the distilled pipeline reads; plus the shared vLLM-Omni image (14.5 GB).",
+        "The 174.4 GB snapshot size was read from the live Hugging Face API on 2026-12-08 (read-only)."
+      ],
+      "repo": "https://huggingface.co/Lightricks/LTX-2.5-Diffusers",
+      "image": "vllm/vllm-omni:v0.34.0",
+      "docker_run": [
+        "--gpus", "all", "--ipc", "host", "--restart", "no", "-p", "127.0.0.1:{{PORT}}:8000",
+        "-v", "{{HOME}}/.cache/huggingface:/root/.cache/huggingface", "-e", "HF_HUB_OFFLINE=1",
+        "vllm/vllm-omni:v0.34.0", "vllm", "serve",
+        "/root/.cache/huggingface/hub/models--Lightricks--LTX-2.5-Diffusers/snapshots/6c8059af7e66620e0c6bab3237cd591e2fdf61b7",
+        "--omni", "--host", "0.0.0.0", "--port", "8000", "--served-model-name", "{{SERVED_ID}}", "--api-key", "{{API_KEY}}",
+        "--model-class-name", "LTX2DistilledOneStagePipeline", "--quantization", "fp8", "--diffusion-attention-backend", "CUDNN_ATTN"
+      ],
+      "health": "/health",
+      "install": {
+        "requires": ["docker"],
+        "size_gb": 189,
+        "time": "1–4 hours: the vLLM-Omni image (14.5 GB) and 174.4 GB of weights",
+        "steps": [
+          { "do": "docker_pull", "image": "vllm/vllm-omni:v0.34.0" },
+          { "do": "hf_snapshot", "repo": "Lightricks/LTX-2.5-Diffusers", "revision": "6c8059af7e66620e0c6bab3237cd591e2fdf61b7" }
+        ]
+      }
+    },
+    "halo-ltx-25": {
+      "order": 2,
+      "platforms": ["amd-strix-halo"],
+      "family": "ltx25",
+      "title": "LTX-2.5",
+      "version_label": "dev · Q8_0 GGUF",
+      "engine": "stable-diffusion.cpp master-1204-682da3a · Vulkan · Q8_0 GGUF",
+      "tagline": "Lightricks' LTX-2.5 dev on Strix Halo: video with its soundtrack, from text or a first frame. Slow here. Free under US$10M revenue.",
+      "kind": "sdcpp",
+      "tasks": ["text-to-video", "image-to-video"],
+      "served_id": "ltx-2.5",
+      "mode": "either",
+      "need_gib": 61,
+      "peak_gib": 59,
+      "gpu_gib": 59,
+      "start_timeout_s": 300,
+      "license": {"name": "LTX-2 Community License", "url": "https://github.com/Lightricks/LTX-2/blob/main/LICENSE-2_x", "commercial": true, "gated": true, "ack": false, "notice": "Free for individuals and companies under US$10M annual revenue; above that you need a paid license from Lightricks. The text encoder and VAEs come from a gated Hugging Face repo: accept it on huggingface.co with the account whose token is in Settings."},
+      "perf": {"seconds": null, "at": "1280×720 · 121 frames · with audio", "estimate": true, "source": "not measured with these files; a patched sd.cpp Vulkan build took 580 s for a 2 s 1344×896 clip on a Strix Halo (a different, distilled build of the model)"},
+      "defaults": {"size": "1280x720", "seconds": 5, "fps": 24, "frames": 121, "cfg_scale": 3.0},
+      "sizes": ["1280x720"],
+      "experimental": true,
+      "tested": false,
+      "notes": [
+        "stable-diffusion.cpp's LTX-2 guide, dev recipe (ltx25-dev): vantagewithai's Q8_0 dev transformer, Lightricks' Gemma 4 12B text encoder with the projection, the conv video VAE (the default diffusion-decoder VAE isn't implemented in sd.cpp) and the audio VAE; CFG 3.0, Euler, 1280×720, 121 frames at 24 fps, as in its example.",
+        "Experimental: on Vulkan, long LTX-2.5 clips have failed with \"device lost\" on a Strix Halo (the same 13 s clip worked with the HIP build). The Vulkan fixes that run needed (sd.cpp PRs #2431 and #2432) are in master-1204.",
+        "The guide quantizes the text encoder to Q8_0 once with sd-cli; the installer doesn't, so the 26.3 GB BF16 file is used as is.",
+        "Memory: 48.1 GiB of weights, all on the GPU, plus about 10 GiB of working memory (estimate).",
+        "The vantagewithai/LTX-2.5-GGUF revision was read from the live Hugging Face API on 2026-12-08 (read-only)."
+      ],
+      "repo": "https://huggingface.co/Lightricks/LTX-2.5",
+      "files": [
+        { "repo": "vantagewithai/LTX-2.5-GGUF", "revision": "9a5c1bed3ff27b5e5d055fc04e3ae884381c2343", "path": "dev/ltx-2.5-22b-dev-transformer-Q8_0.gguf" },
+        { "repo": "Lightricks/LTX-2.5", "revision": "69ecadd4932572caf956135d41cbcdbd697aa442", "path": "vae/ltx-2.5-video-vae-conv-bf16.safetensors" },
+        { "repo": "Lightricks/LTX-2.5", "revision": "69ecadd4932572caf956135d41cbcdbd697aa442", "path": "vae/ltx-2.5-audio-vae-bf16.safetensors" },
+        { "repo": "Lightricks/LTX-2.5", "revision": "69ecadd4932572caf956135d41cbcdbd697aa442", "path": "text_encoders/gemma4-12b-with-proj-ltx-2.5-bf16.safetensors" }
+      ],
+      "args": [
+        "--diffusion-model", "{{FILE:0}}", "--vae", "{{FILE:1}}", "--audio-vae", "{{FILE:2}}", "--llm", "{{FILE:3}}",
+        "--cfg-scale", "3.0", "--sampling-method", "euler"
+      ],
+      "install": {
+        "requires": ["vulkan", "sdcpp"],
+        "size_gb": 52,
+        "time": "20–60 minutes: 51.7 GB of weights",
+        "steps": [ { "do": "hf_files" } ]
+      }
+    },
+    "minimax-h3": {
+      "order": 3,
+      "platforms": ["nvidia-gb10"],
+      "family": "minimax-h3",
+      "title": "MiniMax H3",
+      "version_label": "FL2VA · FP8",
+      "engine": "vLLM-Omni v0.34.0 · GPU · FP8 (online)",
+      "tagline": "MiniMax H3, the full model: 8 s of video with stereo audio at 960×576. It takes the whole Spark (instead of the chat model) and about 36 minutes per clip.",
+      "kind": "docker",
+      "tasks": ["text-to-video", "image-to-video"],
+      "served_id": "minimax-h3",
+      "mode": "instead",
+      "need_gib": 110,
+      "peak_gib": 110,
+      "start_timeout_s": 3900,
+      "license": {"name": "MiniMax H3 Community License", "url": "https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE", "commercial": true, "gated": false, "ack": true, "notice": "Not licensed in the USA, the EU, the UK or South Korea without a separate license from MiniMax (https://platform.minimax.io/h3-license). Above US$20M annual revenue you need MiniMax's authorization; commercial products must show \"MiniMax H3\", and anyone distributing it \"Powered by MiniMax H3\"."},
+      "perf": {"seconds": 2169.4, "at": "960×576 · 8 s · 50 steps · with audio", "estimate": false, "source": "vLLM-Omni's GB10 recipe (one Spark, T2VA, FP8), measured on vLLM 0.26.0 with an earlier vLLM-Omni commit"},
+      "defaults": {
+        "size": "960x576", "seconds": 8, "fps": 24, "frames": 192, "steps": 50,
+        "request": {"aspect_ratio": "16:9", "flow_shift": 12, "extra_params": {"task": "t2va", "duration": 8.0, "audio_flow_shift": 3.0}}
+      },
+      "sizes": ["960x576"],
+      "experimental": false,
+      "tested": false,
+      "notes": [
+        "vLLM-Omni's MiniMax-H3 recipe for one DGX Spark (GB10): the FL2VA partition with online FP8 (mandatory: a BF16 partition is 135 GiB and only about 121 GiB is usable), tiled VAE decoding and no offloading of any kind; T2VA at 960×576 for 8 s with 50 steps.",
+        "Memory: the allocator peaked at 97.7 GiB for T2VA, and during a Ref2VA run the true pool use was about 11.4 GiB above the allocator's figure, so it runs only instead of the chat model and every other sidecar.",
+        "Validated on vLLM 0.26.0 and an earlier vLLM-Omni commit; newer versions changed what --quantization fp8 covers, so its memory and speed need re-checking on v0.34.0.",
+        "Text-to-video requests must name aspect_ratio, flow_shift 12 and extra_params {task: t2va, duration, audio_flow_shift: 3.0} (defaults.request); frame counts follow 17k+5 at 24 fps. The recipe suggests a 10-step smoke test before a full 50-step clip.",
+        "Downloads only the FL2VA partition of MiniMaxAI/MiniMax-H3 at 12253298 (144.1 GB) and the shared vLLM-Omni image (14.5 GB)."
+      ],
+      "repo": "https://huggingface.co/MiniMaxAI/MiniMax-H3",
+      "image": "vllm/vllm-omni:v0.34.0",
+      "docker_run": [
+        "--gpus", "all", "--ipc", "host", "--restart", "no", "-p", "127.0.0.1:{{PORT}}:8000",
+        "-v", "{{HOME}}/.cache/huggingface:/root/.cache/huggingface", "-e", "HF_HUB_OFFLINE=1",
+        "-e", "CUDA_VISIBLE_DEVICES=0", "-e", "FLASHINFER_DISABLE_VERSION_CHECK=1",
+        "-e", "VLLM_WORKER_MULTIPROC_METHOD=spawn", "-e", "VLLM_OMNI_VIDEO_SYNC_TIMEOUT=7200",
+        "vllm/vllm-omni:v0.34.0", "vllm", "serve",
+        "/root/.cache/huggingface/hub/models--MiniMaxAI--MiniMax-H3/snapshots/12253298adb81e36757eabebb81d2ba1c0cc70cc/FL2VA",
+        "--omni", "--trust-remote-code", "--host", "0.0.0.0", "--port", "8000",
+        "--served-model-name", "{{SERVED_ID}}", "--api-key", "{{API_KEY}}",
+        "--init-timeout", "3600", "--num-gpus", "1", "--tensor-parallel-size", "1", "--text-encoder-tp-size", "1",
+        "--usp", "1", "--ring", "1", "--vae-patch-parallel-size", "1", "--vae-parallel-mode", "tile", "--vae-use-tiling",
+        "--quantization", "fp8", "--enforce-eager", "--diffusion-attention-backend", "CUDNN_ATTN"
+      ],
+      "health": "/health",
+      "install": {
+        "requires": ["docker"],
+        "size_gb": 159,
+        "time": "1–4 hours: the vLLM-Omni image (14.5 GB) and 144.1 GB of weights",
+        "steps": [
+          { "do": "docker_pull", "image": "vllm/vllm-omni:v0.34.0" },
+          { "do": "hf_snapshot", "repo": "MiniMaxAI/MiniMax-H3", "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc", "include": ["FL2VA/*"] }
+        ]
+      }
+    },
+    "halo-minimax-h3": {
+      "order": 3,
+      "platforms": ["amd-strix-halo"],
+      "family": "minimax-h3",
+      "title": "MiniMax H3",
+      "version_label": "FL2VA · Q4_K_M GGUF",
+      "engine": "stable-diffusion.cpp master-1204-682da3a · Vulkan · Q4_K_M GGUF",
+      "tagline": "MiniMax H3 on Strix Halo: short clips with stereo audio, from text or first and last frames.",
+      "kind": "sdcpp",
+      "tasks": ["text-to-video", "image-to-video"],
+      "served_id": "minimax-h3",
+      "mode": "either",
+      "need_gib": 52,
+      "peak_gib": 50,
+      "gpu_gib": 50,
+      "start_timeout_s": 300,
+      "license": {"name": "MiniMax H3 Community License", "url": "https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE", "commercial": true, "gated": false, "ack": true, "notice": "Not licensed in the USA, the EU, the UK or South Korea without a separate license from MiniMax (https://platform.minimax.io/h3-license). Above US$20M annual revenue you need MiniMax's authorization; commercial products must show \"MiniMax H3\", and anyone distributing it \"Powered by MiniMax H3\"."},
+      "perf": {"seconds": null, "at": "864×480 · 56 frames · with audio", "estimate": true, "source": "not measured: no sd.cpp timings for H3 on Strix Halo yet"},
+      "defaults": {"size": "864x480", "seconds": 2.3, "fps": 24, "frames": 56, "cfg_scale": 1.0},
+      "sizes": ["864x480"],
+      "experimental": false,
+      "tested": false,
+      "notes": [
+        "stable-diffusion.cpp's MiniMax-H3 guide (recipe minimax-h3-fl2va): leejet's Q4_K_M FL2VA transformer, the H3 video and audio VAEs and the 32B Qwen3-VL text encoder at Q4_K_M; CFG 1.0 and --rng cpu, 864×480 and 56 frames, as in its example.",
+        "Q4_K_M because leejet publishes the full transformer only at Q4_K_M (18.8 GB); unsloth's pruned Q8_0 is another model variant the guide's example doesn't use.",
+        "H3 always runs at 24 fps; frame counts round up to the 17k+5 grid and sizes to multiples of 32.",
+        "Memory: 39.9 GiB of weights, all on the GPU, plus about 10 GiB of working memory (estimate).",
+        "The leejet/MiniMax-H3-GGUF and Comfy-Org/MiniMax-H3 revisions were read from the live Hugging Face API on 2026-12-08 (read-only)."
+      ],
+      "repo": "https://huggingface.co/MiniMaxAI/MiniMax-H3",
+      "files": [
+        { "repo": "leejet/MiniMax-H3-GGUF", "revision": "eee1dd2f05b755b28bd1b785925cbfeebfcba9d9", "path": "minimax_h3_fl2va-Q4_K_M.gguf" },
+        { "repo": "Comfy-Org/MiniMax-H3", "revision": "4b53a35191437de05370da548e59aeabe2a5a09a", "path": "vae/minimax_h3_video_vae_fp16.safetensors" },
+        { "repo": "Comfy-Org/MiniMax-H3", "revision": "4b53a35191437de05370da548e59aeabe2a5a09a", "path": "vae/minimax_h3_audio_vae_fp32.safetensors" },
+        { "repo": "leejet/MiniMax-H3-GGUF", "revision": "eee1dd2f05b755b28bd1b785925cbfeebfcba9d9", "path": "qwen3vl_32b_minimax_h3-Q4_K_M.gguf" }
+      ],
+      "args": [
+        "--diffusion-model", "{{FILE:0}}", "--vae", "{{FILE:1}}", "--audio-vae", "{{FILE:2}}", "--llm", "{{FILE:3}}",
+        "--cfg-scale", "1.0", "--rng", "cpu"
+      ],
+      "install": {
+        "requires": ["vulkan", "sdcpp"],
+        "size_gb": 43,
+        "time": "20–50 minutes: 42.8 GB of weights",
+        "steps": [ { "do": "hf_files" } ]
+      }
+    },
+    "halo-hyperflow-h3-flash": {
+      "order": 4,
+      "platforms": ["amd-strix-halo"],
+      "family": "minimax-h3",
+      "title": "HyperFlow H3 Flash 14B",
+      "version_label": "FL2VA · Q8_0 GGUF",
+      "engine": "stable-diffusion.cpp master-1204-682da3a · Vulkan · Q8_0 GGUF",
+      "tagline": "The quick H3: VideoRebirthAI's 14B HyperFlow version samples in 6 steps, with stereo audio, on Strix Halo.",
+      "kind": "sdcpp",
+      "tasks": ["text-to-video", "image-to-video"],
+      "served_id": "hyperflow-h3-flash",
+      "mode": "either",
+      "need_gib": 49,
+      "peak_gib": 47,
+      "gpu_gib": 47,
+      "start_timeout_s": 300,
+      "license": {"name": "MiniMax H3 Community License", "url": "https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE", "commercial": true, "gated": false, "ack": true, "notice": "An H3 derivative under the same license: not licensed in the USA, the EU, the UK or South Korea without a separate license from MiniMax (https://platform.minimax.io/h3-license). Above US$20M annual revenue you need MiniMax's authorization; commercial products must show \"MiniMax H3\", and anyone distributing it \"Powered by MiniMax H3\"."},
+      "perf": {"seconds": null, "at": "864×480 · 56 frames · 6 steps · with audio", "estimate": true, "source": "not measured on Strix Halo; its card gives 92 s on an RTX 5090 and 36 s on an H200 for a 5.2 s clip with 6 steps"},
+      "defaults": {"size": "864x480", "seconds": 2.3, "fps": 24, "frames": 56, "steps": 6, "cfg_scale": 1.0},
+      "sizes": ["864x480"],
+      "experimental": false,
+      "tested": false,
+      "notes": [
+        "stable-diffusion.cpp's MiniMax-H3 guide, HyperFlow H3 Flash section (recipe hyperflow-h3-flash-fl2va): the HyperFlow FL2VA transformer with H3's VAEs and text encoder; Euler, CFG 1 and the 6-step schedule --sigmas hyperflow-h3-flash-6 (it already includes H3's flow shift).",
+        "Shares the text encoder and both VAEs with the MiniMax H3 card: install both and those download once.",
+        "Memory: 36.3 GiB of weights, all on the GPU, plus about 10 GiB of working memory (estimate).",
+        "The VideoRebirthAI/hyperflow-h3-flash, leejet/MiniMax-H3-GGUF and Comfy-Org/MiniMax-H3 revisions were read from the live Hugging Face API on 2026-12-08 (read-only)."
+      ],
+      "repo": "https://huggingface.co/VideoRebirthAI/hyperflow-h3-flash",
+      "files": [
+        { "repo": "VideoRebirthAI/hyperflow-h3-flash", "revision": "6834923e1a9ca4d15a2349a622b6677bea1404cb", "path": "fl2va_gguf/minimax_h3_fl2va_hyperflow_flash_14b-Q8_0.gguf" },
+        { "repo": "Comfy-Org/MiniMax-H3", "revision": "4b53a35191437de05370da548e59aeabe2a5a09a", "path": "vae/minimax_h3_video_vae_fp16.safetensors" },
+        { "repo": "Comfy-Org/MiniMax-H3", "revision": "4b53a35191437de05370da548e59aeabe2a5a09a", "path": "vae/minimax_h3_audio_vae_fp32.safetensors" },
+        { "repo": "leejet/MiniMax-H3-GGUF", "revision": "eee1dd2f05b755b28bd1b785925cbfeebfcba9d9", "path": "qwen3vl_32b_minimax_h3-Q4_K_M.gguf" }
+      ],
+      "args": [
+        "--diffusion-model", "{{FILE:0}}", "--vae", "{{FILE:1}}", "--audio-vae", "{{FILE:2}}", "--llm", "{{FILE:3}}",
+        "--rng", "cpu", "--sampling-method", "euler", "--cfg-scale", "1", "--sigmas", "hyperflow-h3-flash-6"
+      ],
+      "install": {
+        "requires": ["vulkan", "sdcpp"],
+        "size_gb": 39,
+        "time": "15–45 minutes: 39.0 GB of weights",
+        "steps": [ { "do": "hf_files" } ]
+      }
+    },
+    "halo-hunyuanvideo-15": {
+      "order": 5,
+      "platforms": ["amd-strix-halo"],
+      "family": "hunyuanvideo15",
+      "title": "HunyuanVideo 1.5",
+      "version_label": "720p T2V · FP16",
+      "engine": "stable-diffusion.cpp master-1204-682da3a · Vulkan · FP16 safetensors",
+      "tagline": "Tencent's HunyuanVideo 1.5 (HY): 720p video from text on Strix Halo. Not licensed in the EU, the UK or South Korea.",
+      "kind": "sdcpp",
+      "tasks": ["text-to-video"],
+      "served_id": "hunyuanvideo-1.5",
+      "mode": "either",
+      "need_gib": 46,
+      "peak_gib": 44,
+      "gpu_gib": 44,
+      "start_timeout_s": 300,
+      "license": {"name": "Tencent Hunyuan Community License", "url": "https://github.com/Tencent-Hunyuan/HunyuanVideo-1.5/blob/master/LICENSE", "commercial": true, "gated": false, "ack": true, "notice": "Not licensed in the EU, the UK or South Korea: using it or its output there is not allowed. Products with more than 100 million monthly active users need a license from Tencent."},
+      "perf": {"seconds": null, "at": "1280×720 · 33 frames", "estimate": true, "source": "not measured: no sd.cpp timings for HunyuanVideo 1.5 on Strix Halo yet"},
+      "defaults": {"size": "1280x720", "seconds": 1.4, "fps": 24, "frames": 33, "cfg_scale": 6.0},
+      "sizes": ["1280x720"],
+      "experimental": false,
+      "tested": false,
+      "notes": [
+        "stable-diffusion.cpp's HunyuanVideo 1.5 guide (recipe hunyuan-video-15-t2v): Comfy-Org's 720p text-to-video transformer, its VAE, Qwen2.5-VL 7B as the main text encoder and ByT5 Small GlyphXL (--t5xxl) for glyph-aware text (lettering in the picture); CFG 6.0, Euler, tiled VAE decoding, 1280×720 and 33 frames, as in its example.",
+        "FP16, not a Q8_0 GGUF: the guide lists only these safetensors for the transformer. jayn7's Q8_0 GGUF (9.0 GB) exists but isn't in the guide.",
+        "Text-to-video only: image-to-video needs the separate I2V checkpoint.",
+        "Memory: 33.7 GiB of weights, all on the GPU, plus about 10 GiB of working memory (estimate).",
+        "The Comfy-Org/Hunyuan-Video-1.5 revision (the repo was HunyuanVideo_1.5_repackaged) was read from the live Hugging Face API on 2026-12-08 (read-only)."
+      ],
+      "repo": "https://huggingface.co/tencent/HunyuanVideo-1.5",
+      "files": [
+        { "repo": "Comfy-Org/Hunyuan-Video-1.5", "revision": "1405a2b738c29b890cf6d03fc038d8d3e92eeed7", "path": "split_files/diffusion_models/hunyuanvideo1.5_720p_t2v_fp16.safetensors" },
+        { "repo": "Comfy-Org/Hunyuan-Video-1.5", "revision": "1405a2b738c29b890cf6d03fc038d8d3e92eeed7", "path": "split_files/vae/hunyuanvideo15_vae_fp16.safetensors" },
+        { "repo": "Comfy-Org/Hunyuan-Video-1.5", "revision": "1405a2b738c29b890cf6d03fc038d8d3e92eeed7", "path": "split_files/text_encoders/qwen_2.5_vl_7b.safetensors" },
+        { "repo": "Comfy-Org/Hunyuan-Video-1.5", "revision": "1405a2b738c29b890cf6d03fc038d8d3e92eeed7", "path": "split_files/text_encoders/byt5_small_glyphxl_fp16.safetensors" }
+      ],
+      "args": [
+        "--diffusion-model", "{{FILE:0}}", "--vae", "{{FILE:1}}", "--llm", "{{FILE:2}}", "--t5xxl", "{{FILE:3}}",
+        "--cfg-scale", "6.0", "--sampling-method", "euler", "--vae-tiling"
+      ],
+      "install": {
+        "requires": ["vulkan", "sdcpp"],
+        "size_gb": 37,
+        "time": "15–45 minutes: 36.2 GB of weights",
+        "steps": [ { "do": "hf_files" } ]
+      }
+    }
   }
 }
