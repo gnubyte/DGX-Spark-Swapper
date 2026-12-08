@@ -505,5 +505,209 @@ class StopModelsTests(TempDir):
             end(pid)
 
 
+# ──────── the first Windows run's fixes: no OpenClaw step, the PC's own name, the served window, verify; the views ────────
+
+import http.server  # noqa: E402
+import threading  # noqa: E402
+
+import engine as engine_mod  # noqa: E402
+import hardware  # noqa: E402
+import tokens  # noqa: E402
+from engine import Job  # noqa: E402
+
+
+class WindowsRunTests(WindowsEdition):
+    def test_a_switch_has_no_openclaw_step(self):
+        # The Windows edition has no OpenClaw (and Provisioning offers none): a switch neither shows a step for it nor
+        # tells anyone to install it
+        eng = self.make()
+        with mock.patch.object(eng, "preflight"), \
+                mock.patch.object(eng, "install_state", return_value={"installed": True, "detail": ""}), \
+                mock.patch.object(eng, "status", return_value={"active": None, "loading": None, "models": {}}), \
+                mock.patch.object(eng, "model_running", return_value=False), \
+                mock.patch.object(eng, "wait_memory"), mock.patch.object(eng, "start_model"), \
+                mock.patch.object(eng, "verify"), \
+                mock.patch.object(eng, "openclaw_installed", side_effect=AssertionError("asked about OpenClaw")):
+            job = eng.begin_swap("haloqwen4")
+            self.assertTrue(wait_for(lambda: job.finished, 15))
+        self.assertEqual(job.state, "done", job.error)
+        self.assertEqual([s["key"] for s in job.steps], ["prepare", "stop", "memory", "start", "verify"])
+        self.assertNotIn("OpenClaw", "\n".join(m for _, m in job.log))
+        self.assertIsNone(job.note)
+
+    def test_a_pc_is_named_for_what_it_is(self):
+        # a Strix Halo, known by its CPU or its GPU, keeps its name
+        for cpu, adapters in (("AMD RYZEN AI MAX+ 395 w/ Radeon 8060S", []), ("", [BASIC, STRIX])):
+            self.assertEqual(hardware.names("amd-strix-halo", cpu, adapters),
+                             ("Strix Halo (AMD Ryzen AI Max+ 395)", "Strix Halo"))
+        # another PC gets the Strix Halo's models but is called by its AMD GPU, or a Windows PC without one
+        self.assertEqual(hardware.names("amd-strix-halo", "AMD Ryzen 7 5800 8-Core Processor", [BASIC, RX6800]),
+                         ("AMD Radeon RX 6800 XT", "AMD Radeon RX 6800 XT"))
+        self.assertEqual(hardware.names("amd-strix-halo", "Intel(R) Core(TM) i9-13900K", [BASIC]),
+                         ("Windows PC", "Windows PC"))
+        self.assertEqual(hardware.names("amd-strix-halo", "", [{"name": "", "pci": r"PCI\VEN_1002&DEV_73BF"}]),
+                         ("Windows PC", "Windows PC"), "an AMD adapter without a name")
+        with mock.patch.object(winplat, "IS_WINDOWS", False):
+            # Linux and the Spark: the platform's own names, whatever the PC
+            self.assertEqual(hardware.names("nvidia-gb10", "", [RX6800]), ("DGX Spark (NVIDIA GB10)", "DGX Spark"))
+            self.assertEqual(hardware.names("amd-strix-halo", "", [RX6800]),
+                             ("Strix Halo (AMD Ryzen AI Max+ 395)", "Strix Halo"))
+        # a registry that can't be read never stops the start: the platform's names
+        with mock.patch.object(winplat, "display_adapters", side_effect=OSError("no registry")):
+            self.assertEqual(hardware.names("amd-strix-halo"), ("Strix Halo (AMD Ryzen AI Max+ 395)", "Strix Halo"))
+
+    def test_a_pc_that_isnt_a_strix_halo_isnt_called_one(self):
+        with mock.patch.object(winplat, "cpu_name", return_value="AMD Ryzen 7 5800 8-Core Processor"), \
+                mock.patch.object(winplat, "display_adapters", return_value=[BASIC, RX6800]):
+            eng = self.make()
+        self.assertEqual(eng.platform, "amd-strix-halo", "its models are still the Strix Halo's")
+        self.assertIn("not a Strix Halo", eng.platform_evidence)
+        self.assertEqual((eng.platform_label, eng.platform_short), ("AMD Radeon RX 6800 XT", "AMD Radeon RX 6800 XT"))
+        with mock.patch.object(engine_mod, "port_open", return_value=False), \
+                mock.patch.object(engine_mod, "http_json", return_value=None):   # nothing serving (and no waiting)
+            info = eng.connect_info(self.tmp / "no.crt", 8999)
+            self.assertEqual(info["name"], f"AMD Radeon RX 6800 XT ({eng.hostname()})")
+            self.assertEqual(info["platform"], "amd-strix-halo")
+            code = tokens.decode_code(tokens.connection_code(info, "sst_1a2b3c4d_" + "x" * 43, "pat"))
+            self.assertEqual((code["name"], code["platform"]), (info["name"], "amd-strix-halo"))
+            self.assertEqual(eng.status(fresh=True)["platform_label"], "AMD Radeon RX 6800 XT")
+            with mock.patch.object(winplat, "cpu_name", return_value="AMD RYZEN AI MAX+ 395 w/ Radeon 8060S"), \
+                    mock.patch.object(winplat, "display_adapters", return_value=[STRIX]):
+                halo = self.make()
+            self.assertEqual(halo.connect_info(self.tmp / "no.crt", 8999)["name"], f"Strix Halo ({halo.hostname()})")
+
+    def test_the_window_llama_server_serves_is_the_one_reported(self):
+        eng = self.make()
+        sid = eng.models["haloqwen4"]["served_id"]
+        body = json.dumps({"object": "list", "data": [{"id": sid, "object": "model", "owned_by": "llamacpp",
+                                                       "meta": {"n_ctx": 262144, "n_ctx_train": 1048576}}]}).encode()
+
+        class Models(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", eng.api_port), Models)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)          # runs first (cleanups are last in, first out)
+        self.assertEqual(eng.models["haloqwen4"]["context"], 131072, "the card's chosen window")
+        with mock.patch.object(engine_mod, "port_open", return_value=False):     # no gateway, Vision Server, …
+            st = eng.status(fresh=True)
+            self.assertEqual(st["active"], "haloqwen4")
+            self.assertEqual(st["models"]["haloqwen4"]["served_context"], 262144,
+                             "llama.cpp's meta.n_ctx, not n_ctx_train")
+            self.assertEqual(eng.connect_info(self.tmp / "no.crt", 8999)["context"], 262144)
+
+    def test_verify_asks_llama_server_itself_not_an_nginx_front(self):
+        eng = self.make()
+        sid = eng.models["haloqwen4"]["served_id"]
+        urls = []
+
+        def http_json(url, key=None, timeout=4, body=None):
+            urls.append(url)
+            return {"choices": [{"message": {"content": "ready"}}]}
+        for served, line in (({"id": sid, "context": 131072}, f"Model API http://127.0.0.1:{eng.api_port}/v1 → {sid} ✓"),
+                             (None, f"Warning: the model API on 127.0.0.1:{eng.api_port} did not return {sid}.")):
+            job = Job("haloqwen4", None, ["verify"])
+            with mock.patch.object(engine_mod, "http_json", side_effect=http_json), \
+                    mock.patch.object(engine_mod, "port_open", return_value=False), \
+                    mock.patch.object(eng, "served", return_value=served), \
+                    mock.patch.object(eng, "measure", return_value=None):
+                eng.verify("haloqwen4", job)
+            log = "\n".join(m for _, m in job.log)
+            self.assertIn(line, log)
+            self.assertNotIn("nginx", log)
+        self.assertFalse([u for u in urls if "11443" in u or u.startswith("https:")], urls)
+
+    def test_the_bandwidth_is_the_windows_figure(self):
+        with mock.patch.object(winplat, "cpu_name", return_value="AMD RYZEN AI MAX+ 395 w/ Radeon 8060S"), \
+                mock.patch.object(winplat, "display_adapters", return_value=[STRIX]):
+            halo = self.make()
+        bw = halo.bandwidth()
+        self.assertEqual((bw["spec_gbs"], bw["effective_gbs"], bw["source"]), (256, 195, "spec"))
+        self.assertEqual(bw["note"], hardware.WINDOWS_NOTE)
+        with mock.patch.object(winplat, "cpu_name", return_value="AMD Ryzen 7 5800 8-Core Processor"), \
+                mock.patch.object(winplat, "display_adapters", return_value=[BASIC, RX6800]):
+            other = self.make()
+            mine = self.make(bandwidth_gbs=512)
+        self.assertIn("a Strix Halo's figures, not this PC's", other.bandwidth()["note"])
+        bw = mine.bandwidth()
+        self.assertEqual((bw["spec_gbs"], bw["effective_gbs"], bw["source"]), (512, 390.0, "site config"))
+        self.assertNotIn("not this PC's", bw["note"], "the site's figure is this PC's own")
+
+    def test_the_memory_views_on_windows(self):
+        eng = self.make()
+        sid = eng.models["haloqwen4"]["served_id"]
+        gpu = {"adapter": STRIX["name"], "driver": "", "vram_gib": 96.0, "shared_gib": 16.0, "total_gib": 112.0}
+        with mock.patch.object(engine_mod, "meminfo", return_value={"total": 128.0, "available": 70.0, "free": 70.0}), \
+                mock.patch.object(engine_mod, "port_open", return_value=False), \
+                mock.patch.object(eng, "served", return_value={"id": sid, "context": 131072}), \
+                mock.patch.object(eng, "pictures_running", return_value=False), \
+                mock.patch.object(hardware, "amd_gpu_memory", return_value=gpu):
+            st = eng.status(fresh=True)
+        self.assertEqual(st["active"], "haloqwen4")
+        self.assertEqual((st["bandwidth"]["spec_gbs"], st["bandwidth"]["effective_gbs"]), (256, 195))
+        m = st["models"]["haloqwen4"]
+        self.assertEqual((m["memory"]["gate"], m["memory"]["need_gib"]), ("gpu", float(eng.models["haloqwen4"]["gpu_gib"])))
+        use = st["memory_use"]
+        self.assertEqual((use["parts"][0]["kind"], use["parts"][0]["key"], use["parts"][0]["gib"]),
+                         ("chat", "haloqwen4", m["memory"]["need_gib"]))
+        self.assertEqual(use["parts"][-1]["kind"], "other")
+        self.assertEqual((use["total_gib"], use["available_gib"], use["gpu_total_gib"]), (128.0, 70.0, 112.0))
+        self.assertNotIn("gpu_used_gib", use, "Windows doesn't say how much of it is in use")
+        json.dumps(st, allow_nan=False)
+
+
+class WindowsPageNamesTests(unittest.TestCase):
+    """app.py as the Windows edition names the PC as hardware.names() does, and serves the page with fixed types."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp(prefix="swapper-win-names-"))
+        cls.port = free_port()
+        env = {**os.environ, "SWAPPER_EDITION": "windows", "SWAPPER_HOME": str(cls.tmp), "SWAPPER_PORT": str(cls.port)}
+        for k in ("SWAPPER_DEMO", "SWAPPER_CONF", "SWAPPER_STATE", "SWAPPER_BIND", "SWAPPER_PLATFORM",
+                  "SWAPPER_RUNTIME"):
+            env.pop(k, None)
+        cls.proc = subprocess.Popen([sys.executable, str(ROOT / "swapper" / "app.py")], env=env,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        cls.base = f"http://127.0.0.1:{cls.port}"
+
+        def up() -> bool:
+            try:
+                urllib.request.urlopen(cls.base + "/api/session", timeout=1).close()
+                return True
+            except OSError:
+                return False
+        wait_for(up, 30)
+
+    @classmethod
+    def tearDownClass(cls):
+        if cls.proc.poll() is None:
+            cls.proc.terminate()
+            cls.proc.wait(timeout=10)
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def test_the_session_names_the_pc(self):
+        with urllib.request.urlopen(self.base + "/api/session", timeout=15) as r:
+            s = json.loads(r.read())
+        with mock.patch.object(winplat, "IS_WINDOWS", True):
+            want = hardware.names("amd-strix-halo")      # the page reads the same registry
+        self.assertEqual((s["platform"], s["platform_label"], s["platform_short"]), ("amd-strix-halo", *want))
+
+    def test_the_page_files_go_out_with_fixed_types(self):
+        for path, ctype in (("/", "text/html; charset=utf-8"), ("/static/app.js", "text/javascript; charset=utf-8"),
+                            ("/static/app.css", "text/css; charset=utf-8")):
+            with urllib.request.urlopen(self.base + path, timeout=15) as r:
+                self.assertEqual(r.headers["Content-Type"], ctype, path)
+                self.assertEqual(r.headers["X-Content-Type-Options"], "nosniff")
+
+
 if __name__ == "__main__":
     unittest.main()

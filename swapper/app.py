@@ -38,6 +38,11 @@ from updater import Updater  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
+# The page's files go out with these types, not the system's guesses: Windows takes them from the registry, where
+# another program can have set .js to text/plain, and with "nosniff" the browser then refuses the script (a blank page).
+STATIC_TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
+                ".png": "image/png", ".ico": "image/x-icon", ".webmanifest": "application/manifest+json",
+                ".json": "application/json", ".woff2": "font/woff2", ".txt": "text/plain"}
 # The Windows edition (Strix Halo PCs) keeps everything in the user's own %LOCALAPPDATA%\Spark Swapper, installed per
 # user by the MSI with nothing to run as administrator; the Linux one in /etc and /var/lib, as a root service.
 WINDOWS = winplat.IS_WINDOWS
@@ -382,7 +387,8 @@ class Handler(BaseHTTPRequestHandler):
                 "released": self.updater.released,    # the day VERSION came out, "2026-12-08"; None if it isn't a date
                 "edition": "windows" if WINDOWS else "linux",
                 "platform": self.engine.platform,
-                "platform_label": hardware.label(self.engine.platform),
+                "platform_label": self.engine.platform_label,
+                "platform_short": self.engine.platform_short,
                 "hostname": self.engine.hostname(),
             })
         user = self._user()
@@ -848,7 +854,7 @@ class Handler(BaseHTTPRequestHandler):
         if WEB.resolve() not in f.parents or not f.is_file():
             return self._json(404, {"error": "not found"})
         data = f.read_bytes()
-        ctype = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
+        ctype = STATIC_TYPES.get(f.suffix.lower(), "application/octet-stream")
         if ctype.startswith("text/") or ctype.endswith("javascript"):
             ctype += "; charset=utf-8"
         self._headers(200, ctype, len(data))
@@ -994,7 +1000,7 @@ def main():
     CONF_DIR.mkdir(parents=True, exist_ok=True)
     httpd, eng = _make_httpd()
     scheme = "http" if PLAIN_HTTP else "https"
-    print(f"Spark Swapper {VERSION} listening on {scheme}://{BIND}:{PORT}  ({hardware.label(eng.platform)}: "
+    print(f"Spark Swapper {VERSION} listening on {scheme}://{BIND}:{PORT}  ({eng.platform_label}: "
           f"{eng.platform_evidence}; config {eng.config_path}, demo={DEMO})", flush=True)
     try:
         httpd.serve_forever()
@@ -1063,7 +1069,7 @@ def main_windows() -> int:
         traceback.print_exc()
         winplat.message_box(f"Spark Swapper couldn't start:\n\n{e}\n\nDetails are in {log}")
         return 1
-    print(f"Spark Swapper {VERSION} (Windows edition) on {page_url()}  ({hardware.label(eng.platform)}: "
+    print(f"Spark Swapper {VERSION} (Windows edition) on {page_url()}  ({eng.platform_label}: "
           f"{eng.platform_evidence}; config {eng.config_path})", flush=True)
     if show:
         threading.Timer(0.3, _open_page).start()

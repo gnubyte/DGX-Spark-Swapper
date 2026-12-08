@@ -38,6 +38,7 @@ from pathlib import Path
 import config as config_mod
 import fetch
 import hardware
+import memplan
 import procs as procs_mod
 import winplat
 
@@ -217,6 +218,9 @@ STEP_LABELS = {
 #   "arg_slots": {slot: [arguments]} — what each "{{ARGS:slot}}" in its docker_run (or llama.cpp args) stands for by
 #       default; a chosen build ("arg_slots" in its fields), window ("args") or switch ("on_args"/"off_args") puts its
 #       own arguments in a slot instead.
+#   "memory" and "speed_model" (the memory and speed views: memplan.py) — a build's fields, a window and a switch that
+#       is on may each carry their own, which go over the card's key by key (a build changes its weights, not its KV
+#       cache), not whole like the other fields.
 # The choices are kept in the state dir ("builds", "contexts" and "switches" in state.json) — the site config isn't
 # touched — and put into a copy of the card whenever the config is loaded (Engine._with_choices).
 
@@ -313,8 +317,12 @@ class Engine:
         if DEMO:
             self.platform = os.environ.get("SWAPPER_DEMO_PLATFORM", hardware.NVIDIA_GB10)
             self.platform_evidence = "demo"
+            self.platform_label, self.platform_short = hardware.label(self.platform), hardware.short(self.platform)
         else:
             self.platform, self.platform_evidence = hardware.detect(sh, site.get("platform"))
+            # What the page, the log and connection codes call this box. The Windows edition's platform is the Strix
+            # Halo catalog whatever the PC, so another PC is called what it is (its GPU).
+            self.platform_label, self.platform_short = hardware.names(self.platform)
         self.cfg = self._merged(self.load_custom())
         self.job: Job | None = None
         self._swap_lock = threading.Lock()
@@ -458,6 +466,13 @@ class Engine:
             if isinstance(d, dict) else {}
 
     @staticmethod
+    def _layered(m: dict, over: dict) -> dict:
+        """`over`'s "memory" and "speed_model" laid over card `m`'s key by key, to update the card with: a build,
+        window or switch changes a few of those numbers (its weights, its KV cache, its drafter), not all of them."""
+        return {obj: {**(m[obj] if isinstance(m.get(obj), dict) else {}), **copy.deepcopy(over[obj])}
+                for obj in ("memory", "speed_model") if isinstance(over.get(obj), dict)}
+
+    @staticmethod
     def fill_slots(args: list, slots: dict) -> list:
         """A command line with each "{{ARGS:slot}}" element replaced by that slot's arguments (none when the slot is
         empty). The card's "arg_slots" give each slot's default; the chosen build, window and switches fill theirs in."""
@@ -483,6 +498,7 @@ class Engine:
                 fields = copy.deepcopy(builds[name]["fields"])
                 env.update({k: str(v) for k, v in (fields.pop("env", None) or {}).items()})
                 slots.update(self._slot_lists(fields.pop("arg_slots", None)))
+                fields.update(self._layered(m, fields))
                 m.update({k: v for k, v in fields.items()
                           if k not in ("contexts", "switches", "variants", "key", "own_build")})
             m["build"] = name
@@ -494,8 +510,10 @@ class Engine:
                     fields = copy.deepcopy(variant["fields"])
                     env.update({k: str(v) for k, v in (fields.pop("env", None) or {}).items()})
                     slots.update(self._slot_lists(fields.pop("arg_slots", None)))
+                    fields.update(self._layered(m, fields))
                     m.update({k: v for k, v in fields.items() if k not in ("contexts", "switches", "variants", "key")})
                 m["variant"] = profile.get("variant") if variant else None
+                m.update(self._layered(m, profile))       # the window's KV cache, say
                 drop = {k for c in contexts for k in (c.get("env") or {})}
                 env = {**{k: v for k, v in env.items() if k not in drop}, **(profile.get("env") or {})}
                 slots.update(self._slot_lists(profile.get("args")))
@@ -525,6 +543,8 @@ class Engine:
             for s in switches:
                 env.update({k: str(v) for k, v in (s.get("on" if on[s["name"]] else "off") or {}).items()})
                 slots.update(self._slot_lists(s.get("on_args" if on[s["name"]] else "off_args")))
+                if on[s["name"]]:
+                    m.update(self._layered(m, s))         # a drafter's memory and speed-up count only while it's on
             m["switches_on"] = on
             if isinstance(m.get("openclaw_model_name"), str):
                 m["openclaw_model_name"] += "".join(s["name_suffix"] for s in switches
@@ -949,9 +969,15 @@ class Engine:
         if not d or not d.get("data"):
             return None
         m = d["data"][0]
-        # vLLM and SGLang report the window they serve; llama.cpp only the model's
-        # training length, which says nothing about --ctx-size, so it is left out.
-        return {"id": m.get("id"), "context": m.get("max_model_len")}
+        # The window the server was started with: vLLM and SGLang report it as max_model_len, llama.cpp as meta.n_ctx
+        # (its --ctx-size). meta.n_ctx_train beside it is only the model's training length, and meta is null while
+        # llama.cpp loads the model.
+        ctx = m.get("max_model_len")
+        if ctx is None:
+            meta = m.get("meta") if isinstance(m.get("meta"), dict) else {}
+            n_ctx = meta.get("n_ctx")
+            ctx = n_ctx if isinstance(n_ctx, int) and not isinstance(n_ctx, bool) and n_ctx > 0 else None
+        return {"id": m.get("id"), "context": ctx}
 
     @staticmethod
     def serves(m: dict, served: dict | None) -> bool:
@@ -1090,6 +1116,7 @@ class Engine:
                       measured: dict) -> dict:
         inst = self.install_state(key)
         install = m.get("install") or {}
+        mine = self.measured_for(measured, key, m.get("build"))
         return {
             "key": key, "title": m["title"], "tagline": m.get("tagline", ""),
             "engine": m.get("engine", ""), "context": m["context"],
@@ -1107,7 +1134,7 @@ class Engine:
             # a recipe kept as a git checkout: installing again pulls the newest version and prepares it
             "updatable": any(s.get("do") == "git" for s in install.get("steps", [])),
             "perf": m.get("perf"),
-            "measured": measured.get(key),
+            "measured": mine,
             "recommended": bool(m.get("recommended")),
             "superseded_by": m.get("superseded_by"),
             "eta": m.get("eta"),
@@ -1129,7 +1156,87 @@ class Engine:
             "switches": [self._switch_summary(m, s) for s in self.switches_of(m)] or None,
             # what it takes as input besides text ("images", "video", "PDFs"); None: images and video if "vision"
             "inputs": list(m["inputs"]) if isinstance(m.get("inputs"), list) else None,
+            # the memory and speed views, at the build, window and switches chosen now (estimates)
+            **self._plans(m, mine),
         }
+
+    def bandwidth(self) -> dict | None:
+        """This box's memory bandwidth figures (hardware.bandwidth, or the site config's "bandwidth_gbs"). On the
+        Windows edition on a PC that isn't a Strix Halo they are still a Strix Halo's, and say so."""
+        bw = hardware.bandwidth(self.platform, self.cfg.get("bandwidth_gbs"))
+        not_strix = self.windows_edition and self.platform_short != hardware.short(self.platform)
+        if bw and not_strix and bw["source"] == "spec":
+            bw["note"] = f"{bw.get('note') or hardware.WINDOWS_NOTE}. These are a Strix Halo's figures, not this PC's."
+        return bw
+
+    def _plans(self, m: dict, measured: dict | None) -> dict:
+        """{"memory": memplan.memory_plan, "speed": memplan.speed_plan} for card `m` at its window, for the page. A plan
+        that can't be made is None: they are estimates, never a reason for the status poll to fail."""
+        out = {"memory": None, "speed": None}
+        try:
+            out["memory"] = memplan.memory_plan(m, self.platform, m.get("context"))
+        except Exception:  # noqa: BLE001 — see above
+            pass
+        try:
+            out["speed"] = memplan.speed_plan(m, self.platform, m.get("context"), measured, bandwidth=self.bandwidth())
+        except Exception:  # noqa: BLE001
+            pass
+        return out
+
+    def memory_use(self, st: dict) -> dict:
+        """What holds the box's memory now, for the memory bar: {"total_gib", "available_gib", "parts": [{"kind":
+        chat|voice|pictures|image|video|other, "key", "label", "gib", "estimate": True}]}, plus "gpu_total_gib" and
+        "gpu_used_gib" on a Strix Halo where known. Each tenant counts what it needs: the chat model serving or
+        loading (its start gate, memplan), the voice NIM, pictures while ComfyUI runs, and the image and video
+        servers. "other" is the rest of what is in use. `st` is the status being made (its models and memory). A part
+        that can't be worked out is left out."""
+        mem = st.get("memory") or {}
+        total, available = memplan.num(mem.get("total")), memplan.num(mem.get("available"))
+        parts: list[dict] = []
+
+        def add(kind: str, key, label, gib):
+            gib = memplan.num(gib)
+            if gib:
+                parts.append({"kind": kind, "key": key, "label": str(label), "gib": round(gib, 1), "estimate": True})
+        key = st.get("active") or st.get("loading")
+        chat = (st.get("models") or {}).get(key) if key else None
+        if chat:
+            add("chat", key, chat.get("title") or key, (chat.get("memory") or {}).get("need_gib"))
+        try:
+            voices = self.voice.entries
+            if any(isinstance(e, dict) and e.get("kind") == "nim" for e in voices.values()):
+                for v in self.voice.for_vision().values():
+                    e = voices.get(v.get("key")) if v.get("key") else None
+                    # a NIM holds its memory from the moment its container runs, ready or still loading
+                    if isinstance(e, dict) and e.get("kind") == "nim" and v.get("state") in ("ready", "starting"):
+                        add("voice", v["key"], v.get("title") or v["key"], e.get("need_gib", 18))
+        except Exception:  # noqa: BLE001 — the memory bar never breaks the status poll
+            pass
+        try:
+            if self.pictures_running():
+                add("pictures", "pictures", "Pictures (Qwen-Image)", PICTURES_NEED_GIB)
+        except Exception:  # noqa: BLE001
+            pass
+        for attr, kind in (("images", "image"), ("videos", "video")):
+            try:
+                media = getattr(self, attr, None)
+                for p in (media.memory_parts() if callable(getattr(media, "memory_parts", None)) else None) or []:
+                    if isinstance(p, dict):
+                        add(p["kind"] if p.get("kind") in ("image", "video") else kind, p.get("key"),
+                            p.get("label") or p.get("key") or kind, p.get("gib"))
+            except Exception:  # noqa: BLE001
+                pass
+        if total is not None and available is not None:
+            other = max(0.0, total - available - sum(p["gib"] for p in parts))
+            parts.append({"kind": "other", "key": "other", "label": "Everything else", "gib": round(other, 1),
+                          "estimate": True})
+        out = {"total_gib": total, "available_gib": available, "parts": parts}
+        gpu = st.get("gpu")
+        if isinstance(gpu, dict):
+            for k, field in (("total_gib", "gpu_total_gib"), ("used_gib", "gpu_used_gib")):
+                if memplan.num(gpu.get(k)) is not None:
+                    out[field] = gpu[k]
+        return out
 
     def _context_summary(self, key: str, m: dict, c: dict, installed: bool) -> dict:
         """One window of a card for the page; a window that runs another build says which, and whether it's installed."""
@@ -1230,12 +1337,18 @@ class Engine:
             "measuring": self.measuring,
             "version": self.version,
             "platform": self.platform,
-            "platform_label": hardware.label(self.platform),
+            "platform_label": self.platform_label,
             "hostname": self.hostname(),
             "disk": self.disk_summary(),
         }
         if self.platform == hardware.AMD_STRIX_HALO:
             out["gpu"] = {"vram_gib": 0.5, "gtt_gib": 108.0, "total_gib": 108.5} if DEMO else hardware.amd_gpu_memory()
+        # the memory and bandwidth views: what bounds the decode speed, and what holds the memory now (estimates)
+        out["bandwidth"] = self.bandwidth()
+        try:
+            out["memory_use"] = self.memory_use(out)
+        except Exception:  # noqa: BLE001 — the memory bar never breaks the status poll
+            out["memory_use"] = None
         self._status_cache = (now, out)
         return out
 
@@ -1858,11 +1971,17 @@ class Engine:
     def verify(self, key: str, job: Job):
         m = self.models[key]
         ng = self.cfg.get("nginx_port", 11443)
-        d = http_json(f"https://127.0.0.1:{ng}/v1/models", self.key, timeout=8)
-        if d and d.get("data") and self.serves(m, {"id": d["data"][0].get("id")}):
-            job.say(f"nginx https://…:{ng}/v1 → {d['data'][0].get('id')} ✓")
+        if self.windows_edition:
+            # no nginx front: apps use llama-server itself, on 127.0.0.1
+            ok = self.serves(m, self.served())
+            job.say(f"Model API http://127.0.0.1:{self.api_port}/v1 → {m['served_id']} ✓" if ok else
+                    f"Warning: the model API on 127.0.0.1:{self.api_port} did not return {m['served_id']}.")
         else:
-            job.say(f"Warning: nginx on :{ng} did not return {m['served_id']} (got {d}).")
+            d = http_json(f"https://127.0.0.1:{ng}/v1/models", self.key, timeout=8)
+            if d and d.get("data") and self.serves(m, {"id": d["data"][0].get("id")}):
+                job.say(f"nginx https://…:{ng}/v1 → {d['data'][0].get('id')} ✓")
+            else:
+                job.say(f"Warning: nginx on :{ng} did not return {m['served_id']} (got {d}).")
         front = self.front_state()
         if front["up"] and not front["enforces_key"] and m["kind"] in ("recipe-script",):
             job.say(f"Note: this model's server has no API key of its own, and the HTTPS front on :{ng} "
@@ -1896,11 +2015,35 @@ class Engine:
             self._save_measured(key, result)
 
     def _save_measured(self, key: str, result: dict):
+        # Kept per build as well ("builds": name → figure), because a figure measured with one quantization says
+        # nothing about another. The card's own fields stay the newest figure, as before.
+        build = (self.models.get(key) or {}).get("build")
+
         def put(cur):
             cur = dict(cur or {})
-            cur[key] = {"decode": result["decode"], "ttft": result.get("ttft"), "at": time.time()}
+            rec = {"decode": result["decode"], "ttft": result.get("ttft"), "at": time.time()}
+            if isinstance(build, str) and build:
+                old = cur.get(key) if isinstance(cur.get(key), dict) else {}
+                builds = old.get("builds") if isinstance(old.get("builds"), dict) else {}
+                rec = {**rec, "build": build, "builds": {**builds, build: rec}}
+            cur[key] = rec
             return cur
         self.update_state("measured", put)
+
+    @staticmethod
+    def measured_for(measured: dict, key: str, build: str | None) -> dict | None:
+        """The speed measured here for card `key` as build `build`, out of the state's "measured": that build's own
+        figure, or one saved before figures were kept per build. Never another build's: a UD-Q8 figure isn't shown
+        once the card runs UD-Q4."""
+        rec = measured.get(key) if isinstance(measured, dict) else None
+        if not isinstance(rec, dict):
+            return None
+        per = rec.get("builds") if isinstance(rec.get("builds"), dict) else {}
+        if build and isinstance(per.get(build), dict):
+            return {**per[build], "build": build}
+        if build and rec.get("build") and rec["build"] != build:
+            return None
+        return {k: v for k, v in rec.items() if k != "builds"}
 
     # ── measure again: the speed check on the model that is serving, without a switch ──
     def begin_measure(self, by: str = "the page") -> str:
@@ -1987,7 +2130,8 @@ class Engine:
         try:
             st = self.status(fresh=True)
             source = st["active"] or st["loading"]
-            steps = ["prepare", "stop", "memory", "start", "verify", "openclaw"]
+            # no OpenClaw in the Windows edition, so no step for it (Vision Server finds the serving model by itself)
+            steps = ["prepare", "stop", "memory", "start", "verify"] + ([] if self.windows_edition else ["openclaw"])
             job = Job(target, source, steps)
             self.job = job
             threading.Thread(target=self._run_swap, args=(job,), daemon=True).start()
@@ -2058,28 +2202,30 @@ class Engine:
             self.verify(target, job)
             job.step(cur, "done")
 
-            cur = "openclaw"; job.step(cur, "running")
             oc_note = None
-            if not self.openclaw_installed():
-                job.say("OpenClaw isn't installed on this box — skipping. (Install it on the Provisioning tab.)")
-                job.step(cur, "skipped")
-            elif not self.openclaw_in_use():
-                job.say("OpenClaw is switched off on this box (its gateway is disabled) — not repointing it. "
-                        "Vision Server follows the new model by itself.")
-                job.step(cur, "skipped")
-            elif self.openclaw_primary() == self.openclaw_ref(target) and already:
-                job.say("OpenClaw already points here.")
-                job.step(cur, "skipped")
-            else:
-                try:
-                    self.openclaw_point_to(target, job)
-                    job.step(cur, "done")
-                    oc_note = "Existing OpenClaw chats may still remember the old model — start a new chat if one errors."
-                except SwapFailed as e:
-                    # The model is serving; only OpenClaw is behind. Don't throw the switch away.
-                    job.say(f"⚠ {e}")
-                    job.step(cur, "failed", str(e))
-                    oc_note = f"The model is serving, but OpenClaw wasn't repointed: {e}"
+            if not self.windows_edition:    # the Windows edition has no OpenClaw (and no step for it: begin_swap)
+                cur = "openclaw"; job.step(cur, "running")
+                if not self.openclaw_installed():
+                    job.say("OpenClaw isn't installed on this box — skipping. (Install it on the Provisioning tab.)")
+                    job.step(cur, "skipped")
+                elif not self.openclaw_in_use():
+                    job.say("OpenClaw is switched off on this box (its gateway is disabled) — not repointing it. "
+                            "Vision Server follows the new model by itself.")
+                    job.step(cur, "skipped")
+                elif self.openclaw_primary() == self.openclaw_ref(target) and already:
+                    job.say("OpenClaw already points here.")
+                    job.step(cur, "skipped")
+                else:
+                    try:
+                        self.openclaw_point_to(target, job)
+                        job.step(cur, "done")
+                        oc_note = ("Existing OpenClaw chats may still remember the old model — start a new chat if "
+                                   "one errors.")
+                    except SwapFailed as e:
+                        # The model is serving; only OpenClaw is behind. Don't throw the switch away.
+                        job.say(f"⚠ {e}")
+                        job.step(cur, "failed", str(e))
+                        oc_note = f"The model is serving, but OpenClaw wasn't repointed: {e}"
             self.save_state(desired=target, last_swap={"to": target, "from": source, "at": time.time(), "ok": True})
             self.activity(f"Switched to {self.models[target]['title']}" + (f" (from {self.models[source]['title']})"
                                                                            if source in self.models else ""))
@@ -2563,7 +2709,7 @@ class Engine:
         ng = self.cfg.get("nginx_port", 11443)
         st = self.status()
         active = st["models"].get(st["active"] or "") or {}
-        kind = hardware.short(self.platform)
+        kind = self.platform_short
         if self.windows_edition:
             # this PC only, over plain HTTP: the page and llama-server listen on 127.0.0.1
             swapper_url, api_base = f"http://127.0.0.1:{port}", f"http://127.0.0.1:{self.api_port}/v1"

@@ -23,6 +23,17 @@ LABELS = {
 
 SHORT = {NVIDIA_GB10: "DGX Spark", AMD_STRIX_HALO: "Strix Halo"}
 
+# Memory bandwidth in GB/s (GB = 10^9 bytes). It bounds how fast a model decodes, because each token reads the weights
+# it uses, and its KV cache, once. "spec_gbs" is the bus's peak; "effective_gbs" is what a dense decode reaches on
+# Linux in practice (measured: GB10 215–231, Strix Halo 200–217).
+BANDWIDTH = {
+    NVIDIA_GB10: {"spec_gbs": 273, "effective_gbs": 220, "bus": "LPDDR5x · 256-bit · 8533 MT/s"},
+    AMD_STRIX_HALO: {"spec_gbs": 256, "effective_gbs": 210, "bus": "LPDDR5X · 256-bit · 8000 MT/s"},
+}
+# The Windows edition: the same Strix Halo decodes a little slower under Windows than under Linux
+WINDOWS_EFFECTIVE_GBS = 195
+WINDOWS_NOTE = "Windows decodes about 7–9% slower than Linux on the same box (HWBusters, Oct 2026)"
+
 # Strix Halo's integrated GPU: gfx1151 (KFD reports 110501), PCI device 0x1586.
 _STRIX_GFX = "110501"
 _STRIX_PCI = {"0x1586"}
@@ -87,6 +98,40 @@ def detect(sh, forced: str | None = None) -> tuple[str, str]:
     return NVIDIA_GB10, "no GPU detected — assuming a DGX Spark"
 
 
+def names(platform: str, cpu: str | None = None, adapters: list[dict] | None = None) -> tuple[str, str]:
+    """(label, short name): what the page, the log and connection codes call this box. Its platform's names, except
+    on the Windows edition: that offers the Strix Halo's models whatever the PC (the platform stays amd-strix-halo,
+    which picks the catalog), so a PC that isn't a Strix Halo is called by its AMD GPU ("AMD Radeon RX 6800 XT"), or
+    "Windows PC" when it has none. `cpu` and `adapters` stand in for the registry's answers (tests)."""
+    if not (winplat.IS_WINDOWS and platform == AMD_STRIX_HALO):
+        return label(platform), short(platform)
+    try:
+        adapters = winplat.display_adapters() if adapters is None else adapters
+        if winplat.is_strix_halo(cpu, adapters)[0]:
+            return label(platform), short(platform)
+        gpu = winplat.amd_adapter(adapters)
+    except (OSError, KeyError, TypeError, AttributeError):   # like detect(): never stop the start over a name
+        return label(platform), short(platform)
+    name = gpu["name"] if gpu and gpu.get("name") else "Windows PC"
+    return name, name
+
+
+def bandwidth(platform: str, override=None) -> dict | None:
+    """The memory bandwidth figures for `platform` (BANDWIDTH; the Windows edition's effective figure is its own), or
+    None for a platform without any. `override` is the site config's "bandwidth_gbs": the peak known for this box,
+    which replaces the spec's (the effective figure scales with it)."""
+    base = BANDWIDTH.get(platform)
+    if not base:
+        return None
+    out = {**base, "source": "spec"}
+    if winplat.IS_WINDOWS and platform == AMD_STRIX_HALO:
+        out.update(effective_gbs=WINDOWS_EFFECTIVE_GBS, note=WINDOWS_NOTE)
+    if isinstance(override, (int, float)) and not isinstance(override, bool) and 0 < override < 100_000:
+        out.update(spec_gbs=override, effective_gbs=round(out["effective_gbs"] * override / base["spec_gbs"], 1),
+                   source="site config")
+    return out
+
+
 def amd_gpu_memory() -> dict | None:
     """How much memory the AMD GPU may use: the carved-out VRAM plus GTT (system
     memory the GPU can map). On a Strix Halo GTT is the part that matters; the
@@ -105,8 +150,13 @@ def amd_gpu_memory() -> dict | None:
             continue
         if not (vram or gtt):
             continue
-        return {"card": card.name, "vram_gib": round(vram / 2**30, 1), "gtt_gib": round(gtt / 2**30, 1),
-                "total_gib": round((vram + gtt) / 2**30, 1)}
+        out = {"card": card.name, "vram_gib": round(vram / 2**30, 1), "gtt_gib": round(gtt / 2**30, 1),
+               "total_gib": round((vram + gtt) / 2**30, 1)}
+        # how much of it is in use now (the memory view), when the driver says
+        used = [_read(dev / "mem_info_vram_used"), _read(dev / "mem_info_gtt_used")]
+        if all(u.isdigit() for u in used):
+            out["used_gib"] = round(sum(int(u) for u in used) / 2**30, 1)
+        return out
     return None
 
 

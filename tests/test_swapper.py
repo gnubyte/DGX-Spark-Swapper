@@ -1800,3 +1800,643 @@ class SiteModelPlaceholderTests(unittest.TestCase):
             self.assertEqual(merged["models"]["flash-copy"]["dir"], "/home/pat/Qwen3.8-Flash-Next-Single-DGX-Spark")
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+
+
+# ───────────── the Windows run's fixes, seen from Linux; the memory and bandwidth views ─────────────
+
+import ast  # noqa: E402
+import contextlib  # noqa: E402
+from unittest import mock  # noqa: E402
+
+import engine as engine_mod  # noqa: E402
+import memplan  # noqa: E402
+import winplat  # noqa: E402
+
+
+def memcard(**extra) -> dict:
+    """A llama.cpp card with every number the memory and speed views read: two builds, three windows (the longest
+    with its own KV cache type) and a drafts switch that brings a drafter."""
+    card = {
+        "title": "Memory test", "platforms": ["amd-strix-halo", "nvidia-gb10"], "kind": "llamacpp",
+        "served_id": "memtest", "unit": "swapper-llama-memtest", "context": 131072, "openclaw_provider": "memtest",
+        "files": [], "perf": {"decode": 50, "estimate": True}, "gpu_gib": 36, "min_free_gib": 50,
+        "memory": {"weights_gib": 25.16, "mmproj_gib": 0.84, "kv_bytes_per_token": 20480, "kv_dtype": "f16",
+                   "state_mib": 60, "source": "fixture"},
+        "speed_model": {"read_gb_per_token": 2.3, "efficiency": 0.55},
+        "own_build": {"name": "q5", "label": "UD-Q5_K_M", "size_gb": 42}, "builds_label": "Quantization",
+        "variants": {"q8": {"label": "UD-Q8_K_XL", "choosable": True, "size_gb": 62,
+                            "fields": {"gpu_gib": 49, "min_free_gib": 66, "memory": {"weights_gib": 37.75},
+                                       "speed_model": {"read_gb_per_token": 3.45}}}},
+        "contexts": [{"tokens": 131072, "label": "128K"},
+                     {"tokens": 262144, "label": "256K", "add_gpu_gib": 3, "add_free_gib": 3},
+                     {"tokens": 1048576, "label": "1M", "add_gpu_gib": 19, "add_free_gib": 19,
+                      "memory": {"kv_dtype": "q8_0", "kv_bytes_per_token": 10880}}],
+        "switches": [{"name": "mtp", "label": "MTP drafts", "default": False, "on": {}, "off": {},
+                      "memory": {"draft_gib": 1.6},
+                      "speed_model": {"drafts": {"label": "MTP drafts", "chat": 1.3, "code": 1.4}}}],
+    }
+    card.update(extra)
+    return card
+
+
+def memcatalog(**voices) -> dict:
+    """memcard, and a card with none of those numbers (as every card had before)."""
+    plain = {"title": "Plain test", "platforms": ["amd-strix-halo", "nvidia-gb10"], "kind": "docker",
+             "served_id": "plaintest", "container": "plaintest", "context": 32768, "openclaw_provider": "plaintest",
+             "perf": {}, "min_free_gib": 20}
+    return {"models": {"memtest": memcard(), "plaintest": plain}, "voices": voices}
+
+
+class LinuxEdition(TempDir):
+    """The Linux edition, whatever system runs the test (on Windows the Windows edition is the default)."""
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(setattr, winplat, "IS_WINDOWS", winplat.IS_WINDOWS)
+        winplat.IS_WINDOWS = False
+
+    def make(self, platform="amd-strix-halo", catalog: dict | None = None, **site_extra) -> Engine:
+        os.environ["SWAPPER_PLATFORM"] = platform
+        self.addCleanup(os.environ.pop, "SWAPPER_PLATFORM", None)
+        cfg = self.tmp / "models.json"
+        cfg.write_text(json.dumps(site(**site_extra)))
+        path = ROOT / "swapper" / "catalog.json"
+        if catalog is not None:
+            path = self.tmp / "catalog.json"
+            path.write_text(json.dumps(catalog))
+        return Engine(cfg, self.tmp / "state", catalog_path=path, conf_dir=self.tmp)
+
+    @staticmethod
+    def quiet(eng: Engine, served=None, mem=None, units=()) -> contextlib.ExitStack:
+        """status() with no docker, systemd, nginx or model server to ask: `served` is what the model API answers,
+        `mem` the memory, `units` the llama.cpp units running."""
+        stack = contextlib.ExitStack()
+        stack.enter_context(mock.patch.object(engine_mod, "sh", return_value=(1, "")))
+        stack.enter_context(mock.patch.object(engine_mod, "port_open", return_value=False))
+        stack.enter_context(mock.patch.object(engine_mod, "meminfo", return_value=mem or
+                                              {"total": 121.0, "available": 60.0, "free": 5.0}))
+        stack.enter_context(mock.patch.object(eng, "served", return_value=served))
+        stack.enter_context(mock.patch.object(eng, "active_units", return_value=set(units)))
+        stack.enter_context(mock.patch.object(hardware, "amd_gpu_memory", return_value=None))
+        stack.enter_context(mock.patch.object(eng, "pictures_running", return_value=False))
+        builtin = {"key": None, "kind": "builtin", "ready": True, "state": "ready"}
+        stack.enter_context(mock.patch.object(eng.voice, "for_vision", return_value={"speak": builtin,
+                                                                                       "hear": builtin}))
+        return stack
+
+
+class WindowsFixesOffWindowsTests(LinuxEdition):
+    """The Windows edition's fixes leave Linux and the Spark as they were."""
+
+    def test_a_switch_on_linux_keeps_its_openclaw_step(self):
+        eng = self.make(openclaw=dict(site()["openclaw"], bin=str(self.tmp / "no-openclaw")))
+        with mock.patch.object(eng, "preflight"), \
+                mock.patch.object(eng, "install_state", return_value={"installed": True, "detail": ""}), \
+                mock.patch.object(eng, "status", return_value={"active": None, "loading": None, "models": {}}), \
+                mock.patch.object(eng, "model_running", return_value=False), \
+                mock.patch.object(eng, "running_containers", return_value=set()), \
+                mock.patch.object(eng, "active_units", return_value=set()), \
+                mock.patch.object(eng, "wait_memory"), mock.patch.object(eng, "start_model"), \
+                mock.patch.object(eng, "verify"):
+            job = eng.begin_swap("halo27b")
+            for _ in range(250):
+                if job.finished:
+                    break
+                time.sleep(0.02)
+        self.assertEqual(job.state, "done", job.error)
+        self.assertEqual([s["key"] for s in job.steps], ["prepare", "stop", "memory", "start", "verify", "openclaw"])
+        self.assertEqual((job.steps[-1]["key"], job.steps[-1]["state"]), ("openclaw", "skipped"))
+        self.assertIn("OpenClaw isn't installed on this box", "\n".join(m for _, m in job.log))
+
+    def test_the_served_window_comes_from_vllm_sglang_or_llama_cpp(self):
+        eng = self.make()
+        answers = [
+            ({"data": [{"id": "qwen", "object": "model", "max_model_len": 262144}]}, 262144),       # vLLM, SGLang
+            ({"object": "list", "data": [{"id": "qwen3-0.6b", "object": "model", "owned_by": "llamacpp",
+                                          "meta": {"n_ctx": 16384, "n_ctx_train": 40960}}]}, 16384),  # llama.cpp
+            ({"data": [{"id": "qwen3-0.6b", "meta": None}]}, None),            # llama.cpp while it loads
+            ({"data": [{"id": "x", "meta": {"n_ctx_train": 40960}}]}, None),  # never the training length
+            ({"data": [{"id": "x", "meta": {"n_ctx": True}}]}, None),
+            ({"data": [{"id": "x", "meta": {"n_ctx": 0}}]}, None),
+            ({"data": [{"id": "x", "meta": "16384"}]}, None),
+            ({"data": [{"id": "x"}]}, None),                                   # an engine that doesn't say
+        ]
+        for answer, ctx in answers:
+            with mock.patch.object(engine_mod, "http_json", return_value=answer):
+                self.assertEqual(eng.served(), {"id": answer["data"][0]["id"], "context": ctx}, answer)
+        for answer in (None, {}, {"data": []}):
+            with mock.patch.object(engine_mod, "http_json", return_value=answer):
+                self.assertIsNone(eng.served())
+
+    def test_vllm_sglang_and_tabbyapi_answers_read_as_before(self):
+        def before(answer):    # served() before llama.cpp's window was read
+            if not answer or not answer.get("data"):
+                return None
+            m = answer["data"][0]
+            return {"id": m.get("id"), "context": m.get("max_model_len")}
+        eng = self.make(platform="nvidia-gb10")
+        answers = [
+            {"object": "list", "data": [{"id": "laguna-s-2.1", "object": "model", "created": 1, "owned_by": "vllm",
+                                         "root": "poolside/Laguna-S-2.1-NVFP4", "parent": None,
+                                         "max_model_len": 262144, "permission": []}]},              # vLLM
+            {"object": "list", "data": [{"id": "qwen3.8-27b-sglang", "object": "model", "owned_by": "sglang",
+                                         "root": "qwen3.8-27b-sglang", "max_model_len": 1000000}]},  # SGLang
+            {"object": "list", "data": [{"id": "ornith-1.5-122b", "object": "model", "owned_by": "tabbyAPI",
+                                         "created": 1}]},                                            # TabbyAPI
+            {"data": [{"id": "odd", "max_model_len": 0}]},
+            {"data": [{"id": "both", "max_model_len": 131072, "meta": {"n_ctx": 4096}}]},
+        ]
+        for answer in answers:
+            with mock.patch.object(engine_mod, "http_json", return_value=answer):
+                self.assertEqual(eng.served(), before(answer), answer)
+
+    def test_off_the_windows_edition_the_names_are_the_platforms(self):
+        self.assertEqual(hardware.names("nvidia-gb10"), ("DGX Spark (NVIDIA GB10)", "DGX Spark"))
+        self.assertEqual(hardware.names("amd-strix-halo"), ("Strix Halo (AMD Ryzen AI Max+ 395)", "Strix Halo"))
+        rx = {"name": "AMD Radeon RX 6800 XT", "pci": r"PCI\VEN_1002&DEV_73BF", "driver": "", "provider": "AMD"}
+        self.assertEqual(hardware.names("amd-strix-halo", "AMD Ryzen 7 5800", [rx]),
+                         ("Strix Halo (AMD Ryzen AI Max+ 395)", "Strix Halo"), "whatever the PC")
+
+    def test_the_box_is_called_by_its_platform_in_connections_and_the_status(self):
+        eng = self.make(platform="nvidia-gb10")
+        self.assertEqual((eng.platform_label, eng.platform_short), ("DGX Spark (NVIDIA GB10)", "DGX Spark"))
+        with self.quiet(eng):
+            st = eng.status(fresh=True)
+            info = eng.connect_info(self.tmp / "none.crt", 8999)
+        self.assertEqual(st["platform_label"], "DGX Spark (NVIDIA GB10)")
+        self.assertEqual(info["name"], f"DGX Spark ({eng.hostname()})")
+        self.assertEqual((info["platform"], info["edition"]), ("nvidia-gb10", "linux"))
+        halo = self.make(platform="amd-strix-halo")
+        self.assertEqual((halo.platform_label, halo.platform_short), ("Strix Halo (AMD Ryzen AI Max+ 395)", "Strix Halo"))
+
+    def test_verify_on_linux_still_asks_the_nginx_front(self):
+        eng = self.make(platform="nvidia-gb10")
+        sid = eng.models["laguna"]["served_id"]
+        urls = []
+
+        def http_json(url, key=None, timeout=4, body=None):
+            urls.append(url)
+            if url.endswith(":11443/v1/models"):
+                return {"data": [{"id": sid}]}
+            return {"choices": [{"message": {"content": "ready"}}]}
+        job = Job("laguna", None, ["verify"])
+        with mock.patch.object(engine_mod, "http_json", side_effect=http_json), \
+                mock.patch.object(engine_mod, "port_open", return_value=False), \
+                mock.patch.object(eng, "measure", return_value=None):
+            eng.verify("laguna", job)
+        log = "\n".join(m for _, m in job.log)
+        self.assertIn(f"nginx https://…:11443/v1 → {sid} ✓", log)
+        self.assertIn("https://127.0.0.1:11443/v1/models", urls)
+
+
+class BandwidthTests(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(setattr, winplat, "IS_WINDOWS", winplat.IS_WINDOWS)
+        winplat.IS_WINDOWS = False
+
+    def test_the_figures_are_the_buses_peak_and_what_a_decode_reaches(self):
+        self.assertEqual(hardware.BANDWIDTH, {
+            "nvidia-gb10": {"spec_gbs": 273, "effective_gbs": 220, "bus": "LPDDR5x · 256-bit · 8533 MT/s"},
+            "amd-strix-halo": {"spec_gbs": 256, "effective_gbs": 210, "bus": "LPDDR5X · 256-bit · 8000 MT/s"}})
+        self.assertEqual(hardware.bandwidth("nvidia-gb10"), {**hardware.BANDWIDTH["nvidia-gb10"], "source": "spec"})
+        self.assertEqual(hardware.bandwidth("amd-strix-halo"),
+                         {**hardware.BANDWIDTH["amd-strix-halo"], "source": "spec"}, "no Windows note on Linux")
+        self.assertIsNone(hardware.bandwidth("something-else"))
+        hardware.bandwidth("nvidia-gb10")["spec_gbs"] = 1
+        self.assertEqual(hardware.BANDWIDTH["nvidia-gb10"]["spec_gbs"], 273, "each answer is a copy")
+
+    def test_the_windows_edition_decodes_a_little_slower(self):
+        winplat.IS_WINDOWS = True
+        bw = hardware.bandwidth("amd-strix-halo")
+        self.assertEqual((bw["spec_gbs"], bw["effective_gbs"]), (256, 195))
+        self.assertEqual(bw["note"], "Windows decodes about 7–9% slower than Linux on the same box (HWBusters, Oct 2026)")
+
+    def test_a_site_figure_replaces_the_spec(self):
+        bw = hardware.bandwidth("nvidia-gb10", 300)
+        self.assertEqual((bw["spec_gbs"], bw["effective_gbs"], bw["source"]), (300, round(220 * 300 / 273, 1),
+                                                                               "site config"))
+        for junk in (None, 0, -5, True, "300", float("nan"), float("inf")):
+            self.assertEqual(hardware.bandwidth("nvidia-gb10", junk)["source"], "spec", junk)
+
+
+class MemoryPlanTests(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(setattr, winplat, "IS_WINDOWS", winplat.IS_WINDOWS)
+        winplat.IS_WINDOWS = False
+
+    @staticmethod
+    def parts(plan: dict) -> dict:
+        return {p["part"]: p for p in plan["parts"]}
+
+    def test_the_parts_add_up_to_the_gate(self):
+        card = memcard()
+        for platform, gate, need in (("amd-strix-halo", "gpu", 36.0), ("nvidia-gb10", "free", 50.0)):
+            plan = memplan.memory_plan(card, platform, 131072)
+            self.assertEqual((plan["gate"], plan["need_gib"], plan["over"], plan["estimate"]), (gate, need, False, True))
+            self.assertAlmostEqual(sum(p["gib"] for p in plan["parts"]), need, places=6)
+            self.assertEqual([p["part"] for p in plan["parts"]], ["weights", "kv", "state", "mmproj", "engine"])
+            self.assertEqual(plan["parts"][1], {"part": "kv", "label": "KV cache · 128K", "gib": 2.5})
+            self.assertEqual(plan["parts"][-1]["label"], "Engine and headroom")
+        self.assertEqual(self.parts(memplan.memory_plan(card, "amd-strix-halo"))["engine"]["gib"], 7.4)
+        # only a llama.cpp card on a Strix Halo is held to its GPU memory
+        self.assertEqual(memplan.memory_plan(dict(card, kind="docker"), "amd-strix-halo")["gate"], "free")
+
+    def test_known_parts_over_the_gate_leave_no_engine_and_say_so(self):
+        card = {"kind": "llamacpp", "gpu_gib": 26, "context": 131072,
+                "memory": {"weights_gib": 15.66, "kv_bytes_per_token": 65536}}
+        fits = memplan.memory_plan(card, "amd-strix-halo", 131072)          # 15.7 + 8.0 of 26
+        self.assertFalse(fits["over"])
+        self.assertEqual(self.parts(fits)["engine"]["gib"], 2.3)
+        over = memplan.memory_plan(card, "amd-strix-halo", 262144)          # 15.7 + 16.0 of 26
+        self.assertTrue(over["over"])
+        self.assertEqual(over["parts"][-1], {"part": "engine", "label": "Engine and headroom", "gib": 0.0})
+        self.assertGreater(sum(p["gib"] for p in over["parts"]), over["need_gib"])
+        self.assertTrue(all(p["gib"] >= 0 for p in over["parts"]))
+
+    def test_a_card_without_memory_numbers_is_one_part(self):
+        self.assertEqual(memplan.memory_plan({"kind": "docker", "min_free_gib": 85}, "nvidia-gb10"),
+                         {"need_gib": 85.0, "gate": "free", "parts": [{"part": "total", "label": "Needs", "gib": 85.0}],
+                          "over": False, "estimate": True})
+        self.assertEqual(memplan.memory_plan({"kind": "docker"}, "nvidia-gb10")["need_gib"], 95.0,
+                         "what wait_memory waits for when a card doesn't say")
+        self.assertEqual(memplan.memory_plan({"kind": "llamacpp", "min_free_gib": 30}, "amd-strix-halo")["gate"], "free",
+                         "a Strix Halo card without gpu_gib waits for free memory like the rest")
+        self.assertEqual(memplan.memory_plan({"kind": "docker", "min_free_gib": 9, "memory": [1]}, "nvidia-gb10")
+                         ["parts"], [{"part": "total", "label": "Needs", "gib": 9.0}])
+
+    def test_the_kv_cache_grows_with_the_window(self):
+        card = {"kind": "docker", "min_free_gib": 120, "context": 131072,
+                "contexts": [{"tokens": 131072, "label": "128K"}, {"tokens": 1000000, "label": "1M (YaRN)"}],
+                "memory": {"weights_gib": 20, "kv_bytes_per_token": 65536}}
+        plans = {t: memplan.memory_plan(card, "nvidia-gb10", t) for t in (32768, 131072, 262144, 1000000)}
+        kv = {t: self.parts(p)["kv"] for t, p in plans.items()}
+        self.assertEqual([kv[t]["gib"] for t in (32768, 131072, 262144, 1000000)], [2.0, 8.0, 16.0, 61.0])
+        self.assertEqual([kv[t]["label"] for t in (32768, 131072, 1000000)],
+                         ["KV cache · 32K", "KV cache · 128K", "KV cache · 1M (YaRN)"], "the card's own window labels")
+        engine = [self.parts(plans[t])["engine"]["gib"] for t in (32768, 131072, 262144, 1000000)]
+        self.assertEqual(engine, sorted(engine, reverse=True), "the same gate leaves less as the KV cache grows")
+        self.assertEqual(self.parts(memplan.memory_plan(card, "nvidia-gb10"))["kv"]["gib"], 8.0, "the card's window")
+
+    def test_chats_pools_and_shared_windows(self):
+        card = {"kind": "docker", "min_free_gib": 90, "context": 262144,
+                "memory": {"weights_gib": 25, "kv_bytes_per_token": 20480, "state_mib": 60, "streams": 4}}
+        parts = self.parts(memplan.memory_plan(card, "nvidia-gb10"))
+        self.assertEqual((parts["kv"]["gib"], parts["kv"]["label"]), (20.0, "KV cache · 256K × 4"), "a window each")
+        self.assertEqual(parts["state"]["gib"], 0.2, "4 × 60 MiB")
+        shared = self.parts(memplan.memory_plan(dict(card, memory=dict(card["memory"], kv_shared=True)), "nvidia-gb10"))
+        self.assertEqual((shared["kv"]["gib"], shared["kv"]["label"]), (5.0, "KV cache · 256K"))
+        pooled = dict(card, memory=dict(card["memory"], kv_pool_tokens=858000))
+        for tokens in (131072, 262144):
+            kv = self.parts(memplan.memory_plan(pooled, "nvidia-gb10", tokens))["kv"]
+            self.assertEqual((kv["gib"], kv["label"]), (16.4, "KV cache · 837K-token pool"), "the pool, whatever the window")
+
+    def test_bad_numbers_are_left_out_never_raised(self):
+        junk = {"kind": "docker", "min_free_gib": "56", "context": "131072",
+                "memory": {"weights_gib": "25", "kv_bytes_per_token": -1, "state_mib": float("nan"), "mmproj_gib": True,
+                           "draft_gib": None, "streams": "four", "kv_pool_tokens": float("inf"), "offload_gib": 3}}
+        plan = memplan.memory_plan(junk, "nvidia-gb10", None)
+        self.assertEqual((plan["need_gib"], [p["part"] for p in plan["parts"]]), (95.0, ["engine"]))
+        # every window, gate and platform: parts never below 0, and they add up whenever they fit
+        cards = [memcard(), memcard(gpu_gib=20), memcard(min_free_gib=0.3), {"kind": "llamacpp", "memory": {}},
+                 memcard(memory={"weights_gib": 1 / 3, "mmproj_gib": 1 / 3, "draft_gib": 1 / 3, "state_mib": 99.9})]
+        for card in cards:
+            for platform in ("amd-strix-halo", "nvidia-gb10", "unknown"):
+                for tokens in (None, 1, 4096, 131072, 1048576, 2**31):
+                    plan = memplan.memory_plan(card, platform, tokens)
+                    gibs = [p["gib"] for p in plan["parts"]]
+                    self.assertTrue(all(g >= 0 for g in gibs), plan)
+                    if not plan["over"]:
+                        self.assertAlmostEqual(sum(gibs), plan["need_gib"], places=6, msg=plan)
+                    json.dumps(plan, allow_nan=False)
+
+    def test_tables_read_from_the_disk_count_where_the_gate_counts_them(self):
+        card = {"kind": "llamacpp", "gpu_gib": 36, "min_free_gib": 50, "context": 131072,
+                "memory": {"weights_gib": 25.16, "offload_gib": 14.31, "offload_in_page_cache": True}}
+        self.assertEqual(self.parts(memplan.memory_plan(card, "nvidia-gb10"))["offload"]["gib"], 14.3)
+        self.assertNotIn("offload", self.parts(memplan.memory_plan(card, "amd-strix-halo")), "not in the GPU's share")
+        card["memory"]["offload_in_page_cache"] = False
+        self.assertNotIn("offload", self.parts(memplan.memory_plan(card, "nvidia-gb10")))
+
+
+class SpeedPlanTests(unittest.TestCase):
+    RIPPLE = {"context": 131072, "memory": {"kv_bytes_per_token": 65536, "state_mib": 256},
+              "speed_model": {"read_gb_per_token": 38.5, "efficiency": 0.8}}
+    QWEN = {"context": 1048576, "memory": {"kv_bytes_per_token": 20480, "state_mib": 60},
+            "speed_model": {"read_gb_per_token": 2.3, "efficiency": 0.55}}
+
+    def setUp(self):
+        self.addCleanup(setattr, winplat, "IS_WINDOWS", winplat.IS_WINDOWS)
+        winplat.IS_WINDOWS = False
+
+    def test_the_ceiling_is_the_bandwidth_the_card_reaches_over_what_a_token_reads(self):
+        state_gb = 256 * 2**20 / 1e9
+        plan = memplan.speed_plan(self.RIPPLE, "nvidia-gb10", 131072)
+        self.assertEqual(plan["ceiling_tok_s"], round(273 * 0.8 / (38.5 + state_gb), 1))
+        self.assertEqual((plan["spec_gbs"], plan["effective_gbs"], plan["efficiency"], plan["read_gb_per_token"]),
+                         (273, 220, 0.8, 38.5))
+        self.assertTrue(plan["estimate"])
+        self.assertEqual(plan["curve"][-1], [131072, round(273 * 0.8 / (38.5 + state_gb + 131072 * 65536 / 1e9), 1)])
+        strix = memplan.speed_plan(self.RIPPLE, "amd-strix-halo", 131072)
+        self.assertEqual((strix["ceiling_tok_s"], strix["spec_gbs"]), (round(256 * 0.8 / (38.5 + state_gb), 1), 256))
+        self.assertEqual(set(plan), {"read_gb_per_token", "spec_gbs", "effective_gbs", "efficiency", "ceiling_tok_s",
+                                     "curve", "drafts", "measured_tok_s", "estimate"})
+
+    def test_the_curve_falls_as_the_chat_grows_up_to_the_window(self):
+        for window, points in ((1048576, [0, 8192, 32768, 131072, 524288, 1048576]),
+                               (131072, [0, 8192, 32768, 131072]), (100000, [0, 8192, 32768, 100000])):
+            curve = memplan.speed_plan(self.QWEN, "nvidia-gb10", window)["curve"]
+            self.assertEqual([p for p, _ in curve], points)
+            speeds = [s for _, s in curve]
+            self.assertTrue(all(a > b for a, b in zip(speeds, speeds[1:])), curve)
+        self.assertEqual(memplan.speed_plan(dict(self.QWEN, context=None), "nvidia-gb10")["curve"],
+                         [[0, round(273 * 0.55 / (2.3 + 60 * 2**20 / 1e9), 1)]], "no window: the start of a chat only")
+        self.assertEqual(memplan.speed_plan(self.QWEN, "nvidia-gb10")["curve"][-1][0], 1048576, "the card's window")
+
+    def test_no_speed_model_no_plan(self):
+        self.assertIsNone(memplan.speed_plan({"context": 131072}, "nvidia-gb10"))
+        self.assertIsNone(memplan.speed_plan({"speed_model": {"efficiency": 0.8}}, "nvidia-gb10"))
+        self.assertIsNone(memplan.speed_plan({"speed_model": {"read_gb_per_token": "38"}}, "nvidia-gb10"))
+        self.assertIsNone(memplan.speed_plan({"speed_model": {"read_gb_per_token": 38.5}}, "unknown"),
+                          "no bandwidth figures for that box")
+        self.assertIsNone(memplan.speed_plan({"speed_model": "fast"}, "nvidia-gb10"))
+
+    def test_measured_figures_and_drafts_are_carried(self):
+        drafts = {"label": "DFlash2 drafts", "chat": 2.0, "code": 4.5}
+        card = dict(self.RIPPLE, speed_model=dict(self.RIPPLE["speed_model"], drafts=drafts))
+        plan = memplan.speed_plan(card, "nvidia-gb10", 131072, {"decode": 11.26, "ttft": 0.3})
+        self.assertEqual((plan["drafts"], plan["measured_tok_s"]), (drafts, 11.3))
+        plan["drafts"]["chat"] = 99
+        self.assertEqual(drafts["chat"], 2.0, "a copy")
+        self.assertEqual(memplan.speed_plan(card, "nvidia-gb10", 131072, 9.04)["measured_tok_s"], 9.0)
+        for nothing in (None, {}, {"decode": None}, {"decode": "fast"}):
+            self.assertIsNone(memplan.speed_plan(card, "nvidia-gb10", 131072, nothing)["measured_tok_s"])
+        self.assertIsNone(memplan.speed_plan(self.RIPPLE, "nvidia-gb10")["drafts"])
+
+    def test_a_card_without_an_efficiency_gets_a_plain_decodes_usual_share(self):
+        card = {"context": 0, "speed_model": {"read_gb_per_token": 22}}
+        plan = memplan.speed_plan(card, "nvidia-gb10")
+        self.assertEqual((plan["efficiency"], plan["ceiling_tok_s"]), (round(220 / 273, 3), 10.0))
+
+    def test_windows_and_a_site_figure_move_the_ceiling(self):
+        linux = memplan.speed_plan(self.QWEN, "amd-strix-halo")
+        winplat.IS_WINDOWS = True
+        windows = memplan.speed_plan(self.QWEN, "amd-strix-halo")
+        self.assertEqual((windows["spec_gbs"], windows["effective_gbs"]), (256, 195))
+        self.assertAlmostEqual(windows["efficiency"], 0.55 * 195 / 210, places=3)
+        self.assertAlmostEqual(windows["ceiling_tok_s"] / linux["ceiling_tok_s"], 195 / 210, delta=0.005)
+        winplat.IS_WINDOWS = False
+        site_bw = memplan.speed_plan(self.QWEN, "nvidia-gb10", bandwidth=hardware.bandwidth("nvidia-gb10", 300))
+        spec_bw = memplan.speed_plan(self.QWEN, "nvidia-gb10")
+        self.assertEqual(site_bw["spec_gbs"], 300)
+        self.assertAlmostEqual(site_bw["ceiling_tok_s"] / spec_bw["ceiling_tok_s"], 300 / 273, delta=0.005)
+
+
+class ChoicesLayerNumbersTests(LinuxEdition):
+    """A build, a window and a switch that is on lay their memory and speed numbers over the card's, key by key."""
+
+    def test_each_choice_changes_only_its_own_numbers(self):
+        eng = self.make(catalog=memcatalog())
+        m = eng.preview("memtest", 1048576, {"mtp": True}, build="q8")
+        self.assertEqual(m["memory"], {"weights_gib": 37.75, "mmproj_gib": 0.84, "kv_bytes_per_token": 10880,
+                                       "kv_dtype": "q8_0", "state_mib": 60, "source": "fixture", "draft_gib": 1.6})
+        self.assertEqual(m["speed_model"], {"read_gb_per_token": 3.45, "efficiency": 0.55,
+                                            "drafts": {"label": "MTP drafts", "chat": 1.3, "code": 1.4}})
+        self.assertEqual((m["gpu_gib"], m["min_free_gib"]), (49 + 19, 66 + 19), "the gates as before")
+        plain = eng.preview("memtest", 131072, {"mtp": False}, build="q5")
+        self.assertEqual((plain["memory"], plain["speed_model"]), (memcard()["memory"], memcard()["speed_model"]))
+        self.assertEqual(eng.preview("memtest", 262144, {"mtp": False}, build="q8")["memory"],
+                         dict(memcard()["memory"], weights_gib=37.75))
+        # the card as the catalog gives it is never changed by a preview
+        self.assertEqual(eng._base_model("memtest")["memory"], memcard()["memory"])
+        self.assertEqual(eng.models["memtest"]["memory"], memcard()["memory"])
+        self.assertEqual(eng.models["memtest"]["speed_model"], memcard()["speed_model"])
+
+    def test_the_summary_has_the_memory_and_speed_of_the_choices_made(self):
+        eng = self.make(catalog=memcatalog())
+        s = eng.model_summary("memtest", eng.models["memtest"], False, False, None, {})
+        self.assertEqual((s["memory"]["gate"], s["memory"]["need_gib"]), ("gpu", 36.0))
+        self.assertAlmostEqual(sum(p["gib"] for p in s["memory"]["parts"]), 36.0, places=6)
+        self.assertIsNone(s["speed"]["drafts"], "the drafts switch is off")
+        self.assertEqual(s["speed"]["curve"][-1][0], 131072)
+        m = eng.preview("memtest", 1048576, {"mtp": True}, build="q8")
+        s = eng.model_summary("memtest", m, False, False, None, {})
+        parts = {p["part"]: p["gib"] for p in s["memory"]["parts"]}
+        self.assertEqual(s["memory"]["need_gib"], 68.0)
+        self.assertAlmostEqual(sum(parts.values()), 68.0, places=6)
+        for part, gib in (("weights", 37.75), ("kv", 10880 * 2**20 / 2**30), ("mmproj", 0.84), ("draft", 1.6)):
+            self.assertAlmostEqual(parts[part], gib, delta=0.1, msg=part)
+        self.assertEqual(s["speed"]["drafts"], {"label": "MTP drafts", "chat": 1.3, "code": 1.4})
+        self.assertEqual(s["speed"]["read_gb_per_token"], 3.45)
+        # a card without the numbers still summarizes: its gate as one part, and no speed plan
+        p = eng.model_summary("plaintest", eng.models["plaintest"], False, False, None, {})
+        self.assertEqual(p["memory"]["parts"], [{"part": "total", "label": "Needs", "gib": 20.0}])
+        self.assertIsNone(p["speed"])
+
+
+class MeasuredPerBuildTests(LinuxEdition):
+    def engine_with_build(self, build: str) -> Engine:
+        self.make(catalog=memcatalog()).save_state(builds={"memtest": build})
+        eng = self.make(catalog=memcatalog())        # choices apply as the config is loaded
+        self.assertEqual(eng.models["memtest"]["build"], build)
+        return eng
+
+    def test_a_figure_is_kept_per_build_and_never_shown_for_another(self):
+        eng = self.engine_with_build("q8")
+        eng._save_measured("memtest", {"decode": 31.5, "ttft": 0.4})
+        rec = eng.load_state()["measured"]["memtest"]
+        self.assertEqual((rec["decode"], rec["build"], rec["builds"]["q8"]["decode"]), (31.5, "q8", 31.5))
+        measured = eng.load_state()["measured"]
+        self.assertEqual(Engine.measured_for(measured, "memtest", "q8")["decode"], 31.5)
+        self.assertNotIn("builds", Engine.measured_for(measured, "memtest", "q8"))
+        self.assertIsNone(Engine.measured_for(measured, "memtest", "q5"), "a UD-Q8 figure says nothing of UD-Q5")
+        s = eng.model_summary("memtest", eng.models["memtest"], True, True, None, measured)
+        self.assertEqual((s["measured"]["decode"], s["speed"]["measured_tok_s"]), (31.5, 31.5))
+
+        eng = self.engine_with_build("q5")
+        self.assertIsNone(eng.model_summary("memtest", eng.models["memtest"], True, True, None,
+                                            eng.load_state()["measured"])["measured"])
+        eng._save_measured("memtest", {"decode": 40.0, "ttft": 0.3})
+        rec = eng.load_state()["measured"]["memtest"]
+        self.assertEqual((rec["decode"], rec["build"]), (40.0, "q5"), "the card's own fields: the newest figure")
+        self.assertEqual({b: r["decode"] for b, r in rec["builds"].items()}, {"q8": 31.5, "q5": 40.0})
+        eng = self.engine_with_build("q8")
+        self.assertEqual(eng.model_summary("memtest", eng.models["memtest"], True, True, None,
+                                           eng.load_state()["measured"])["measured"]["decode"], 31.5)
+
+    def test_figures_saved_before_builds_were_recorded_are_still_shown(self):
+        old = {"memtest": {"decode": 50.0, "ttft": 0.2, "at": 1}}
+        for build in ("q5", "q8", None):
+            self.assertEqual(Engine.measured_for(old, "memtest", build), {"decode": 50.0, "ttft": 0.2, "at": 1})
+        self.assertIsNone(Engine.measured_for(old, "other", "q5"))
+        self.assertIsNone(Engine.measured_for({"memtest": "junk"}, "memtest", None))
+        self.assertIsNone(Engine.measured_for(None, "memtest", None))
+        eng = self.make(catalog=memcatalog())
+        eng.save_state(measured=old)
+        self.assertEqual(eng.model_summary("memtest", eng.models["memtest"], True, True, None,
+                                           eng.load_state()["measured"])["measured"]["decode"], 50.0)
+        # a card without builds keeps its figure as it always did
+        eng._save_measured("plaintest", {"decode": 12.5, "ttft": 1.0})
+        self.assertEqual(set(eng.load_state()["measured"]["plaintest"]), {"decode", "ttft", "at"})
+
+
+class StatusViewsTests(LinuxEdition):
+    OLD = {"active", "loading", "desired", "last_swap", "models", "memory", "openclaw_primary", "nginx", "front",
+           "gateway", "openclaw_in_use", "vision", "busy", "measuring", "version", "platform", "platform_label",
+           "hostname", "disk"}
+    OLD_MODEL = {"key", "title", "tagline", "engine", "context", "served_context", "served_id", "vision", "running",
+                 "healthy", "order", "platform", "family", "kind", "installed", "install_detail", "install", "updatable",
+                 "perf", "measured", "recommended", "superseded_by", "eta", "repo", "anthropic_api", "experimental",
+                 "custom", "hf_repos", "disk_bytes", "notes", "builds", "build", "builds_label", "contexts", "variant",
+                 "switches", "inputs"}
+
+    def test_the_status_keeps_every_field_and_adds_the_views(self):
+        for platform in ("nvidia-gb10", "amd-strix-halo"):
+            eng = self.make(platform=platform)
+            with self.quiet(eng):
+                st = eng.status(fresh=True)
+            self.assertLessEqual(self.OLD, set(st), platform)
+            self.assertEqual(st["bandwidth"], {**hardware.BANDWIDTH[platform], "source": "spec"})
+            self.assertEqual(st["memory_use"], {"total_gib": 121.0, "available_gib": 60.0, "parts": [
+                {"kind": "other", "key": "other", "label": "Everything else", "gib": 61.0, "estimate": True}]})
+            for key, m in st["models"].items():
+                self.assertLessEqual(self.OLD_MODEL, set(m), key)
+                for field in ("running", "healthy", "installed", "updatable", "recommended", "anthropic_api",
+                              "experimental", "custom"):
+                    self.assertIsInstance(m[field], bool, f"{key}.{field}")
+                plan = m["memory"]
+                if not plan["over"]:
+                    self.assertAlmostEqual(sum(p["gib"] for p in plan["parts"]), plan["need_gib"], places=6, msg=key)
+                self.assertTrue(m["speed"] is None or m["speed"]["ceiling_tok_s"] > 0, key)
+            json.dumps(st, allow_nan=False)
+
+    def test_memory_use_counts_each_tenant_and_the_rest(self):
+        magpie = {"kind": "nim", "role": "speak", "title": "NVIDIA Magpie", "need_gib": 18,
+                  "platforms": ["amd-strix-halo"], "port": 8895, "container": "swapper-voice-magpie"}
+        eng = self.make(catalog=memcatalog(magpie=magpie))
+        eng.images = mock.Mock(**{"memory_parts.return_value": [
+            {"kind": "image", "key": "halo-z-image", "label": "Z-Image Turbo", "gib": 16}]})
+        eng.videos = object()                                   # no memory_parts: nothing to count
+        speak = {"key": "magpie", "kind": "riva-tts", "title": "NVIDIA Magpie", "state": "starting", "ready": False}
+        gpu = {"vram_gib": 0.5, "gtt_gib": 108.0, "total_gib": 108.5, "used_gib": 61.2}
+        with self.quiet(eng, served={"id": "memtest", "context": 131072}, mem={"total": 128.0, "available": 30.0}), \
+                mock.patch.object(eng.voice, "for_vision", return_value={"speak": speak, "hear": {"key": None}}), \
+                mock.patch.object(eng, "pictures_running", return_value=True), \
+                mock.patch.object(hardware, "amd_gpu_memory", return_value=gpu):
+            st = eng.status(fresh=True)
+        use = st["memory_use"]
+        self.assertEqual(st["active"], "memtest")
+        self.assertEqual([(p["kind"], p["key"], p["gib"]) for p in use["parts"]],
+                         [("chat", "memtest", 36.0), ("voice", "magpie", 18.0), ("pictures", "pictures", 22.0),
+                          ("image", "halo-z-image", 16.0), ("other", "other", 6.0)])
+        self.assertEqual([p["label"] for p in use["parts"]][:2], ["Memory test", "NVIDIA Magpie"])
+        self.assertTrue(all(p["estimate"] is True for p in use["parts"]))
+        self.assertEqual((use["total_gib"], use["available_gib"], use["gpu_total_gib"], use["gpu_used_gib"]),
+                         (128.0, 30.0, 108.5, 61.2))
+
+    def test_a_loading_model_counts_and_other_is_never_below_zero(self):
+        eng = self.make(catalog=memcatalog())
+        with self.quiet(eng, units={"swapper-llama-memtest"}, mem={"total": 128.0, "available": 110.0}):
+            st = eng.status(fresh=True)
+        self.assertEqual((st["active"], st["loading"]), (None, "memtest"))
+        self.assertEqual([(p["kind"], p["gib"]) for p in st["memory_use"]["parts"]], [("chat", 36.0), ("other", 0.0)])
+
+    def test_a_broken_tenant_never_breaks_the_status(self):
+        eng = self.make(catalog=memcatalog(magpie={"kind": "nim", "role": "speak", "platforms": ["amd-strix-halo"]}))
+        eng.images = mock.Mock(**{"memory_parts.side_effect": RuntimeError("no")})
+        eng.videos = mock.Mock(**{"memory_parts.return_value": [{"kind": "video", "gib": "a lot"}, "junk"]})
+        with self.quiet(eng, served={"id": "memtest", "context": 131072}), \
+                mock.patch.object(eng.voice, "for_vision", side_effect=RuntimeError("docker")), \
+                mock.patch.object(eng, "pictures_running", side_effect=OSError("no systemd")):
+            st = eng.status(fresh=True)
+        self.assertEqual([p["kind"] for p in st["memory_use"]["parts"]], ["chat", "other"])
+        with self.quiet(eng), mock.patch.object(eng, "memory_use", side_effect=RuntimeError("bug")):
+            st = eng.status(fresh=True)
+        self.assertIsNone(st["memory_use"])
+        self.assertIn("models", st)
+        with self.quiet(eng), mock.patch.object(memplan, "memory_plan", side_effect=RuntimeError("bug")), \
+                mock.patch.object(memplan, "speed_plan", side_effect=ZeroDivisionError):
+            st = eng.status(fresh=True)
+        self.assertEqual((st["models"]["memtest"]["memory"], st["models"]["memtest"]["speed"]), (None, None))
+        self.assertTrue(st["models"]["memtest"]["title"])
+
+    def test_a_site_figure_for_the_bandwidth_reaches_the_status(self):
+        eng = self.make(platform="nvidia-gb10", bandwidth_gbs=300)
+        with self.quiet(eng):
+            st = eng.status(fresh=True)
+        self.assertEqual((st["bandwidth"]["spec_gbs"], st["bandwidth"]["source"]), (300, "site config"))
+        self.assertEqual(st["bandwidth"]["effective_gbs"], round(220 * 300 / 273, 1))
+
+
+class PageTypesAndSessionTests(unittest.TestCase):
+    """app.py serves the page's files with fixed types (a type read from the Windows registry, with nosniff, can
+    blank the page), and its session and status carry the box's names and the memory views."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp(prefix="swapper-page-"))
+        cls.port = free_port()
+        env = {**os.environ, "SWAPPER_DEMO": "1", "SWAPPER_DEMO_HTTP": "1", "SWAPPER_BIND": "127.0.0.1",
+               "SWAPPER_PORT": str(cls.port), "SWAPPER_CONF": str(cls.tmp / "conf"),
+               "SWAPPER_STATE": str(cls.tmp / "state"), "SWAPPER_EDITION": "linux"}
+        env.pop("SWAPPER_DEMO_PLATFORM", None)
+        cls.proc = subprocess.Popen([sys.executable, str(ROOT / "swapper" / "app.py")], env=env,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        cls.base = f"http://127.0.0.1:{cls.port}"
+        for _ in range(150):
+            try:
+                urllib.request.urlopen(cls.base + "/api/session", timeout=1).close()
+                break
+            except OSError:
+                time.sleep(0.1)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.proc.terminate()
+        cls.proc.wait(timeout=10)
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def get(self, path, cookie=None):
+        req = urllib.request.Request(self.base + path, headers={"Cookie": cookie} if cookie else {})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return r.headers, r.read()
+
+    def test_the_page_files_go_out_with_fixed_types(self):
+        for path, ctype in (("/", "text/html; charset=utf-8"), ("/static/app.js", "text/javascript; charset=utf-8"),
+                            ("/static/app.css", "text/css; charset=utf-8")):
+            headers, body = self.get(path)
+            self.assertEqual(headers["Content-Type"], ctype, path)
+            self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
+            self.assertTrue(body)
+
+    def test_the_types_are_a_fixed_map_not_the_systems(self):
+        src = (ROOT / "swapper" / "app.py").read_text(encoding="utf-8")
+        tree = ast.parse(src)
+        static = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "_static")
+        self.assertNotIn("mimetypes", ast.get_source_segment(src, static))
+        types = next(ast.literal_eval(n.value) for n in tree.body
+                     if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "STATIC_TYPES")
+        self.assertEqual({k: types[k] for k in (".html", ".js", ".css", ".svg", ".png", ".ico", ".webmanifest",
+                                                ".json", ".woff2")},
+                         {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
+                          ".png": "image/png", ".ico": "image/x-icon", ".webmanifest": "application/manifest+json",
+                          ".json": "application/json", ".woff2": "font/woff2"})
+
+    def test_the_session_names_the_box_and_the_status_has_the_views(self):
+        _, raw = self.get("/api/session")
+        s = json.loads(raw)
+        self.assertEqual((s["platform"], s["platform_label"], s["platform_short"]),
+                         ("nvidia-gb10", "DGX Spark (NVIDIA GB10)", "DGX Spark"))
+        req = urllib.request.Request(self.base + "/api/login", data=json.dumps({"username": "admin",
+                                                                                "password": "admin"}).encode(),
+                                     headers={"X-Swapper": "1", "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            cookie = r.headers["Set-Cookie"].split(";", 1)[0]
+        _, raw = self.get("/api/status", cookie)
+        st = json.loads(raw)
+        self.assertEqual((st["bandwidth"]["spec_gbs"], st["bandwidth"]["effective_gbs"]), (273, 220))
+        use = st["memory_use"]
+        self.assertEqual((use["total_gib"], use["available_gib"]), (128.0, 97.4))
+        self.assertEqual(use["parts"][0]["kind"], "chat")
+        self.assertEqual(use["parts"][0]["key"], st["active"])
+        self.assertEqual(use["parts"][-1]["kind"], "other")
+        self.assertTrue(all("memory" in m and "speed" in m for m in st["models"].values()))
