@@ -331,9 +331,17 @@ class Handler(BaseHTTPRequestHandler):
     def _host(self) -> str | None:
         return self.headers.get("Host")
 
+    def _length(self) -> int | None:
+        """Content-Length as a whole number of bytes, or None when it isn't one ("-1", "abc").
+
+        rfile.read(-1) would wait for the client to hang up, so a length that isn't a plain
+        count is never read: the request gets an empty body (or a 400 where it carries one)."""
+        raw = (self.headers.get("Content-Length") or "0").strip()
+        return int(raw) if raw.isascii() and raw.isdigit() else None
+
     def _body(self, limit: int = 64 * 1024) -> dict:
-        n = int(self.headers.get("Content-Length") or 0)
-        if n > limit:
+        n = self._length()
+        if n is None or n > limit:
             return {}
         try:
             body = json.loads(self.rfile.read(n) or b"{}")
@@ -667,7 +675,10 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/api/media/start", "/api/media/stop", "/api/media/instead", "/api/media/generate"):
             # the Images and Video tabs (media.py): anyone signed in, like a model switch
             if path == "/api/media/generate":
-                if int(self.headers.get("Content-Length") or 0) > MEDIA_BODY_MAX:
+                n = self._length()
+                if n is None:
+                    return self._json(400, {"error": "That request's length isn't a number of bytes."})
+                if n > MEDIA_BODY_MAX:
                     return self._json(413, {"error": "That's too big: a picture to start from is 24 MB at most."})
                 body = self._body(MEDIA_BODY_MAX)
             tab = self._media_section(body)

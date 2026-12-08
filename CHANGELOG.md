@@ -131,6 +131,9 @@
 - **Drafts only where llama.cpp has them.** On the Strix Halo, Linux and Windows, a card's drafts are passed only
   when `llama-server --help` lists the kind the card uses (`draft-dflash2` for Ripple, `draft-mtp` for the others);
   otherwise the model runs without them and the log names what's missing. Updating llama.cpp asks again.
+- **A request's length is a number of bytes, or it isn't read.** A `Content-Length` of `-1` (or anything but digits)
+  had the page server read until the client hung up, past the 64 KB limit on a request body, and before anyone signed
+  in. Such a request now has an empty body, and `POST /api/media/generate` answers 400.
 - **The demo** (`SWAPPER_DEMO=1`) of the Windows edition shows the Strix Halo's catalog, the only one that edition
   runs, instead of an empty Spark list; `SWAPPER_DEMO_PLATFORM` still picks either. Both Ripple cards show as not
   downloaded, and a picture model runs and makes placeholder pictures.
