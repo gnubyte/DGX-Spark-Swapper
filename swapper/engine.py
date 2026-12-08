@@ -364,7 +364,7 @@ class Engine:
             st.update(kv)
             tmp = self._state_file.with_suffix(".tmp")
             tmp.write_text(json.dumps(st, indent=2))
-            tmp.replace(self._state_file)
+            winplat.replace_file(tmp, self._state_file)
 
     def update_state(self, key: str, fn):
         """Read-modify-write one top-level state entry under the lock."""
@@ -373,7 +373,7 @@ class Engine:
             st[key] = fn(st.get(key))
             tmp = self._state_file.with_suffix(".tmp")
             tmp.write_text(json.dumps(st, indent=2))
-            tmp.replace(self._state_file)
+            winplat.replace_file(tmp, self._state_file)
             return st[key]
 
     # ── models added from Hugging Face on the page ──
@@ -388,7 +388,7 @@ class Engine:
     def _save_custom(self, models: dict):
         tmp = self.custom_file.with_suffix(".tmp")
         tmp.write_text(json.dumps(models, indent=2))
-        tmp.replace(self.custom_file)
+        winplat.replace_file(tmp, self.custom_file)
 
     def _merged(self, custom: dict) -> dict:
         """The effective config for `custom` models, from the site config this process started with (so a

@@ -15,6 +15,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import urllib.error
@@ -123,6 +124,56 @@ class WinplatTests(unittest.TestCase):
         self.assertFalse(winplat.same_exe(None, sys.executable))
 
 
+    def test_a_file_is_written_whole_even_while_something_has_it_open(self):
+        # the page's status read has state.json open for a moment, a virus scan the file just written: on Windows
+        # neither can be replaced then (WinError 5 and 32), so the replace waits them out
+        with tempfile.TemporaryDirectory() as d:
+            dest, src = Path(d) / "state.json", Path(d) / "state.tmp"
+            dest.write_text("old")
+            src.write_text("new")
+            reader = open(dest)
+            closing = threading.Timer(0.3, reader.close)
+            closing.start()
+            try:
+                winplat.replace_file(src, dest)
+            finally:
+                closing.join()
+                reader.close()
+            self.assertEqual(dest.read_text(), "new")
+            self.assertFalse(src.exists())
+
+    def test_replacing_a_file_tries_again_on_windows_only(self):
+        calls = []
+        real = Path.replace
+
+        def busy_twice(path, target):
+            calls.append(target)
+            if len(calls) < 3:
+                raise PermissionError(5, "Access is denied")
+            return real(path, target)
+
+        def busy(path, target):
+            calls.append(target)
+            raise PermissionError(5, "Access is denied")
+
+        with tempfile.TemporaryDirectory() as d:
+            dest, src = Path(d) / "a.json", Path(d) / "a.tmp"
+            src.write_text("new")
+            with mock.patch.object(Path, "replace", busy_twice), mock.patch.object(winplat, "ON_WINDOWS", True):
+                winplat.replace_file(src, dest, wait=0)
+            self.assertEqual((len(calls), dest.read_text()), (3, "new"))
+            calls.clear()
+            with mock.patch.object(Path, "replace", busy), mock.patch.object(winplat, "ON_WINDOWS", True):
+                with self.assertRaises(PermissionError):
+                    winplat.replace_file(src, dest, tries=5, wait=0)
+            self.assertEqual(len(calls), 5, "then it gives up")
+            calls.clear()
+            with mock.patch.object(Path, "replace", busy), mock.patch.object(winplat, "ON_WINDOWS", False):
+                with self.assertRaises(PermissionError):
+                    winplat.replace_file(src, dest, wait=0)
+            self.assertEqual(len(calls), 1, "elsewhere a PermissionError is a real one")
+
+
 class ProcessRunnerTests(TempDir):
     def test_a_started_server_is_found_again_and_stopped(self):
         runner = procs.ProcessRunner(self.tmp)
@@ -197,6 +248,25 @@ class WindowsEdition(TempDir):
 
 
 class WindowsEngineTests(WindowsEdition):
+    def test_state_is_saved_while_the_status_read_has_it_open(self):
+        eng = self.make()
+        eng.save_state(active="haloqwen4")
+        runner = procs.ProcessRunner(self.tmp / "state")
+        runner._save({"swapper-llama": {"pid": 1}})
+        for path, save in ((eng._state_file, lambda: eng.save_state(active="halo27b")),
+                           (eng._state_file, lambda: eng.update_state("note", lambda _old: "kept")),
+                           (runner._file, lambda: runner._save({}))):
+            reader = open(path)
+            closing = threading.Timer(0.3, reader.close)
+            closing.start()
+            try:
+                save()
+            finally:
+                closing.join()
+                reader.close()
+        self.assertEqual((eng.load_state()["active"], eng.load_state()["note"]), ("halo27b", "kept"))
+        self.assertEqual(runner._load(), {})
+
     def test_it_offers_the_strix_halo_llama_cpp_cards_only(self):
         eng = self.make()
         self.assertEqual(eng.platform, "amd-strix-halo", "whatever the PC: llama.cpp on Vulkan")

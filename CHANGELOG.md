@@ -121,6 +121,9 @@
     isn't there, so switches no longer end with a warning.
   - The page's files go out with fixed types instead of ones the Windows registry can change: a wrong type for the
     page's script, together with `nosniff`, left the page blank.
+  - Saving the switch's state no longer fails with "Access is denied" (WinError 5) when the page's status read, or a
+    virus scan, has the file open at that moment: Windows can't replace an open file, so the save tries again for up
+    to two seconds.
 - **llama.cpp's real window.** The page, the Connect tab and connection codes now show the window llama-server
   serves (its `n_ctx`, never the model's training length) instead of the card's setting, on every box. Choosing a
   window restarts a llama.cpp model that still serves another (on Windows llama-server outlives an update), and a

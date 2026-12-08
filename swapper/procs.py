@@ -37,7 +37,7 @@ class ProcessRunner:
         self.state_dir.mkdir(parents=True, exist_ok=True)
         tmp = self._file.with_name(self._file.name + ".tmp")
         tmp.write_text(json.dumps(d, indent=1), encoding="utf-8")
-        tmp.replace(self._file)
+        winplat.replace_file(tmp, self._file)
 
     def log_path(self, unit: str) -> Path:
         return self.state_dir / "logs" / f"{unit}.log"

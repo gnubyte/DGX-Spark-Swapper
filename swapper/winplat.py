@@ -18,6 +18,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import time
 from pathlib import Path
 
 # The operating system: how to read the registry, query memory and start or end processes. On Windows, never
@@ -51,6 +52,20 @@ def app_home() -> Path:
         return Path(os.environ["SWAPPER_HOME"])
     base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
     return Path(base) / "Spark Swapper"
+
+
+def replace_file(src: Path, dest: Path, tries: int = 40, wait: float = 0.05) -> None:
+    """src.replace(dest), the last step of writing a file whole. On Windows a file that's open can't be replaced
+    (WinError 5) and one being written can't be moved (WinError 32): the page's status read of state.json, a virus
+    scan of the file just written. So there it's tried again for up to two seconds; elsewhere it's tried once."""
+    for n in range(tries):
+        try:
+            Path(src).replace(dest)
+            return
+        except PermissionError:
+            if not ON_WINDOWS or n == tries - 1:
+                raise
+            time.sleep(wait)
 
 
 # ─────────────────────────────── the registry ───────────────────────────────
