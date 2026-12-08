@@ -2336,10 +2336,10 @@ function fmtAbout(s) {
   return mins % 60 ? `${Math.floor(mins / 60)} h ${mins % 60} min` : `${mins / 60} h`;
 }
 // "8 Dec 2026" from the box's "2026-12-08T18:44:29+0100", by the date it gives (not this browser's time zone)
-function fmtDay(iso) {
+// The day of an ISO time the server keeps ("2026-12-08T…"), written like the version line's date
+function fmtIsoDay(iso) {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || "");
-  return m ? new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" })
-    : String(iso || "");
+  return m ? fmtDay(new Date(+m[1], +m[2] - 1, +m[3])) : String(iso || "");
 }
 const sizeText = (s) => String(s || "").replace("x", "×");
 
@@ -2865,7 +2865,7 @@ function mediaCard(e, section, sec, ctx) {
   } else lp.append(`${lic.name || "not given"}.`);
   lp.append([!lic.commercial ? " Not for commercial use." : "", lic.gated ? " Its files are gated on Hugging Face." : "",
     lic.notice ? ` ${lic.notice}` : "",
-    lic.accepted ? ` Accepted by ${lic.accepted_by || "an admin"}${lic.accepted_at ? ` on ${fmtDay(lic.accepted_at)}` : ""}.` : ""].join(""));
+    lic.accepted ? ` Accepted by ${lic.accepted_by || "an admin"}${lic.accepted_at ? ` on ${fmtIsoDay(lic.accepted_at)}` : ""}.` : ""].join(""));
   more.append(lp);
   if (e.log && e.log.length) more.append(el("p", "", "Its last lines:"), el("pre", "log", e.log.join("\n")));
   if (e.repo) {
@@ -3085,7 +3085,7 @@ function licenseDialog(e, what) {
   $("ml-notice").textContent = lic.notice || "";
   $("ml-before").hidden = !lic.accepted;
   $("ml-before").textContent = lic.accepted
-    ? `${lic.accepted_by || "An admin"} accepted it${lic.accepted_at ? ` on ${fmtDay(lic.accepted_at)}` : ""}; it's accepted again with this install.` : "";
+    ? `${lic.accepted_by || "An admin"} accepted it${lic.accepted_at ? ` on ${fmtIsoDay(lic.accepted_at)}` : ""}; it's accepted again with this install.` : "";
   $("ml-what").textContent = what;
   $("ml-accept-text").textContent = `I have read the ${lic.name || "license"} and accept it for this box.`;
   $("ml-accept").checked = false;
