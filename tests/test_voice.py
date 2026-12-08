@@ -26,6 +26,7 @@ import config  # noqa: E402
 import fetch  # noqa: E402
 import storage  # noqa: E402
 import voice as voice_mod  # noqa: E402
+import winplat  # noqa: E402
 from engine import Engine, Job  # noqa: E402
 from installer import Installer  # noqa: E402
 from test_swapper import TempDir, free_port, site  # noqa: E402
@@ -35,6 +36,7 @@ CATALOG = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
 KEY = "nvapi-" + "k" * 64
 KEY2 = "nvapi-" + "z" * 64
 MAGPIE = "swapper-voice-magpie"
+ZEROSHOT = "swapper-voice-magpie-zeroshot"
 
 
 def wait(job, timeout=30.0):
@@ -53,7 +55,19 @@ def log_of(job) -> str:
 class VoiceCatalogTests(unittest.TestCase):
     def test_entries_are_well_formed(self):
         voices = {k: v for k, v in CATALOG["voices"].items() if isinstance(v, dict)}
-        self.assertEqual(set(voices), {"kokoro", "magpie", "parakeet-v2", "parakeet-v3"})
+        self.assertEqual(set(voices), {"kokoro", "magpie", "magpie-zeroshot", "parakeet-v2", "parakeet-v3",
+                                       "parakeet-ultra"})
+        # each speech NIM has its own container, port and model cache; two may share an image
+        nims = [v for v in voices.values() if v.get("kind") == "nim"]
+        for f in ("container", "port", "cache"):
+            self.assertEqual(len({v[f] for v in nims}), len(nims), f"two speech NIMs share a {f}")
+        for v in nims:      # nor the model API's, the page's or the Images and Video servers' port
+            self.assertNotIn(v["port"], (8888, 8898, 8899, 8999), v["title"])
+        zeroshot = voices["magpie-zeroshot"]
+        self.assertEqual(zeroshot["image"], voices["magpie"]["image"], "NVIDIA ships Zeroshot in Magpie's image")
+        self.assertIn("name=magpie-tts-zeroshot", zeroshot["profile"], "without name= the image loads Multilingual")
+        self.assertEqual(zeroshot["platforms"], ["nvidia-gb10"])
+        self.assertEqual(sorted(voices["parakeet-ultra"]["platforms"]), ["amd-strix-halo", "nvidia-gb10"])
         for key, v in voices.items():
             self.assertIn(v["role"], voice_mod.ROLES, key)
             self.assertIn(v["kind"], voice_mod.CONTRACT, key)
@@ -99,6 +113,7 @@ class FakeDocker:
         self.calls: list[list[str]] = []
         self.logins: list[dict] = []
         self.crash = False
+        self.broken: set[str] = set()      # containers docker can't start (a port already taken, say)
 
     def __call__(self, cmd, timeout=60, env=None, input_text=None, cwd=None):
         self.calls.append(list(cmd))
@@ -113,11 +128,15 @@ class FakeDocker:
             return (0, "Login Succeeded") if input_text == self.good_key else (1, "unauthorized: authentication required")
         if cmd[:2] == ["docker", "run"]:
             name = cmd[cmd.index("--name") + 1]
+            if name in self.broken:
+                return 125, "docker: Error response from daemon: port is already allocated."
             label = next(a.split("=", 1)[1] for a in cmd if a.startswith("swapper.args="))
             self.containers[name] = {"status": "restarting" if self.crash else "running", "label": label,
                                      "restarts": 5 if self.crash else 0, "env": dict(env or {}), "argv": list(cmd)}
             return 0, "abc123"
         if cmd[:2] == ["docker", "start"]:
+            if cmd[2] in self.broken:
+                return 1, "Error response from daemon: port is already allocated"
             self.containers[cmd[2]]["status"] = "running"
             return 0, cmd[2]
         if cmd[:2] == ["docker", "stop"]:
@@ -191,6 +210,28 @@ class VoiceBase(TempDir):
         """Magpie as it is once installed: its image here and the install recorded."""
         self.docker.images.add(self.magpie["image"])
         self.v._update(installed={"magpie": time.time()})
+
+    def zeroshot(self) -> dict:
+        """A second speech NIM in Magpie's image, as NVIDIA ships Magpie TTS Zeroshot: its own profile, container,
+        port (a stand-in of its own, like Magpie's) and model cache."""
+        self.ZHealth = type("Health", (HealthBase,), {"ready": False})
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), self.ZHealth)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        z = {**self.magpie, "key": "magpie-zeroshot", "order": 3, "title": "NVIDIA Magpie TTS Zeroshot",
+             "profile": "name=magpie-tts-zeroshot,batch_size=8", "container": ZEROSHOT, "port": srv.server_address[1],
+             "cache": str(self.home / ".cache/nim/magpie-tts-zeroshot"),
+             "default_voice": "Magpie-ZeroShot-Multilingual.Female"}
+        self.eng.cfg["voices"]["magpie-zeroshot"] = z
+        return z
+
+    def both_installed(self) -> dict:
+        """Magpie and Zeroshot installed: one image, two install marks."""
+        z = self.zeroshot()
+        self.pulled()
+        self.v._update(installed={"magpie": time.time(), "magpie-zeroshot": time.time()})
+        return z
 
     def fresh(self):
         self.v._cache = None
@@ -453,6 +494,119 @@ class VoiceTests(VoiceBase):
         with self.assertRaisesRegex(ValueError, "built into Vision Server"):
             self.v.begin_remove(self.installer(), "parakeet-v2")
 
+    def test_one_speech_nim_runs_at_a_time_and_the_next_starts_once_the_last_has_stopped(self):
+        self.make()
+        z = self.both_installed()
+        self.v.choose("speak", "magpie")
+        self.mem["available"] = 4.0           # Magpie holds its ~18 GiB beside the model
+        # while Magpie still loads, what it would give back is unknown: it counts for nothing
+        with self.assertRaisesRegex(voice_mod.VoiceError, "needs about 18 GiB free; 4 GiB are free\\. Switch"):
+            self.v.choose("speak", "magpie-zeroshot")
+        self.assertEqual(self.docker.containers[MAGPIE]["status"], "running", "nothing stopped")
+        self.Health.ready = True              # once it's ready, its share counts as Zeroshot's
+        self.fresh()
+        n = len(self.docker.calls)
+        self.v.choose("speak", "magpie-zeroshot")
+        calls = self.docker.calls[n:]
+        stopped = calls.index(["docker", "stop", "-t", "30", MAGPIE])
+        started = next(i for i, c in enumerate(calls) if c[:2] == ["docker", "run"])
+        self.assertLess(stopped, started, "never two loading into the memory at once")
+        self.assertEqual((self.docker.containers[MAGPIE]["status"], self.docker.containers[ZEROSHOT]["status"]),
+                         ("exited", "running"))
+        argv = self.docker.containers[ZEROSHOT]["argv"]
+        self.assertIn("NIM_TAGS_SELECTOR=name=magpie-tts-zeroshot,batch_size=8", argv)
+        self.assertIn(f"127.0.0.1:{z['port']}:9000", argv)
+        self.assertIn(f"{z['cache']}:/opt/nim/.cache", argv)
+        self.assertEqual(argv[-1], self.magpie["image"])
+        self.assertIn("stopped NVIDIA Magpie TTS Multilingual (its memory goes to NVIDIA Magpie TTS Zeroshot)",
+                      "\n".join(self.eng.activity_tail()))
+        self.ZHealth.ready = True
+        self.fresh()
+        fv = self.v.for_vision()["speak"]
+        self.assertEqual((fv["key"], fv["ready"], fv["url"], fv["default_voice"]),
+                         ("magpie-zeroshot", True, f"http://127.0.0.1:{z['port']}", z["default_voice"]))
+        # not even with what Zeroshot gives back: nothing is stopped
+        self.mem["available"] = 1.0
+        with self.assertRaisesRegex(voice_mod.VoiceError, "19 GiB are free, counting the ~18 GiB NVIDIA Magpie TTS "
+                                                          "Zeroshot would give back"):
+            self.v.choose("speak", "magpie")
+        self.assertEqual(self.docker.containers[ZEROSHOT]["status"], "running")
+        # a start that fails leaves the voice as it was
+        self.mem["available"] = 4.0
+        self.docker.broken.add(MAGPIE)
+        with self.assertRaisesRegex(voice_mod.VoiceError, "Couldn't start NVIDIA Magpie TTS Multilingual"):
+            self.v.choose("speak", "magpie")
+        self.assertEqual(self.docker.containers[ZEROSHOT]["status"], "running")
+        self.assertEqual(self.v.chosen()["speak"], "magpie-zeroshot")
+
+    def test_a_switch_pauses_and_resumes_whichever_speech_nim_is_chosen(self):
+        self.make()
+        self.both_installed()
+        self.v.choose("speak", "magpie-zeroshot")
+        job = Job("x", None, ["memory"])
+        self.assertTrue(self.v.pause_for_switch(job))
+        self.assertIn("Paused NVIDIA Magpie TTS Zeroshot while the model loads", log_of(job))
+        self.assertEqual(self.docker.containers[ZEROSHOT]["status"], "exited")
+        self.assertIn("Started NVIDIA Magpie TTS Zeroshot again", self.v.resume_after_switch(job))
+        self.assertEqual(self.docker.containers[ZEROSHOT]["status"], "running")
+        self.assertNotIn(MAGPIE, self.docker.containers, "the one not chosen stays off")
+        self.docker.containers[ZEROSHOT]["status"] = "exited"        # the box rebooted
+        self.assertIn("Started NVIDIA Magpie TTS Zeroshot again", self.v.at_start())
+        self.assertEqual(self.docker.containers[ZEROSHOT]["status"], "running")
+        self.assertNotIn(MAGPIE, self.docker.containers)
+
+    def test_the_second_nim_installs_from_the_image_already_here(self):
+        self.make()
+        z = self.zeroshot()
+        self.pulled()
+        self.v.choose("speak", "magpie")
+        ins = self.installer()
+        ins._stream = lambda *a, **k: self.fail("the image is already here: nothing to pull")
+        self.mem["available"] = 10.0          # too little beside the model and Magpie: says how to make room
+        job = wait(self.v.begin_install(ins, "magpie-zeroshot"))
+        self.assertEqual(job.state, "failed")
+        self.assertIn("or choose Kokoro v1.0 first (that stops NVIDIA Magpie TTS Multilingual), then install again",
+                      job.error)
+        self.mem["available"] = 40.0
+        self.ZHealth.ready = True
+        job = wait(self.v.begin_install(ins, "magpie-zeroshot"))
+        self.assertEqual(job.state, "done", job.error)
+        self.assertIn(f"{z['image']} is already here.", log_of(job))
+        self.assertEqual(self.docker.logins, [], "no sign-in to nvcr.io either")
+        self.assertEqual(self.v.chosen()["speak"], "magpie-zeroshot")
+        self.assertEqual((self.docker.containers[MAGPIE]["status"], self.docker.containers[ZEROSHOT]["status"]),
+                         ("exited", "running"))
+
+    def test_removing_one_of_two_nims_that_share_an_image_leaves_it_to_the_other(self):
+        self.make()
+        z = self.both_installed()
+        self.v.choose("speak", "magpie")
+        caches = {k: Path(e["cache"]) for k, e in (("magpie", self.magpie), ("magpie-zeroshot", z))}
+        for c in caches.values():
+            c.mkdir(parents=True, exist_ok=True)
+            (c / "model.bin").write_bytes(b"m")
+        job = wait(self.v.begin_remove(self.installer(), "magpie"))
+        self.assertEqual(job.state, "done", job.error)
+        self.assertFalse(any(c[:2] == ["docker", "rmi"] for c in self.docker.calls))
+        self.assertIn(z["image"], self.docker.images)
+        self.assertIn(f"kept image {z['image']}: NVIDIA Magpie TTS Zeroshot still uses it", log_of(job))
+        self.assertNotIn(MAGPIE, self.docker.containers)
+        self.assertEqual((caches["magpie"].exists(), caches["magpie-zeroshot"].exists()), (False, True))
+        self.assertEqual((self.v.installed(self.magpie), self.v.installed(z)), (False, True))
+        # one that runs counts too, even without its install mark
+        self.pulled()
+        self.docker.containers[ZEROSHOT] = {"status": "running", "restarts": 0, "label": ""}
+        job = wait(self.v.begin_remove(self.installer(), "magpie"))
+        self.assertEqual(job.state, "done", job.error)
+        self.assertIn(z["image"], self.docker.images)
+        # the last one to go takes the image with it
+        self.v._update(installed={"magpie-zeroshot": time.time()})
+        job = wait(self.v.begin_remove(self.installer(), "magpie-zeroshot"))
+        self.assertEqual(job.state, "done", job.error)
+        self.assertIn(["docker", "rmi", z["image"]], self.docker.calls)
+        self.assertNotIn(z["image"], self.docker.images)
+        self.assertFalse(caches["magpie-zeroshot"].exists())
+
     def test_the_ngc_key_comes_from_settings_then_the_config_then_the_environment(self):
         eng = self.make(key=None)
         old = os.environ.pop("NGC_API_KEY", None)
@@ -494,6 +648,75 @@ class VoiceStorageTests(VoiceBase):
         with self.assertRaisesRegex(storage.StorageError, "Voice tab"):
             st.delete_other("image", self.magpie["image"], job)
         self.assertTrue(snap.is_dir())
+
+
+class VoiceWindowsTests(TempDir):
+    """The Windows edition: no speech NIMs (containers), and a recognizer as plain files in the Swapper's own download
+    folder. The Hugging Face cache links its files, which Windows refuses without Developer Mode; Vision Server runs on
+    the same PC as the same user, so the plain folder is all it needs."""
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(setattr, winplat, "IS_WINDOWS", winplat.IS_WINDOWS)
+        winplat.IS_WINDOWS = True
+        os.environ["SWAPPER_PLATFORM"] = "amd-strix-halo"
+        self.addCleanup(os.environ.pop, "SWAPPER_PLATFORM", None)
+        cfg = self.tmp / "models.json"
+        cfg.write_text(json.dumps(site(public_host="127.0.0.1", runtime_dir=str(self.tmp / "runtime"),
+                                       openclaw={"enabled": False, "user": "pat", "home": str(self.tmp / "home"),
+                                                 "bin": "", "unit": ""})))
+        self.eng = Engine(cfg, self.tmp / "state", catalog_path=CATALOG_PATH, conf_dir=self.tmp)
+        self.eng.status = lambda fresh=False: {"active": None, "loading": None}
+        self.v = self.eng.voice
+        # Hugging Face, faked: the repo lists one file more than the four
+        self.sizes = {"encoder.int8.onnx": 9, "decoder.int8.onnx": 5, "joiner.int8.onnx": 3, "tokens.txt": 2,
+                      "README.md": 4}
+        self.fetched: list[str] = []
+
+        def download(url, dest, size=None, **k):
+            self.fetched.append(url)
+            Path(dest).parent.mkdir(parents=True, exist_ok=True)
+            Path(dest).write_bytes(b"x" * size)
+        listing = {p: {"size": n, "sha256": None} for p, n in self.sizes.items()}
+        for name, fake in (("hf_listing", lambda repo, revision=None, token=None: listing), ("download", download)):
+            self.addCleanup(setattr, fetch, name, getattr(fetch, name))
+            setattr(fetch, name, fake)
+
+    def test_a_recognizer_is_plain_files_in_a_folder_vision_server_can_read(self):
+        eng, v = self.eng, self.v
+        self.assertEqual({x["kind"] for x in eng.cfg["voices"].values()}, {"builtin", "hf-transducer"})
+        e = eng.cfg["voices"]["parakeet-v3"]
+        ins = Installer(eng)
+        job = wait(v.begin_install(ins, "parakeet-v3"))
+        self.assertEqual(job.state, "done", job.error)
+        self.assertEqual(sorted(u.rsplit("/", 1)[1] for u in self.fetched), sorted(voice_mod.TRANSDUCER_FILES))
+        self.assertTrue(all(f"/{e['repo_id']}/resolve/{e['revision']}/" in u for u in self.fetched), self.fetched)
+        hear = v.for_vision()["hear"]
+        self.assertEqual((hear["key"], hear["kind"], hear["ready"]), ("parakeet-v3", "sherpa-transducer", True))
+        folder = Path(hear["folder"])
+        self.assertTrue(folder.is_absolute(), "Vision Server refuses a relative folder")
+        self.assertEqual(folder, eng.runtime_dir / "models" / e["repo_id"])
+        for f in voice_mod.TRANSDUCER_FILES:
+            self.assertTrue((folder / f).is_file() and not (folder / f).is_symlink(), f)
+            self.assertEqual((folder / f).stat().st_size, self.sizes[f], f)
+        self.assertEqual(sorted(p.name for p in folder.iterdir() if p.suffix != ".ok"),
+                         sorted(voice_mod.TRANSDUCER_FILES), "the four files, each beside its .ok marker")
+        self.assertFalse(eng.hf_hub().exists(), "nothing in the Hugging Face cache")
+        # a damaged file: Vision Server keeps its own recognizer until that one file is fetched again
+        (folder / "encoder.int8.onnx").write_bytes(b"x")
+        v._cache = None
+        self.assertEqual((v.for_vision()["hear"]["state"], v.for_vision()["hear"]["ready"]), ("not_installed", False))
+        self.fetched.clear()
+        job = wait(v.begin_install(ins, "parakeet-v3"))
+        self.assertEqual(job.state, "done", job.error)
+        self.assertEqual([u.rsplit("/", 1)[1] for u in self.fetched], ["encoder.int8.onnx"])
+        self.assertTrue(v.for_vision()["hear"]["ready"])
+        # removed: the folder, and its owner's once empty; the download folder itself stays
+        job = wait(v.begin_remove(ins, "parakeet-v3"))
+        self.assertEqual(job.state, "done", job.error)
+        self.assertEqual((folder.exists(), folder.parent.exists(), eng.models_dir.is_dir()), (False, False, True))
+        self.assertEqual(v.chosen()["hear"], "parakeet-v2")
+        self.assertEqual(v.for_vision()["hear"]["kind"], "builtin")
 
 
 # ─────────────────────────────── the API (demo mode) ───────────────────────────────
@@ -553,7 +776,8 @@ class VoiceApiTests(unittest.TestCase):
         cookie = self.login()
         code, v, _ = self.call("/api/voice", cookie=cookie)
         self.assertEqual(code, 200)
-        self.assertEqual([x["key"] for x in v["engines"]], ["kokoro", "magpie", "parakeet-v2", "parakeet-v3"])
+        self.assertEqual([x["key"] for x in v["engines"]], ["kokoro", "magpie", "magpie-zeroshot", "parakeet-v2",
+                                                            "parakeet-v3", "parakeet-ultra"])
         self.assertEqual(v["chosen"], {"speak": "kokoro", "hear": "parakeet-v2"})
         self.assertFalse(v["ngc_key"])
         self.assertEqual(self.call("/api/status", cookie=cookie)[1]["voice"]["speak"]["kind"], "builtin")

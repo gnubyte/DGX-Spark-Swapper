@@ -380,12 +380,13 @@ class Engine:
 
     def _for_edition(self, cfg: dict) -> dict:
         """The Windows edition runs llama.cpp cards only (no Docker, recipes or vLLM there), and of the voices only
-        the ones inside Vision Server: a downloaded one goes into the Hugging Face cache's symlinked layout, which
-        Windows refuses without Developer Mode."""
+        the ones inside Vision Server and the downloaded recognizers, which it keeps as plain files (the Hugging Face
+        cache's symlinked layout needs Developer Mode there): NVIDIA's speech NIMs are containers."""
         if not self.windows_edition:
             return cfg
         cfg["models"] = {k: m for k, m in (cfg.get("models") or {}).items() if m.get("kind") == "llamacpp"}
-        cfg["voices"] = {k: v for k, v in (cfg.get("voices") or {}).items() if v.get("kind") == "builtin"}
+        cfg["voices"] = {k: v for k, v in (cfg.get("voices") or {}).items()
+                         if v.get("kind") in ("builtin", "hf-transducer")}
         cfg["profiles"] = {k: p for k, p in (cfg.get("profiles") or {}).items()
                            if (p.get("entry") or {}).get("kind") == "llamacpp"}
         return cfg

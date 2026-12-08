@@ -204,11 +204,44 @@ class WindowsEngineTests(WindowsEdition):
         self.assertEqual(eng.llama_runner, "process")
         self.assertIn("haloqwen4", eng.models)
         self.assertEqual({m["kind"] for m in eng.models.values()}, {"llamacpp"})
-        self.assertEqual({v["kind"] for v in eng.cfg["voices"].values()}, {"builtin"},
-                         "a downloaded voice needs the Hugging Face cache's symlinks")
+        self.assertEqual({v["kind"] for v in eng.cfg["voices"].values()}, {"builtin", "hf-transducer"},
+                         "no speech NIM (a container); a downloaded recognizer comes as plain files")
+        self.assertIn("parakeet-v3", eng.cfg["voices"])
+        kinds = {"kokoro": {"kind": "builtin"}, "magpie": {"kind": "nim"}, "parakeet-v3": {"kind": "hf-transducer"}}
+        self.assertEqual(set(eng._for_edition({**eng.cfg, "voices": kinds})["voices"]), {"kokoro", "parakeet-v3"})
         self.assertEqual(set(eng.cfg["profiles"]), {"llamacpp-gguf"}, "Add from Hugging Face: GGUFs only")
         self.assertEqual(eng.runtime_dir, self.tmp / "runtime")
         self.assertFalse(eng.openclaw_in_use())
+
+    def test_a_downloaded_recognizer_is_plain_files_in_a_rooted_folder(self):
+        import installer as installer_mod
+        eng = self.make()
+        eng.status = lambda fresh=False: {"active": None, "loading": None}
+        repo = eng.cfg["voices"]["parakeet-v3"]["repo_id"]
+        files = ("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt")
+
+        def download(url, dest, size=None, **kw):
+            Path(dest).parent.mkdir(parents=True, exist_ok=True)
+            Path(dest).write_bytes(b"x" * size)
+        ins = installer_mod.Installer(eng)
+        with mock.patch.object(fetch, "hf_listing", return_value={f: {"size": 4, "sha256": None} for f in files}), \
+                mock.patch.object(fetch, "download", side_effect=download):
+            job = eng.voice.begin_install(ins, "parakeet-v3")
+            self.assertTrue(wait_for(lambda: job.state != "running"))
+        self.assertEqual(job.state, "done", job.error)
+        hear = eng.voice.for_vision()["hear"]
+        self.assertEqual((hear["kind"], hear["ready"]), ("sherpa-transducer", True))
+        folder = Path(hear["folder"])
+        self.assertTrue(folder.is_absolute(), "Vision Server refuses a relative folder")
+        self.assertEqual(folder, self.tmp / "runtime" / "models" / repo)
+        for f in files:
+            self.assertTrue((folder / f).is_file() and not (folder / f).is_symlink(), f)
+        self.assertFalse(eng.hf_hub().exists(), "nothing in the Hugging Face cache")
+        job = eng.voice.begin_remove(ins, "parakeet-v3")
+        self.assertTrue(wait_for(lambda: job.state != "running"))
+        self.assertEqual(job.state, "done", job.error)
+        self.assertFalse(folder.exists())
+        self.assertEqual(eng.voice.for_vision()["hear"]["kind"], "builtin", "Vision Server hears with its own again")
 
     def test_the_model_api_is_this_pcs_own(self):
         eng = self.make()

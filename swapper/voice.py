@@ -1,14 +1,17 @@
 """The Voice tab: the speech models Vision Server (Sparkia) talks with — chosen, installed, started and paused here.
 
 Two roles. "speak" turns Vision Server's replies into speech; "hear" turns what is said to it into text. Each has a
-built-in choice that runs inside Vision Server (Kokoro, Parakeet TDT v2: it fetches those itself) and an NVIDIA
-upgrade the Swapper manages:
+built-in choice that runs inside Vision Server (Kokoro, Parakeet TDT v2: it fetches those itself) and upgrades the
+Swapper manages:
 
-- Magpie TTS Multilingual: NVIDIA's speech NIM in a container (`swapper-voice-magpie`) whose HTTP API listens on
-  127.0.0.1 only. It holds ~18 GiB of the Spark's memory, so a model switch pauses it and starts it again once
-  there's room; Vision Server speaks with Kokoro meanwhile.
-- Parakeet TDT 0.6B v3: sherpa-onnx's int8 export, downloaded into the box user's Hugging Face cache, which Vision
-  Server loads the way it loads its own v2.
+- NVIDIA speech NIMs (Magpie TTS Multilingual, Magpie TTS Zeroshot): each in its own container (`swapper-voice-…`)
+  whose HTTP API listens on 127.0.0.1 only. One holds ~18 GiB of the Spark's memory, so only the chosen one runs,
+  and a model switch pauses it and starts it again once there's room; Vision Server speaks with Kokoro meanwhile.
+  Zeroshot comes in Magpie's container image, so removing one leaves the image to the other.
+- Parakeet TDT 0.6B v3 and its kin: sherpa-onnx's int8 NeMo transducers, downloaded into the box user's Hugging Face
+  cache, which Vision Server loads the way it loads its own v2. The Windows edition keeps them as plain files in the
+  Swapper's own download folder instead: the cache links its files, and Windows refuses links without Developer
+  Mode.
 
 Vision Server follows the choice through /api/status ("voice": `for_vision`) and falls back to its built-in models
 whenever a choice isn't ready, so a conversation never goes silent.
@@ -230,17 +233,43 @@ class Voice:
         sh(["docker", "stop", "-t", "30", e["container"]], timeout=90)
         return True
 
-    def room(self, e: dict) -> tuple[bool, float]:
-        """(whether there's memory to start it beside what runs now, GiB available)."""
-        available = float(meminfo().get("available") or 0)
+    def room(self, e: dict, freed: float = 0.0) -> tuple[bool, float]:
+        """(whether there's memory to start it beside what runs now, GiB available). `freed`: what another voice NIM
+        that stops first gives back."""
+        available = float(meminfo().get("available") or 0) + freed
         return available >= float(e.get("need_gib", 18)) + 2, available
 
     def _installed_mark(self, e: dict) -> bool:
         return bool((self._state().get("installed") or {}).get(e["key"]))
 
+    def _other_nims(self, key: str, role: str | None) -> list[dict]:
+        """The other speech NIMs of `role`: only one of a role runs, the chosen one."""
+        return [e2 for k2, e2 in self.entries.items()
+                if k2 != key and e2.get("role") == role and e2.get("kind") == "nim"]
+
+    def _image_users(self, key: str, e: dict) -> list[str]:
+        """The other voice models that still use `e`'s container image (installed, or running): NVIDIA ships Magpie
+        TTS Zeroshot in Magpie's image, so removing one of them must leave the image to the other."""
+        return [e2.get("title", k2) for k2, e2 in self.entries.items()
+                if k2 != key and e2.get("kind") == "nim" and e2.get("image") == e.get("image")
+                and (self._installed_mark(e2) or self.container(e2)[0] in ("running", "restarting"))]
+
     # ── state of each entry ──
     def transducer_folder(self, e: dict) -> Path:
+        """The folder Vision Server loads the four files from: the Hugging Face cache's snapshot of the pinned commit,
+        or on the Windows edition the plain files in the Swapper's own download folder (plain_files), as an absolute
+        path (Vision Server refuses a relative one)."""
+        if self.engine.windows_edition:
+            return Path(os.path.abspath(self.engine.models_dir / fetch.check_repo_id(e["repo_id"])))
         return fetch.hf_repo_dir(self.engine.hf_hub(), e["repo_id"]) / "snapshots" / e["revision"]
+
+    @staticmethod
+    def plain_files(e: dict) -> list[dict]:
+        """A transducer's four files as a GGUF card lists its own ("files", the hf_files step): fetched at the pinned
+        commit into <models dir>/<repo id>/ and checked against what Hugging Face lists (the size, and the SHA-256 where
+        it gives one), each with a .ok marker beside it. That is the Windows edition's layout: no links, so nothing
+        needs Developer Mode."""
+        return [{"repo": e["repo_id"], "revision": e["revision"], "path": f} for f in TRANSDUCER_FILES]
 
     def installed(self, e: dict) -> bool:
         kind = e.get("kind")
@@ -249,6 +278,8 @@ class Voice:
         if kind == "hf-transducer":
             if engine_mod.DEMO:
                 return self._installed_mark(e)
+            if self.engine.windows_edition:     # each file the size its download recorded (its .ok marker)
+                return all(self.engine.file_verified(f["repo"], f["path"]) for f in self.plain_files(e))
             folder = self.transducer_folder(e)
             return all(fetch.exists(folder / f) for f in TRANSDUCER_FILES) and bool(
                 self.engine.hf_status(e["repo_id"], e["revision"], include=list(e.get("include") or TRANSDUCER_FILES)
@@ -346,7 +377,8 @@ class Voice:
     # ── choosing ──
     def choose(self, role: str, key: str, by: str = "the page") -> dict:
         """Make `key` the one Vision Server uses for `role`. An NVIDIA NIM is started (it must fit beside the model
-        that's serving); a NIM no longer chosen is stopped, so its memory goes back to the model."""
+        that's serving); a NIM no longer chosen is stopped, so its memory goes back to the model. Only one NIM of a
+        role runs: the one running now stops before another starts, and the memory it gives back counts as free."""
         if role not in ROLES:
             raise ValueError("Choose a role: speak or hear.")
         e = self.entry(key)
@@ -355,24 +387,42 @@ class Voice:
         with self._lock:
             if not self.installed(e):
                 raise VoiceError(f"{e['title']} isn't installed. Install it first.")
+            others = self._other_nims(key, role)
             if e.get("kind") == "nim":
                 running = self.container(e)[0] in ("running", "restarting")
                 if not running and self.switching():
                     raise VoiceError(f"A model is loading. Choose {e['title']} once the switch is done: the memory "
                                      "it has left decides whether there's room.")
                 if not running:
-                    fits, available = self.room(e)
+                    busy = [e2 for e2 in others if self.container(e2)[0] in ("running", "restarting")]
+                    # a ready one gives its share back; one still loading holds an unknown part of it, so it counts 0
+                    giving = [e2 for e2 in busy if self.nim_ready(e2)]
+                    freed = sum(float(e2.get("need_gib", 18)) for e2 in giving)
+                    fits, available = self.room(e, freed)
                     if not fits:
                         serving = self.engine.status().get("active")
                         beside = f" next to {self.engine.models[serving]['title']}" if serving in self.engine.models else ""
+                        back = (f", counting the ~{freed:.0f} GiB {' and '.join(x['title'] for x in giving)} would "
+                                "give back" if giving else "")
                         raise VoiceError(
                             f"{e['title']} needs about {e.get('need_gib', 18)} GiB free; {available:.0f} GiB are free"
-                            f"{beside}. Switch to a smaller model on the Models tab first, or keep the built-in voice.")
-                    self.start_nim(e)
-            for k2, e2 in self.entries.items():
-                if k2 != key and e2.get("role") == role and e2.get("kind") == "nim":
-                    if self.stop_nim(e2):
-                        self.engine.activity(f"Voice: stopped {e2['title']} (its memory goes back to the model)")
+                            f"{beside}{back}. Switch to a smaller model on the Models tab first, or keep the built-in "
+                            "voice.")
+                    for e2 in busy:      # first: two loading at once could run the box out of memory
+                        self.stop_nim(e2)
+                        self.engine.activity(f"Voice: stopped {e2['title']} (its memory goes to {e['title']})")
+                    try:
+                        self.start_nim(e)
+                    except Exception:
+                        for e2 in busy:  # a start that fails leaves the voice as it was
+                            try:
+                                self.start_nim(e2)
+                            except Exception:  # noqa: BLE001 — the first failure is the one to report
+                                pass
+                        raise
+            for e2 in others:
+                if self.stop_nim(e2):
+                    self.engine.activity(f"Voice: stopped {e2['title']} (its memory goes back to the model)")
             chosen = {**self.chosen(), role: key}
             hist = (list(self._state().get("history") or []) + [
                 {"at": time.time(), "role": role, "key": key, "by": by}])[-20:]
@@ -477,6 +527,9 @@ class Voice:
         job.say(f"Installing {e['title']} — {(e.get('install') or {}).get('time', '')}".rstrip(" —"))
         if engine_mod.DEMO:
             time.sleep(1)
+        elif self.engine.windows_edition:
+            # plain files, fetched and checked the way a GGUF card's are (the cache's links need Developer Mode)
+            installer._step_hf_files(job, {"files": self.plain_files(e)}, {"do": "hf_files"})
         else:
             installer._step_hf_snapshot(job, e, {"repo": e["repo_id"], "revision": e["revision"],
                                                  "include": list(e.get("include") or TRANSDUCER_FILES)})
@@ -524,9 +577,14 @@ class Voice:
                 time.sleep(1 if engine_mod.DEMO else 5)
         fits, available = self.room(e)
         if not fits and self.container(e)[0] != "running":
+            # another speech NIM that runs holds memory too: choosing the built-in voice stops it
+            busy = [x["title"] for x in self._other_nims(e["key"], e.get("role"))
+                    if self.container(x)[0] in ("running", "restarting")]
+            builtin = self.entries.get(self._default(e["role"]) or "") if busy and e.get("role") in ROLES else None
+            also = f", or choose {builtin['title']} first (that stops {' and '.join(busy)})" if builtin else ""
             raise VoiceError(f"{e['title']} needs about {e.get('need_gib', 18)} GiB free to start and {available:.0f} "
-                             "GiB are free. Switch to a smaller model on the Models tab, then install again: the "
-                             "container is already downloaded.")
+                             f"GiB are free. Switch to a smaller model on the Models tab{also}, then install again: "
+                             "the container is already downloaded.")
         self.start_nim(e, say=job.say)
         job.step("start", "done")
 
@@ -611,11 +669,25 @@ class Voice:
                         sh(["docker", "rm", "-f", e["container"]], timeout=120)
                         job.say(f"removed container {e['container']}")
                     if self.image_present(e):
-                        rc, out = sh(["docker", "rmi", e["image"]], timeout=300)
-                        job.say(f"removed image {e['image']}" if rc == 0 else f"⚠ couldn't remove {e['image']}: {out[-200:]}")
+                        users = self._image_users(key, e)
+                        if users:
+                            job.say(f"kept image {e['image']}: {' and '.join(users)} still "
+                                    f"{'uses' if len(users) == 1 else 'use'} it")
+                        else:
+                            rc, out = sh(["docker", "rmi", e["image"]], timeout=300)
+                            job.say(f"removed image {e['image']}" if rc == 0 else
+                                    f"⚠ couldn't remove {e['image']}: {out[-200:]}")
                     freed = installer.storage.remove_path(Path(e["cache"]), job) or freed
             elif e.get("kind") == "hf-transducer" and not engine_mod.DEMO:
-                freed = installer.storage.remove_path(fetch.hf_repo_dir(self.engine.hf_hub(), e["repo_id"]), job)
+                if self.engine.windows_edition:
+                    folder = self.transducer_folder(e)
+                    freed = installer.storage.remove_path(folder, job)
+                    try:
+                        folder.parent.rmdir()       # its owner's folder too, once nothing else of theirs is in it
+                    except OSError:
+                        pass
+                else:
+                    freed = installer.storage.remove_path(fetch.hf_repo_dir(self.engine.hf_hub(), e["repo_id"]), job)
             marks = dict(self._state().get("installed") or {})
             marks.pop(key, None)
             self._update(installed=marks)
