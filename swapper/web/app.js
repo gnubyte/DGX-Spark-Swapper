@@ -94,11 +94,91 @@ const apiPort = () => (status && status.front && status.front.port) || 8888;
 let isDemo = false;
 let activeTab = "models";
 
+/* ───────────── version line ───────────── */
+
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+  "November", "December"];
+// "8 December 2026", in English whatever the browser's language, like the rest of the page
+const fmtDay = (d) => `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+// The release date as the server gives it, "2026-12-08". Built from its parts, as a date where this browser is:
+// new Date("2026-12-08") would be midnight UTC, which is still 7 December west of Greenwich.
+function fmtReleased(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ""));
+  if (!m) return "";
+  const d = new Date(+m[1], +m[2] - 1, +m[3]);
+  return d.getMonth() === +m[2] - 1 ? fmtDay(d) : "";   // "2026-02-30" isn't a day
+}
+// When a newer release was published on GitHub (a full time, "2026-12-08T09:30:00Z"): the day that was here
+function fmtPublished(t) {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(t))) return fmtReleased(t);
+  const d = t ? new Date(t) : null;
+  return d && !isNaN(d) ? fmtDay(d) : "";
+}
+// "Version 2026.12.8 · Released 8 December 2026"; just "Version 2.8.0" when the version isn't a date
+function versionLine(version, released) {
+  if (!version) return "";
+  const day = fmtReleased(released);
+  return `Version ${version}${day ? ` · Released ${day}` : ""}`;
+}
+
+/* ───────────── the festive season: 1 December – 6 January ───────────── */
+/* By this browser's own calendar, so it starts and ends at midnight where the person is. To see it on another day,
+   add ?xmas=1 (or ?xmas=0 to hide it) to the page's address, or set localStorage "swapper.xmas" to "on" or "off" in
+   the browser's console (remove it to follow the calendar again). The "Snow" switch beside the version line turns
+   just the snow off, remembered in this browser as "swapper.snow". The look is in app.css's festive block. */
+
+const inSeason = (d = new Date()) => d.getMonth() === 11 || (d.getMonth() === 0 && d.getDate() <= 6);
+// localStorage can be switched off or full: then the season follows the calendar and the switch lasts this visit
+function stored(key) { try { return localStorage.getItem(key); } catch (_) { return null; } }
+function remember(key, value) { try { localStorage.setItem(key, value); } catch (_) { /* this visit only */ } }
+
+function festiveSeason() {
+  const q = new URLSearchParams(location.search).get("xmas");
+  if (q === "1" || q === "0") return q === "1";
+  const o = stored("swapper.xmas");
+  if (o === "on" || o === "off") return o === "on";
+  return inSeason();
+}
+
+function applyFestive() {
+  const season = festiveSeason();
+  const snow = season && stored("swapper.snow") !== "off";
+  document.body.classList.toggle("xmas", season);
+  document.body.classList.toggle("snowing", snow);
+  if (snow && !document.querySelector("body > .snow")) {
+    const flakes = el("div", "snow");   // decoration only: hidden from screen readers, and clicks go through it
+    flakes.setAttribute("aria-hidden", "true");
+    document.body.prepend(flakes);
+  }
+  $("snow-wrap").hidden = !season;
+  $("snow-toggle").checked = snow;
+}
+
+$("snow-toggle").addEventListener("change", () => {
+  remember("swapper.snow", $("snow-toggle").checked ? "on" : "off");
+  applyFestive();
+});
+// a page left open into December (or past 6 January) catches up the next time it's looked at
+document.addEventListener("visibilitychange", () => { if (!document.hidden) applyFestive(); });
+
+// On a phone the section tabs are a strip that scrolls sideways: bring the chosen one into view, without moving
+// the page itself.
+function revealTab(t) {
+  const strip = t.parentElement;
+  if (!strip || strip.scrollWidth <= strip.clientWidth) return;
+  const pad = 28;   // past the shade at either end
+  const lo = t.offsetLeft - pad, hi = t.offsetLeft + t.offsetWidth + pad - strip.clientWidth;
+  if (strip.scrollLeft > lo) strip.scrollLeft = Math.max(0, lo);
+  else if (strip.scrollLeft < hi) strip.scrollLeft = hi;
+}
+
 /* ───────────── gate: one-time setup, then sign-in ───────────── */
 
 let setupMode = false;
 
 async function boot() {
+  $("boot-note").hidden = true;
+  applyFestive();
   let s;
   try { s = await api("/api/session"); } catch (e) { return showGateError(e.message); }
   session = s;
@@ -115,6 +195,9 @@ async function boot() {
   $("gate-pass2-wrap").hidden = !setupMode;
   $("gate-pass").autocomplete = setupMode ? "new-password" : "current-password";
   $("gate-btn").textContent = setupMode ? "Create admin login" : "Sign in";
+  // /api/session answers before signing in too, so the sign-in card can say which version this is
+  $("gate-ver").textContent = versionLine(s.version, s.released);
+  $("gate-ver").hidden = !s.version;
   $("gate-user").focus();
 }
 
@@ -161,7 +244,8 @@ function showDash() {
   $("tab-users").hidden = !admin;
   $("tab-settings").hidden = !admin;
   $("plat").textContent = `${session.platform_label || ""}${isWin() ? " · Windows" : ""}`;
-  $("ver").textContent = `Spark Swapper ${session.version || ""}${session.hostname ? ` · ${session.hostname}` : ""}`;
+  $("ver").textContent = ["Spark Swapper", versionLine(session.version, session.released), session.hostname]
+    .filter(Boolean).join(" · ");
   const wanted = sectionId((location.hash || "").slice(1));
   if (SECTION_TABS.has(wanted)) switchTab(SECTION_TABS.get(wanted), wanted);
   else switchTab(TABS.includes(wanted) && (admin || !["users", "settings"].includes(wanted)) ? wanted : "models");
@@ -171,8 +255,9 @@ function showDash() {
 function switchTab(name, anchor) {
   activeTab = name;
   for (const t of document.querySelectorAll(".tab")) {
-    t.classList.toggle("on", t.dataset.tab === name);
-    t.setAttribute("aria-selected", t.dataset.tab === name ? "true" : "false");
+    const on = t.dataset.tab === name;
+    t.classList.toggle("on", on);
+    if (on) { t.setAttribute("aria-current", "page"); revealTab(t); } else t.removeAttribute("aria-current");
   }
   for (const tab of TABS) $(`pane-${tab === "provision" ? "provision" : tab}`).hidden = name !== tab;
   history.replaceState(null, "", `#${name}`);
@@ -1547,7 +1632,8 @@ async function loadConnect(anchor) {
     renderTokens(toks.tokens || []);
     $("fp").textContent = info.fingerprint || "(no certificate yet)";
     const target = anchor && $(sectionId(anchor));
-    if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+    const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (target) target.scrollIntoView({ behavior: calm ? "auto" : "smooth", block: "start" });
   } catch (e) {
     if (e.status === 401) return boot();
     toast(e.message);
@@ -1674,7 +1760,7 @@ const TOOLS = [
     ...(v.win ? [] : [snip(`export OPENAI_BASE_URL="${v.base}"\nexport OPENAI_API_KEY="${v.key}"\nexport OPENAI_MODEL="${v.model}"`, "macOS / Linux")]),
     snip(`setx OPENAI_BASE_URL "${v.base}"\nsetx OPENAI_API_KEY "${v.key}"\nsetx OPENAI_MODEL "${v.model}"`, "Windows (new terminals pick these up)"),
   ] },
-  { key: "vision", label: "Vision", build: () => [
+  { key: "vision", label: "Vision", build: (v) => [
     rich("p", v.win ? "Vision Server on this PC connects with a **connection code** — no copying of addresses or keys, and it can switch models for you."
       : "Vision for Mac and Vision for Windows connect with a **connection code** — no copying of addresses or keys, and they can switch models on this box for you."),
     (() => { const p = el("p"); const a = el("a", "", "Create a connection code ↑"); a.href = "#vision"; a.dataset.goto = "connect"; p.append(a); return p; })(),
@@ -1758,7 +1844,7 @@ const TOOLS = [
   ] },
 ];
 
-function renderTools() {
+function renderTools(focus) {
   const info = connectInfo;
   if (!info) return;
   const v = {
@@ -1766,19 +1852,38 @@ function renderTools() {
     boxName: info.name || "Spark", anthropic: !!info.anthropic_api, title: info.title || "", win: isWin(),
     inputs: info.inputs || [], anthropicModels: info.anthropic_models || [], visionModels: info.vision_models || [],
   };
+  const shown = TOOLS.filter((x) => !(v.win && x.key === "openclaw"));
+  const tool = shown.find((t) => t.key === toolKey) || shown[0];
+  // a set of tabs as screen readers and keyboards expect them: Tab stops on the chosen pill only, and the arrow
+  // keys, Home and End move along the row and show that tool
+  const pick = (t) => { toolKey = t.key; renderTools(true); };
   const pills = $("tool-pills");
   pills.replaceChildren();
-  for (const t of TOOLS.filter((x) => !(v.win && x.key === "openclaw"))) {
-    const b = el("button", `pill${t.key === toolKey ? " on" : ""}`, t.label);
+  shown.forEach((t, i) => {
+    const on = t === tool;
+    const b = el("button", `pill${on ? " on" : ""}`, t.label);
+    b.type = "button";
+    b.id = `tool-${t.key}`;
+    b.tabIndex = on ? 0 : -1;
     b.setAttribute("role", "tab");
-    b.setAttribute("aria-selected", t.key === toolKey ? "true" : "false");
-    b.addEventListener("click", () => { toolKey = t.key; renderTools(); });
+    b.setAttribute("aria-selected", on ? "true" : "false");
+    b.setAttribute("aria-controls", "tool-body");
+    b.addEventListener("click", () => pick(t));
+    b.addEventListener("keydown", (ev) => {
+      const j = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: shown.length - 1 }[ev.key];
+      if (j === undefined) return;
+      ev.preventDefault();
+      pick(shown[(j + shown.length) % shown.length]);
+    });
     pills.append(b);
-  }
-  const tool = TOOLS.find((t) => t.key === toolKey) || TOOLS[0];
+  });
   const body = el("div", "tool");
   body.append(...tool.build(v));
-  $("tool-body").replaceChildren(body);
+  const panel = $("tool-body");
+  panel.setAttribute("role", "tabpanel");
+  panel.setAttribute("aria-labelledby", `tool-${tool.key}`);
+  panel.replaceChildren(body);
+  if (focus) $(`tool-${tool.key}`).focus();
 }
 
 /* ───────────── provisioning ───────────── */
@@ -1908,9 +2013,10 @@ async function loadUpdates() {
 }
 
 function renderUpdates(u) {
-  $("upd-current").textContent = `This is ${u.current}`;
+  $("upd-current").textContent = versionLine(u.current, u.released);
   const st = $("upd-status");
-  if (u.available) st.textContent = `Version ${u.latest} is available${u.published ? ` (released ${new Date(u.published).toLocaleDateString()})` : ""}.`;
+  const pub = fmtPublished(u.published);
+  if (u.available) st.textContent = `Version ${u.latest} is available${pub ? ` (released ${pub})` : ""}.`;
   else if (u.latest) st.textContent = `Up to date. The latest release is ${u.latest}.`;
   else st.textContent = u.last_error || "Not checked yet.";
   if (u.last_check) st.textContent += ` Last checked ${fmtWhen(u.last_check)}.`;
@@ -1947,7 +2053,7 @@ function renderAbout() {
     ["Hardware", session.platform_label || session.platform || "?"],
     ...(isWin() ? [["Edition", "Windows (this PC only, on 127.0.0.1)"]] : []),
     ["Host name", session.hostname || "?"],
-    ["Version", session.version || "?"],
+    ["Version", versionLine(session.version, session.released).replace(/^Version /, "") || "?"],
     ["Models offered", status ? `${Object.keys(status.models).length} (for this hardware)` : "—"],
   ];
   $("about").replaceChildren(...rows.map(([k, v]) => {

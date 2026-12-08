@@ -1,4 +1,4 @@
-"""Draw Spark Swapper's icon (the page's favicon: a teal disc with a white bolt) into a Windows .ico.
+"""Draw Spark Swapper's icon (the page's favicon: an evergreen disc with a white bolt) into a Windows .ico.
 
     python make-icon.py SparkSwapper.ico
 
@@ -11,7 +11,7 @@ import sys
 import zlib
 
 SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
-TEAL = (0x5F, 0x9B, 0x8C)
+EVERGREEN = (0x2E, 0x6B, 0x55)   # #2e6b55, the page's --accent and its favicon: change all three together
 WHITE = (0xFF, 0xFF, 0xFF)
 # The favicon's 32x32 drawing: a disc at (16, 16), radius 13, and the bolt "M17 6 10 18h5l-1 8 7-12h-5z".
 CX, CY, R = 16.0, 16.0, 13.0
@@ -50,7 +50,7 @@ def draw(size: int) -> bytes:
                 rows += b"\0\0\0\0"
                 continue
             w = bolt / disc
-            rgb = [round(t * (1 - w) + h * w) for t, h in zip(TEAL, WHITE)]
+            rgb = [round(t * (1 - w) + h * w) for t, h in zip(EVERGREEN, WHITE)]
             rows += bytes(rgb) + bytes([round(255 * disc / (SS * SS))])
     return bytes(rows)
 

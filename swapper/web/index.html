@@ -5,12 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>Spark Swapper</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%235f9b8c'/%3E%3Cpath d='M17 6 10 18h5l-1 8 7-12h-5z' fill='white'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%232e6b55'/%3E%3Cpath d='M17 6 10 18h5l-1 8 7-12h-5z' fill='white'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/static/app.css">
 <script src="/static/app.js" defer></script>
 </head>
 <body>
 <div id="app" class="shell">
+
+  <!-- Shown until app.js starts; app.js hides it. If the script never loads, this says why the page is empty. -->
+  <p id="boot-note" class="boot-note muted">Loading Spark Swapper… If this stays, reload the page. It needs JavaScript.</p>
 
   <!-- One-time setup / sign-in -->
   <section id="gate" class="gate" hidden>
@@ -31,6 +34,7 @@
         <p id="gate-err" class="err" role="alert"></p>
         <button id="gate-btn" class="btn primary wide" type="submit">Continue</button>
       </form>
+      <p class="muted small gate-ver" id="gate-ver" hidden></p>
     </div>
   </section>
 
@@ -47,7 +51,7 @@
         <button class="tab" data-tab="users" id="tab-users" hidden>Users</button>
         <button class="tab" data-tab="settings" id="tab-settings" hidden>Settings<i class="badge" id="upd-dot" hidden></i></button>
       </nav>
-      <nav class="acct">
+      <nav class="acct" aria-label="Account">
         <span class="who" id="who"></span>
         <button class="link" id="btn-password">Change password</button>
         <button class="link" id="btn-logout">Sign out</button>
@@ -351,7 +355,7 @@
           </div>
           <p id="upd-status"></p>
           <label class="check"><input type="checkbox" id="upd-check"> Check GitHub for a new version every Sunday</label>
-          <label class="check"><input type="checkbox" id="upd-auto"> Install new versions automatically <span class="muted small">— models keep serving; only this page restarts</span></label>
+          <label class="check"><input type="checkbox" id="upd-auto"> <span>Install new versions automatically <span class="muted small">— models keep serving; only this page restarts</span></span></label>
           <p class="muted small" id="upd-next"></p>
           <div class="row">
             <button class="btn ghost" id="btn-upd-check">Check now</button>
@@ -392,7 +396,10 @@
         </section>
       </div>
     </main>
-    <p class="muted small ver" id="ver"></p>
+    <div class="ver-row">
+      <p class="muted small ver" id="ver"></p>
+      <label class="snow-switch" id="snow-wrap" hidden><input type="checkbox" id="snow-toggle" role="switch"><span aria-hidden="true"></span>Snow</label>
+    </div>
   </section>
 
   <dialog id="confirm">

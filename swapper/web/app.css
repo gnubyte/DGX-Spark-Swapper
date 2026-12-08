@@ -1,37 +1,67 @@
+/* "Evergreen". Every text colour here keeps 4.5:1 or more on the backgrounds it's used on, in light and dark, and
+   field edges, focus rings and status marks keep 3:1. The brand is --accent: the favicon in index.html and
+   packaging/windows/make-icon.py draw the same evergreen, so change all three together. */
 :root {
-  --bg: #f4f1ea;
-  --bg-2: #ece7dc;
-  --card: #fffdf8;
-  --ink: #23302d;
-  --muted: #6d7a75;
-  --line: #ded7c8;
-  --accent: #5f9b8c;
+  --bg: #f6f4ef;
+  --bg-2: #ece8df;
+  --card: #fffefa;
+  --ink: #1d2925;
+  --muted: #56635e;
+  --line: #ddd6c8;
+  --accent: #2e6b55;
   --accent-ink: #ffffff;
-  --accent-soft: #dcebe6;
-  --warm: #c98f4a;
-  --warm-soft: #f5e6d2;
-  --bad: #b5564e;
-  --bad-soft: #f5dedb;
-  --shadow: 0 1px 2px rgba(35, 48, 45, .05), 0 8px 24px rgba(35, 48, 45, .06);
+  --accent-soft: #dcece4;
+  --warm: #ad7b26;
+  --warm-soft: #f7ebd3;
+  --bad: #b0482f;
+  --bad-soft: #f8e1da;
+  --shadow: 0 1px 2px rgba(29, 41, 37, .05), 0 8px 24px rgba(29, 41, 37, .06);
   --radius: 16px;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  /* text on the soft fills (chips, tags, notes), where the fill colours themselves would be too faint */
+  --accent-text: #24594a;
+  --warm-text: #7f5310;
+  --bad-text: #9c3f28;
+  --on-bad: #ffffff;
+  --link: #2a6650;
+  --edge: #848d88;           /* what outlines a field or a switch, so it can be found: 3:1 on cards and the page */
+  --focus: var(--accent);
+  --backdrop: rgba(29, 41, 37, .35);
+  --nv: #76b900;             /* NVIDIA's green: the NVIDIA tag only */
+  --nv-text: #456a14;
+  /* the festive layer only (body.xmas, 1 Dec – 6 Jan): never used for text or for a status */
+  --festive: #b3263a;
+  --gold: #c99a1e;
+  --snow: rgba(112, 146, 172, .55);
+  accent-color: var(--accent);
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #141a19;
-    --bg-2: #1a2120;
-    --card: #1d2524;
-    --ink: #e6ece9;
-    --muted: #93a19c;
-    --line: #2c3634;
-    --accent: #79b6a6;
-    --accent-ink: #0f1514;
-    --accent-soft: #223a34;
-    --warm: #d9a15e;
-    --warm-soft: #3a2e20;
-    --bad: #e08077;
-    --bad-soft: #3b2322;
+    --bg: #0e1513;
+    --bg-2: #141e1b;
+    --card: #18221f;
+    --ink: #e7eeeb;
+    --muted: #9cada7;
+    --line: #28352f;
+    --accent: #6fc4a2;
+    --accent-ink: #08130f;
+    --accent-soft: #1b3a2f;
+    --warm: #e2b15e;
+    --warm-soft: #3a2e1a;
+    --bad: #f0957a;
+    --bad-soft: #3d241c;
     --shadow: 0 1px 2px rgba(0,0,0,.3), 0 8px 24px rgba(0,0,0,.25);
+    --accent-text: #7fd0ae;
+    --warm-text: #ebbd6e;
+    --bad-text: #f6a68e;
+    --on-bad: #1d0d08;
+    --link: #86d6b4;
+    --edge: #66756e;
+    --backdrop: rgba(0, 0, 0, .5);
+    --nv-text: #a3ce5e;
+    --festive: #ff8597;
+    --gold: #f0c65a;
+    --snow: rgba(255, 255, 255, .5);
   }
 }
 
@@ -46,6 +76,7 @@ body {
 }
 [hidden] { display: none !important; }
 .shell { max-width: 980px; margin: 0 auto; padding: 24px 16px 48px; }
+a { color: var(--link); text-underline-offset: 2px; }
 .muted { color: var(--muted); }
 .small { font-size: 13px; }
 h1, h2, h3 { font-weight: 600; letter-spacing: -.01em; margin: 0; }
@@ -53,14 +84,19 @@ h1 { font-size: 24px; }
 h2 { font-size: 16px; }
 h3 { font-size: 18px; margin-bottom: 8px; }
 
-/* brand mark */
-.mark { width: 44px; height: 44px; border-radius: 50%; background: var(--accent); position: relative; margin: 0 auto 16px; }
-.mark::after { content: ""; position: absolute; inset: 0; background: no-repeat center/55% url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M13 2 5 14h6l-1 8 8-12h-6z' fill='white'/%3E%3C/svg%3E"); }
+/* brand mark: the evergreen disc and its bolt (the bolt takes --accent-ink, so it stays clear on the lighter dark-mode
+   disc too) */
+.mark { width: 44px; height: 44px; border-radius: 50%; background: var(--accent); position: relative; margin: 0 auto 16px;
+        flex: none; forced-color-adjust: none; }
+.mark::after { content: ""; position: absolute; inset: 0; background: var(--accent-ink);
+  -webkit-mask: no-repeat center/55% url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M13 2 5 14h6l-1 8 8-12h-6z'/%3E%3C/svg%3E");
+  mask: no-repeat center/55% url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M13 2 5 14h6l-1 8 8-12h-6z'/%3E%3C/svg%3E"); }
 .mark.small { width: 26px; height: 26px; margin: 0 10px 0 0; display: inline-block; vertical-align: middle; }
 
 /* buttons */
 .btn { font: inherit; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--ink);
-       padding: 10px 18px; cursor: pointer; transition: transform .15s ease, background .2s ease, opacity .2s; }
+       padding: 10px 18px; cursor: pointer; text-decoration: none;
+       transition: transform .15s ease, background .2s ease, opacity .2s; }
 .btn:hover:not(:disabled) { transform: translateY(-1px); }
 .btn:disabled { opacity: .5; cursor: default; }
 .btn.primary { background: var(--accent); border-color: transparent; color: var(--accent-ink); font-weight: 600; }
@@ -70,6 +106,7 @@ h3 { font-size: 18px; margin-bottom: 8px; }
 .link { background: none; border: 0; color: var(--muted); font: inherit; cursor: pointer; padding: 4px 8px; }
 .link:hover { color: var(--ink); }
 .row { display: flex; gap: 10px; align-items: center; }
+.row > .btn { flex: none; }   /* a button beside a long note keeps its label on one line; the note wraps instead */
 .row.end { justify-content: flex-end; margin-top: 18px; }
 
 /* gate */
@@ -77,22 +114,89 @@ h3 { font-size: 18px; margin-bottom: 8px; }
 .gate-card { width: min(400px, 100%); background: var(--card); border: 1px solid var(--line); border-radius: 20px;
              padding: 32px 28px; box-shadow: var(--shadow); text-align: center; }
 .gate-card form { text-align: left; margin-top: 22px; }
+.gate-ver { margin: 18px 0 0; }
+/* shown until app.js starts: if it never does, the page says so instead of staying blank. It waits two seconds
+   before it shows, so a normal start doesn't flash it. */
+.boot-note { text-align: center; margin: 30vh auto 0; max-width: 440px; animation: boot-note 0s 2s both; }
+@keyframes boot-note { from { visibility: hidden; } to { visibility: visible; } }
 label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 14px; }
 input { display: block; width: 100%; margin-top: 6px; font: inherit; color: var(--ink); background: var(--bg);
-        border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; outline: none; }
-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
-.err { color: var(--bad); min-height: 1.2em; font-size: 13px; margin: 0 0 12px; }
+        border: 1px solid var(--edge); border-radius: 10px; padding: 10px 12px; }
+input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px;
+        border-color: var(--focus); }
+::placeholder { color: var(--muted); opacity: 1; }
+.err { color: var(--bad-text); min-height: 1.2em; font-size: 13px; margin: 0 0 12px; }
 
-/* top bar */
-.top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 28px; flex-wrap: wrap; gap: 8px; }
-.brand { font-weight: 600; font-size: 17px; display: flex; align-items: center; }
-.top nav { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
-.acct { gap: 2px; }
+/* top bar: the brand and the account links share the first row, and the section tabs get a row of their own, so
+   nine of them fit on a 1280 px screen. On a phone the tabs become a strip that scrolls sideways. */
+.top { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "brand acct" "tabs tabs";
+       align-items: center; gap: 12px 16px; margin-bottom: 26px; }
+.brand { grid-area: brand; font-weight: 600; font-size: 17px; display: flex; align-items: center; flex-wrap: wrap;
+         row-gap: 6px; min-width: 0; }
+.top nav { display: flex; gap: 4px; align-items: center; }
+.acct { grid-area: acct; gap: 2px; flex-wrap: wrap; justify-content: flex-end; }
 .who { font-size: 13px; color: var(--muted); margin-right: 4px; }
-.tabs { background: var(--bg-2); border: 1px solid var(--line); border-radius: 999px; padding: 3px; }
-.tab { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 14px; padding: 7px 16px;
-       border-radius: 999px; cursor: pointer; }
-.tab.on { background: var(--card); color: var(--ink); font-weight: 600; box-shadow: var(--shadow); }
+.tabs { grid-area: tabs; justify-self: start; max-width: 100%; flex-wrap: nowrap; overflow-x: auto; position: relative;
+        background: var(--bg-2); border: 1px solid var(--line); border-radius: 999px; padding: 3px;
+        scrollbar-width: thin; scrollbar-color: var(--line) transparent; overscroll-behavior-x: contain; }
+.tab { flex: none; white-space: nowrap; border: 0; background: transparent; color: var(--muted); font: inherit;
+       font-size: 14px; padding: 7px 16px; border-radius: 999px; cursor: pointer; }
+.tab:hover { color: var(--ink); }
+.tab.on { background: var(--card); color: var(--ink); font-weight: 600; box-shadow: 0 0 0 1px var(--line), var(--shadow); }
+@media (max-width: 860px) { .tab { padding: 7px 12px; } }
+
+/* ── festive: 1 December – 6 January. app.js sets body.xmas from this browser's own date, and body.snowing unless
+   "Snow" (next to the version line) is off. Calm on purpose: snow falls behind the cards and panels and fades to 30%
+   over the page's column (text on the page keeps 4.5:1 even over a flake), plus a holly sprig on the mark and a thin
+   ribbon along the top. The festive colours never mark a status. To remove it all: delete this block, the festive
+   section in app.js and #snow-wrap in index.html. ── */
+body.xmas::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 3px; pointer-events: none;
+  background: linear-gradient(90deg, var(--accent), var(--festive) 28%, var(--gold) 50%, var(--festive) 72%, var(--accent)); }
+body.xmas .mark { isolation: isolate; }
+body.xmas .mark::before { content: ""; position: absolute; top: -24%; right: -24%; width: 62%; height: 62%; z-index: 1;
+  pointer-events: none; background: no-repeat center/contain url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cg fill='%232f8a57' stroke='%231d5c3a' stroke-width='.6' stroke-linejoin='round'%3E%3Cpath transform='translate(12 15) rotate(-150)' d='M0 0Q1.4-1.2 3-3.6Q3.6-2.3 4.8-2.4Q5.6-3.4 6.6-3.9Q7.2-2.6 8.2-2.3Q9-2.9 9.8-2.6Q10-1.3 11.5 0Q10 1.3 9.8 2.6Q9 2.9 8.2 2.3Q7.2 2.6 6.6 3.9Q5.6 3.4 4.8 2.4Q3.6 2.3 3 3.6Q1.4 1.2 0 0Z'/%3E%3Cpath transform='translate(12 15) rotate(-25)' d='M0 0Q1.4-1.2 3-3.6Q3.6-2.3 4.8-2.4Q5.6-3.4 6.6-3.9Q7.2-2.6 8.2-2.3Q9-2.9 9.8-2.6Q10-1.3 11.5 0Q10 1.3 9.8 2.6Q9 2.9 8.2 2.3Q7.2 2.6 6.6 3.9Q5.6 3.4 4.8 2.4Q3.6 2.3 3 3.6Q1.4 1.2 0 0Z'/%3E%3C/g%3E%3Cg fill='%23d33a4a' stroke='%238e1d2c' stroke-width='.4'%3E%3Ccircle cx='10.4' cy='16.6' r='2.1'/%3E%3Ccircle cx='14' cy='16.9' r='2.1'/%3E%3Ccircle cx='12.3' cy='13.9' r='2.1'/%3E%3C/g%3E%3C/svg%3E"); }
+.snow { display: none; }
+body.snowing .snow { display: block; position: fixed; inset: 0 -16px; z-index: -1; pointer-events: none; overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(50% - 560px), rgba(0, 0, 0, .3) calc(50% - 490px),
+                                      rgba(0, 0, 0, .3) calc(50% + 490px), #000 calc(50% + 560px));
+  mask-image: linear-gradient(90deg, #000 calc(50% - 560px), rgba(0, 0, 0, .3) calc(50% - 490px),
+                              rgba(0, 0, 0, .3) calc(50% + 490px), #000 calc(50% + 560px));
+  animation: snow-sway 9s ease-in-out infinite alternate; }
+.snow::before, .snow::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; will-change: transform; }
+/* each layer is one tile taller than the window and moves down exactly one tile, so the loop has no seam */
+.snow::before { top: -240px; background-size: 240px 240px; animation: snow-fall-a 22s linear infinite;
+  background-image: radial-gradient(circle at 26px 34px, var(--snow) 1.6px, transparent 2.2px),
+    radial-gradient(circle at 138px 100px, var(--snow) 1.1px, transparent 1.7px),
+    radial-gradient(circle at 204px 186px, var(--snow) 2px, transparent 2.6px),
+    radial-gradient(circle at 74px 168px, var(--snow) 1.1px, transparent 1.7px); }
+.snow::after { top: -380px; background-size: 380px 380px; animation: snow-fall-b 30s linear infinite;
+  background-image: radial-gradient(circle at 64px 72px, var(--snow) 2.4px, transparent 3.2px),
+    radial-gradient(circle at 292px 248px, var(--snow) 2.8px, transparent 3.6px),
+    radial-gradient(circle at 186px 332px, var(--snow) 2px, transparent 2.8px); }
+@keyframes snow-fall-a { to { transform: translate3d(0, 240px, 0); } }
+@keyframes snow-fall-b { to { transform: translate3d(0, 380px, 0); } }
+@keyframes snow-sway { from { transform: translateX(-8px); } to { transform: translateX(8px); } }
+@media (prefers-reduced-motion: reduce), (forced-colors: active), print { body.snowing .snow { display: none; } }
+@media (forced-colors: active), print { body.xmas::before, body.xmas .mark::before { display: none; } }
+/* the "Snow" switch beside the version line: a real checkbox (role=switch), drawn small */
+.snow-switch { display: inline-flex; align-items: center; gap: 8px; margin: 0; font-size: 13px; color: var(--muted);
+               cursor: pointer; position: relative; }
+.snow-switch input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; }
+.snow-switch span { position: relative; flex: none; width: 30px; height: 18px; border-radius: 999px; background: var(--line);
+                    border: 1px solid var(--edge); transition: background .15s; }
+.snow-switch span::before { content: ""; position: absolute; left: 2px; top: 2px; width: 12px; height: 12px;
+                            border-radius: 50%; background: var(--muted); box-shadow: 0 1px 2px rgba(0, 0, 0, .25);
+                            transition: transform .15s; }
+.snow-switch input:checked + span { background: var(--accent); border-color: var(--accent); }
+.snow-switch input:checked + span::before { transform: translateX(12px); background: var(--accent-ink); }
+.snow-switch input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: 2px; }
+.snow-switch:hover { color: var(--ink); }
+@media (forced-colors: active) {
+  .snow-switch span::before { background: CanvasText; }
+  .snow-switch input:checked + span { background: Highlight; }
+  .snow-switch input:checked + span::before { background: HighlightText; }
+}
+/* ── end of festive ── */
 
 /* now serving */
 .now { display: flex; align-items: center; gap: 18px; padding: 22px 24px; border-radius: var(--radius);
@@ -109,6 +213,11 @@ input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-so
 .pulse.busy::after { color: var(--warm); animation-duration: 1.8s; }
 @keyframes breathe { 0% { transform: scale(.6); opacity: .55; } 70%, 100% { transform: scale(1.5); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .pulse::after { animation: none !important; } }
+/* and nothing else moves either: the step spinner stops as an open ring, transitions and smooth scrolling go */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important;
+                           transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}
 
 /* model cards */
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; margin-bottom: 20px; }
@@ -120,8 +229,8 @@ input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-so
 .card .engine { font-size: 13px; color: var(--muted); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip { font-size: 12px; padding: 3px 10px; border-radius: 999px; background: var(--bg); border: 1px solid var(--line); color: var(--muted); }
-.chip.on { background: var(--accent-soft); color: var(--accent); border-color: transparent; font-weight: 600; }
-.chip.wait { background: var(--warm-soft); color: var(--warm); border-color: transparent; font-weight: 600; }
+.chip.on { background: var(--accent-soft); color: var(--accent-text); border-color: transparent; font-weight: 600; }
+.chip.wait { background: var(--warm-soft); color: var(--warm-text); border-color: transparent; font-weight: 600; }
 .card .spacer { flex: 1; }
 .card .btn { align-self: flex-start; }
 
@@ -139,8 +248,12 @@ input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-so
 .steps li.done .ic { background: var(--accent); border-color: var(--accent); }
 .steps li.done .ic::after { content: ""; position: absolute; left: 5px; top: 1px; width: 5px; height: 10px; border: solid var(--accent-ink); border-width: 0 2px 2px 0; transform: rotate(45deg); }
 .steps li.skipped .ic { border-style: dashed; }
-.steps li.failed { color: var(--bad); }
+.steps li.failed { color: var(--bad-text); }
 .steps li.failed .ic { background: var(--bad); border-color: var(--bad); }
+/* a cross, so a failed step differs from a done one (a tick) by its mark as well as its colour */
+.steps li.failed .ic::before, .steps li.failed .ic::after { content: ""; position: absolute; left: 7px; top: 3px; width: 2px;
+  height: 10px; border-radius: 1px; background: var(--on-bad); transform: rotate(45deg); }
+.steps li.failed .ic::after { transform: rotate(-45deg); }
 .steps li .d { font-size: 12px; color: var(--muted); }
 .steps li .t { margin-left: auto; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -177,7 +290,7 @@ details summary { cursor: pointer; color: var(--muted); font-size: 13px; padding
 
 dialog { border: 1px solid var(--line); border-radius: 18px; background: var(--card); color: var(--ink);
          padding: 24px; width: min(440px, calc(100vw - 32px)); box-shadow: var(--shadow); }
-dialog::backdrop { background: rgba(20, 26, 25, .35); backdrop-filter: blur(3px); }
+dialog::backdrop { background: var(--backdrop, rgba(29, 41, 37, .35)); backdrop-filter: blur(3px); }
 
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%) translateY(20px); opacity: 0;
          background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 10px; font-size: 14px;
@@ -185,7 +298,7 @@ dialog::backdrop { background: rgba(20, 26, 25, .35); backdrop-filter: blur(3px)
 .toast.show { opacity: 1; transform: translateX(-50%); }
 
 /* provisioning */
-.chip.off { background: var(--warm-soft); color: var(--warm); border-color: transparent; font-weight: 600; }
+.chip.off { background: var(--warm-soft); color: var(--warm-text); border-color: transparent; font-weight: 600; }
 .prov { display: flex; flex-direction: column; gap: 10px; margin-bottom: 20px; }
 .prov-row { display: flex; align-items: center; justify-content: space-between; gap: 14px;
             background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
@@ -200,7 +313,8 @@ dialog::backdrop { background: rgba(20, 26, 25, .35); backdrop-filter: blur(3px)
             color: var(--muted); padding: 8px 10px; border-bottom: 1px solid var(--line); }
 .users td { padding: 10px; border-bottom: 1px solid var(--line); }
 .users tr:last-child td { border-bottom: 0; }
-.btn.danger { color: var(--bad); }
+@media (max-width: 600px) { table.users { display: block; overflow-x: auto; white-space: nowrap; } }
+.btn.danger { color: var(--bad-text); }
 
 /* AWS trust instructions */
 ol.aws { margin: 10px 0 0; padding-left: 20px; }
@@ -210,32 +324,48 @@ ol.aws code { font: 12.5px var(--mono); background: var(--bg); border: 1px solid
 
 /* ── 2.0: platform badge, tabs badge, version ── */
 .plat { font-size: 12px; font-weight: 500; color: var(--muted); background: var(--bg-2); border: 1px solid var(--line);
-        border-radius: 999px; padding: 2px 10px; margin-left: 10px; }
+        border-radius: 999px; padding: 2px 10px; margin-left: 10px; max-width: 100%; overflow: hidden;
+        text-overflow: ellipsis; white-space: nowrap; }
 .plat:empty { display: none; }
 .tab { position: relative; }
 .badge { position: absolute; top: 5px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--warm); }
-.ver { text-align: center; margin-top: 28px; }
+/* the version line under every tab, with the "Snow" switch beside it in December */
+.ver-row { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 6px 18px; margin-top: 28px; }
+.ver { text-align: center; margin: 0; }
 .note.slim { padding: 9px 12px; font-size: 13px; }
 .note.warn { background: var(--warm-soft); }
 .note a, .muted a { color: inherit; }
-select { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 10px;
+select { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--edge); border-radius: 10px;
          padding: 9px 10px; margin-top: 6px; display: block; width: 100%; }
 textarea { display: block; width: 100%; margin-top: 6px; font: 12.5px/1.45 var(--mono); color: var(--ink); background: var(--bg);
-           border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; resize: vertical; word-break: break-all; }
+           border: 1px solid var(--edge); border-radius: 10px; padding: 10px 12px; resize: vertical; word-break: break-all; }
 .row.wrap { flex-wrap: wrap; margin-bottom: 12px; }
 .row.wrap input { flex: 1 1 220px; margin-top: 0; }
 h3.sub { font-size: 14px; margin: 18px 0 6px; }
 label.check { display: flex; gap: 10px; align-items: flex-start; color: var(--ink); font-size: 14px; margin: 8px 0; cursor: pointer; }
 label.check input { width: auto; margin: 3px 0 0; flex: none; }
-.btn:focus-visible, .tab:focus-visible, .pill:focus-visible, .link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.btn:focus-visible, .tab:focus-visible, .pill:focus-visible, .link:focus-visible, .seg-btn:focus-visible,
+summary:focus-visible, a:focus-visible, input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible {
+  outline: 2px solid var(--focus); outline-offset: 2px; }
+/* inside the scrolling tab strip and the segmented control the ring goes inside, where nothing clips it */
+.tab:focus-visible, .seg-btn:focus-visible { outline-offset: -2px; }
+/* health dots: their shape says it too, not only their colour (filled up, half warning, ring down), and a screen
+   reader hears it before the label */
+.dot { position: relative; }
+.dot.warn { background: linear-gradient(90deg, var(--warm) 50%, transparent 50%); border: 1.5px solid var(--warm); }
+.dot.bad { background: transparent; border: 2px solid var(--bad); }
+.dot::after { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.dot.ok::after { content: "Up: "; }
+.dot.warn::after { content: "Warning: "; }
+.dot.bad::after { content: "Down: "; }
 
 /* model cards */
 .card .head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
 .card .tag { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; padding: 2px 8px; border-radius: 999px;
-             background: var(--accent-soft); color: var(--accent); font-weight: 600; white-space: nowrap; }
+             background: var(--accent-soft); color: var(--accent-text); font-weight: 600; white-space: nowrap; }
 .card .tag.old { background: var(--bg-2); color: var(--muted); }
 .chip.speed { background: var(--card); color: var(--ink); }
-.chip.measured { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+.chip.measured { background: var(--accent-soft); color: var(--accent-text); border-color: transparent; }
 .chip.est { border-style: dashed; }
 .card .meta { font-size: 12px; color: var(--muted); }
 .card .actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
@@ -267,10 +397,17 @@ code.fp { font: 11.5px var(--mono); word-break: break-all; }
 pre.notes { white-space: pre-wrap; font-family: inherit; font-size: 13px; }
 
 @media (max-width: 600px) {
-  .top { flex-direction: column; align-items: stretch; }
-  .tabs { overflow-x: auto; }
-  .brand { justify-content: center; }
-  .acct { justify-content: center; }
+  /* phone: brand, then the account links, then the tabs as a strip from edge to edge that scrolls sideways; a soft
+     shade at either end shows there's more */
+  .top { grid-template-columns: minmax(0, 1fr); grid-template-areas: "brand" "acct" "tabs"; gap: 8px; margin-bottom: 20px; }
+  .acct { justify-content: flex-start; margin-left: -8px; }
+  .tabs { justify-self: stretch; max-width: none; margin: 4px -16px 0; border-radius: 0; border-width: 1px 0; padding: 5px 12px;
+          scroll-padding-inline: 12px; scrollbar-width: none;
+          background: linear-gradient(90deg, var(--bg-2) 30%, transparent) left / 28px 100% no-repeat local,
+                      linear-gradient(270deg, var(--bg-2) 30%, transparent) right / 28px 100% no-repeat local,
+                      radial-gradient(farthest-side at 0 50%, color-mix(in srgb, var(--ink) 22%, transparent), transparent) left / 12px 100% no-repeat scroll,
+                      radial-gradient(farthest-side at 100% 50%, color-mix(in srgb, var(--ink) 22%, transparent), transparent) right / 12px 100% no-repeat scroll,
+                      var(--bg-2); }
   .snip pre { padding-right: 12px; padding-top: 40px; }
   #about .cred { grid-template-columns: 1fr; }
 }
@@ -283,8 +420,8 @@ a.meter:hover > span:first-child { text-decoration: underline; }
 .bar.warn i { background: var(--warm); }
 .bar.bad i { background: var(--bad); }
 dialog.wide { width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow: auto; }
-.btn.danger-fill { background: var(--bad); border-color: transparent; color: #fff; font-weight: 600; }
-.card .tag.exp { background: var(--warm-soft); color: var(--warm); }
+.btn.danger-fill { background: var(--bad); border-color: transparent; color: var(--on-bad); font-weight: 600; }
+.card .tag.exp { background: var(--warm-soft); color: var(--warm-text); }
 .chip.disk { background: var(--card); color: var(--ink); }
 .btn.ghost.danger:hover:not(:disabled) { background: var(--bad-soft); }
 
@@ -312,7 +449,7 @@ dialog.wide { width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - 48
 .st-model details { margin-top: 4px; }
 .st-parts { margin: 4px 0 0; padding: 0; list-style: none; font-size: 13px; }
 .st-parts li { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; color: var(--muted); }
-.st-parts .share { font-size: 11px; background: var(--warm-soft); color: var(--warm); border-radius: 999px; padding: 1px 8px; margin-left: 6px; white-space: nowrap; }
+.st-parts .share { font-size: 11px; background: var(--warm-soft); color: var(--warm-text); border-radius: 999px; padding: 1px 8px; margin-left: 6px; white-space: nowrap; }
 .st-other-row { display: grid; grid-template-columns: 1fr auto auto; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
 .st-other-row:first-child { border-top: 0; padding-top: 0; }
 .st-other-row .name { word-break: break-all; }
@@ -337,7 +474,7 @@ dialog.wide { width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - 48
 .hf-opts label { margin-bottom: 10px; }
 #hf-result .note { margin: 8px 0; }
 .card .tags { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
-.neg { color: var(--bad); font-weight: 600; }
+.neg { color: var(--bad-text); font-weight: 600; }
 .health-link { color: inherit; text-decoration: none; }
 .health-link:hover { text-decoration: underline; }
 
@@ -350,47 +487,53 @@ dialog.wide { width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - 48
 .seg-btn { font: inherit; font-size: 13px; padding: 6px 14px; border: 0; background: transparent; color: var(--ink);
   cursor: pointer; }
 .seg-btn + .seg-btn { border-left: 1px solid var(--line); }
-.seg-btn.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; cursor: default; }
+.seg-btn.on { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; cursor: default; }
 .seg-btn:disabled:not(.on) { opacity: .5; cursor: default; }
 .switch { position: relative; flex: none; width: 46px; height: 26px; }
 .switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+/* off: an outlined track with a darker knob; on: a filled track with a light knob, so either state reads at 3:1 */
 .switch span { position: absolute; inset: 0; border-radius: 999px; background: var(--line); cursor: pointer;
-  transition: background .15s; }
-.switch span::before { content: ""; position: absolute; left: 3px; top: 3px; width: 20px; height: 20px;
-  border-radius: 50%; background: var(--card); box-shadow: 0 1px 2px rgba(0, 0, 0, .25); transition: transform .15s; }
-.switch input:checked + span { background: var(--accent); }
-.switch input:checked + span::before { transform: translateX(20px); }
+  border: 1px solid var(--edge); transition: background .15s, border-color .15s; }
+.switch span::before { content: ""; position: absolute; left: 2px; top: 2px; width: 20px; height: 20px;
+  border-radius: 50%; background: var(--muted); box-shadow: 0 1px 2px rgba(0, 0, 0, .25); transition: transform .15s; }
+.switch input:checked + span { background: var(--accent); border-color: var(--accent); }
+.switch input:checked + span::before { transform: translateX(20px); background: var(--accent-ink); }
 .switch input:disabled + span { opacity: .5; cursor: default; }
-.switch input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+.switch input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (forced-colors: active) {
+  .switch span::before { background: CanvasText; }
+  .switch input:checked + span { background: Highlight; }
+  .switch input:checked + span::before { background: HighlightText; }
+}
 .checks { list-style: none; margin: 4px 0 10px; padding: 0; font-size: 13px; }
 .checks li { position: relative; padding: 3px 0 3px 22px; color: var(--muted); }
 .checks li::before { position: absolute; left: 0; font-weight: 700; }
-.checks li.ok::before { content: "✓"; color: var(--accent); }
+.checks li.ok::before { content: "✓"; color: var(--accent-text); }
 .checks li.bad { color: var(--ink); }
-.checks li.bad::before { content: "✗"; color: var(--bad); }
+.checks li.bad::before { content: "✗"; color: var(--bad-text); }
 @media (max-width: 560px) { .tune { flex-wrap: wrap; } }
 
 /* Options… : a card's window and its on/off settings */
-.chip.opt { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
-.chip.opt.optwarn { background: var(--warm-soft); color: var(--warm); font-weight: 600; }
+.chip.opt { background: var(--accent-soft); color: var(--accent-text); border-color: transparent; }
+.chip.opt.optwarn { background: var(--warm-soft); color: var(--warm-text); font-weight: 600; }
 .opt-group { border: 1px solid var(--line); border-radius: 12px; padding: 4px 14px 6px; margin: 12px 0; }
 .opt-group legend { font-weight: 600; padding: 0 6px; font-size: 14px; }
 label.check.opt { margin: 10px 0; line-height: 1.45; }
 label.check.opt strong { font-weight: 600; }
 label.check.opt .tag { font-size: 11px; padding: 1px 7px; border-radius: 999px; vertical-align: 1px; }
 .opt-warn, .opt-why, .opt-link { display: block; font-size: 13px; margin-top: 4px; }
-.opt-warn { color: var(--warm); }
+.opt-warn { color: var(--warm-text); }
 .opt-why { color: var(--muted); }
 .cards .actions .btn.small { align-self: center; }
 .hf-needed { margin: 6px 0 10px; padding-left: 18px; font-size: 13px; color: var(--muted); }
 .hf-needed li { margin: 3px 0; }
-.opt-group .tag.exp { background: var(--warm-soft); color: var(--warm); text-transform: uppercase; letter-spacing: .06em; }
+.opt-group .tag.exp { background: var(--warm-soft); color: var(--warm-text); text-transform: uppercase; letter-spacing: .06em; }
 .opt-install { margin-top: 6px; }
 
 /* the Voice tab: a heading over each role's cards */
 .vgroup { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin: 4px 2px 10px; }
 .vgroup .eyebrow { font-weight: 600; }
-.card .tag.nv { background: color-mix(in srgb, #76b900 18%, transparent); color: color-mix(in srgb, #76b900 60%, var(--ink)); }
+.card .tag.nv { background: color-mix(in srgb, var(--nv) 18%, transparent); color: var(--nv-text); }
 
 /* the Windows edition (body.win) and the Linux one show their own wording */
 body.win .linux-only, body:not(.win) .win-only { display: none !important; }
