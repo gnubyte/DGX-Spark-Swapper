@@ -319,7 +319,7 @@ class WindowsEngineTests(WindowsEdition):
         import installer as installer_mod
         eng = self.make()
         ins = installer_mod.Installer(eng)
-        self.assertEqual(ins.infra_actions, ["vulkan", "llamacpp", "gpumem"])
+        self.assertEqual(ins.infra_actions, ["vulkan", "llamacpp", "sdcpp", "gpumem"])
         release = {"tag_name": "b12966-mix-e49c75f", "assets": [
             {"name": "app-b12966-mix-e49c75f-linux-x64-vulkan.tar.gz", "browser_download_url": "https://x/l"},
             {"name": "app-b12966-mix-e49c75f-windows-x64-vulkan.zip", "browser_download_url": "https://x/w",

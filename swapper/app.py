@@ -29,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import engine  # noqa: E402
 import hardware  # noqa: E402
 import hfmodels  # noqa: E402
+import media  # noqa: E402
 import tokens as tokens_mod  # noqa: E402
 import storage  # noqa: E402
 import winplat  # noqa: E402
@@ -89,7 +90,11 @@ TOKENS = tokens_mod.TokenStore(CONF_DIR / "tokens.json", persist=not DEMO)
 # model from Hugging Face (/api/hf/inspect, /api/hf/add) — Vision Server's Models page does — but never with extra
 # launch arguments or remote code (TOKEN_UNSAFE_HF), and it can't set the Hugging Face token.
 TOKEN_FORBIDDEN = ("/api/users", "/api/tokens", "/api/updates", "/api/password", "/api/setup",
-                   "/api/hf/token", "/api/models/delete", "/api/storage", "/api/ngc/token", "/api/voice/remove")
+                   "/api/hf/token", "/api/models/delete", "/api/storage", "/api/ngc/token", "/api/voice/remove",
+                   "/api/media/install", "/api/media/remove")
+# POST /api/media/generate may carry a picture to start a video from (a data URL): read after sign-in, up to this
+MEDIA_BODY_MAX = 32 * 1024 * 1024
+_MEDIA_JOB = re.compile(r"/api/media/jobs/([0-9a-f]{12})(/content)?")
 NGC_KEY = re.compile(r"[A-Za-z0-9_\-=+/.:]{20,400}")
 TOKEN_UNSAFE_HF = ("extra_args", "trust_remote_code")
 
@@ -326,9 +331,9 @@ class Handler(BaseHTTPRequestHandler):
     def _host(self) -> str | None:
         return self.headers.get("Host")
 
-    def _body(self) -> dict:
+    def _body(self, limit: int = 64 * 1024) -> dict:
         n = int(self.headers.get("Content-Length") or 0)
-        if n > 64 * 1024:
+        if n > limit:
             return {}
         try:
             body = json.loads(self.rfile.read(n) or b"{}")
@@ -415,12 +420,17 @@ class Handler(BaseHTTPRequestHandler):
                            "auto_install": upd["auto_install"]} if upd else None,
                 "pictures": self.engine.pictures_status(),
                 "voice": self.voice_contract(),
+                "media": self.media_contract(),
             })
         if path == "/api/pictures":
             # the checks, the service's own log and what changed lately
             return self._json(200, self.engine.pictures_status(log=True))
         if path == "/api/voice":
             return self._json(200, self.engine.voice.status())
+        if path == "/api/media":
+            return self._json(200, media.overview(self.engine))
+        if path.startswith("/api/media/jobs/"):
+            return self._media_job(path)
         if path == "/api/activity":
             return self._json(200, {"lines": self.engine.activity_tail(200)})
         if path == "/api/credentials":
@@ -476,6 +486,63 @@ class Handler(BaseHTTPRequestHandler):
             print(f"voice status failed: {type(e).__name__}: {e}", file=sys.stderr)
             return None
 
+    def media_contract(self) -> dict:
+        """The "media" block of /api/status: the picture ("image") and video ("video") servers Vision Server can use,
+        each None when there's none. A problem here never breaks the status."""
+        out = {}
+        for section in media.SECTIONS:
+            try:
+                out[media.ROLE[section]] = getattr(self.engine, section).for_vision()
+            except Exception as e:  # noqa: BLE001
+                print(f"{section} status failed: {type(e).__name__}: {e}", file=sys.stderr)
+                out[media.ROLE[section]] = None
+        return out
+
+    def _media_section(self, body: dict):
+        """The Images or Video tab a POST names ({"section": "images"|"videos"}), or None."""
+        section = body.get("section")
+        return getattr(self.engine, section) if section in media.SECTIONS else None
+
+    def _media_error(self, e: Exception):
+        """A refused or failed picture/video request, with what the page needs to offer a way out."""
+        if isinstance(e, media.MediaError):
+            out = {"error": str(e), "reason": e.reason}
+            if e.instead:
+                out["instead"] = True
+            if e.license:
+                out["license"] = e.license
+            return self._json(400 if e.reason == "license" else 502 if e.reason == "upstream" else 409, out)
+        if isinstance(e, ValueError):
+            return self._json(400, {"error": str(e)})
+        return self._json(409, {"error": str(e)})
+
+    def _media_job(self, path: str):
+        """GET /api/media/jobs/<id> (a video being made) and …/content (the finished video, from this origin)."""
+        m = _MEDIA_JOB.fullmatch(path)
+        if not m:
+            return self._json(404, {"error": "not found"})
+        jid = m.group(1)
+        if not m.group(2):
+            job = self.engine.videos.video_job(jid)
+            return self._json(200, job) if job else self._json(404, {"error": "No such video."})
+        got = self.engine.videos.job_content(jid)
+        if not got:
+            return self._json(404, {"error": "That video isn't done (or is gone)."})
+        f, mime = got
+        try:
+            size = f.stat().st_size
+            fh = open(f, "rb")
+        except OSError:
+            return self._json(404, {"error": "That video is gone."})
+        with fh:
+            self._headers(200, mime, size,
+                          {"Content-Disposition": f'inline; filename="video-{jid}{f.suffix}"'})
+            while True:
+                chunk = fh.read(1 << 20)
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+
     def engine_front_test(self) -> dict:
         """Ask the :11443 front for /v1/models with and without the key."""
         if self.engine.windows_edition:
@@ -516,7 +583,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self._same_origin():
             return self._json(403, {"error": "Cross-site request refused."})
         ip = self.client_address[0]
-        body = self._body()
+        body = self._body() if path != "/api/media/generate" else {}   # that one is read once signed in
 
         if path == "/api/setup":
             with setup_lock:
@@ -596,6 +663,30 @@ class Handler(BaseHTTPRequestHandler):
             except (RuntimeError, engine.SwapFailed) as e:
                 return self._json(409, {"error": str(e)})
             return self._json(202, {"ok": True, "job": job.to_dict()})
+
+        if path in ("/api/media/start", "/api/media/stop", "/api/media/instead", "/api/media/generate"):
+            # the Images and Video tabs (media.py): anyone signed in, like a model switch
+            if path == "/api/media/generate":
+                if int(self.headers.get("Content-Length") or 0) > MEDIA_BODY_MAX:
+                    return self._json(413, {"error": "That's too big: a picture to start from is 24 MB at most."})
+                body = self._body(MEDIA_BODY_MAX)
+            tab = self._media_section(body)
+            if tab is None:
+                return self._json(400, {"error": "Say which tab: images or videos."})
+            who = f"{me} on the page" if user["via"] == "cookie" else f"{me}'s app connection"
+            try:
+                if path == "/api/media/start":
+                    return self._json(200, {"ok": True, **tab.start(str(body.get("key", "")), by=who)})
+                if path == "/api/media/stop":
+                    return self._json(200, {"ok": True, **tab.stop(by=who)})
+                if path == "/api/media/instead":
+                    job = tab.begin_instead(str(body.get("key", "")), by=who)
+                    return self._json(202, {"ok": True, "job": job.to_dict()})
+                if tab.section == "images":
+                    return self._json(200, {"ok": True, **tab.generate_image(body)})
+                return self._json(202, {"ok": True, **tab.begin_video(body, by=who)})
+            except (ValueError, RuntimeError, engine.SwapFailed) as e:
+                return self._media_error(e)
 
         if path == "/api/context":
             key = str(body.get("key", ""))
@@ -787,6 +878,22 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(400, {"error": str(e)})
             except (RuntimeError, engine.SwapFailed) as e:
                 return self._json(409, {"error": str(e)})
+            return self._json(202, {"ok": True, "job": job.to_dict()})
+
+        if path in ("/api/media/install", "/api/media/remove"):
+            # a picture or video model's install (with its license accepted, where it asks) or removal: admins only
+            tab = self._media_section(body)
+            if tab is None:
+                return self._json(400, {"error": "Say which tab: images or videos."})
+            key = str(body.get("key", ""))
+            try:
+                if path == "/api/media/install":
+                    job = tab.begin_install(self.installer, key, accept_license=body.get("accept_license") is True,
+                                            by=me, allow_infra=user.get("via") == "cookie")
+                else:
+                    job = tab.begin_remove(self.installer, key)
+            except (ValueError, RuntimeError, engine.SwapFailed) as e:
+                return self._media_error(e)
             return self._json(202, {"ok": True, "job": job.to_dict()})
 
         if path == "/api/ngc/token":

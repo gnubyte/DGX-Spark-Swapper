@@ -336,6 +336,9 @@ class Engine:
         self._demo_removed: set[str] = set()   # demo mode only: models "deleted" in this run
         import voice as voice_mod              # the Voice tab (imported here: it imports this module)
         self.voice = voice_mod.Voice(self)
+        import media as media_mod              # the Images and Video tabs (the same)
+        self.images = media_mod.Media(self, "images")
+        self.videos = media_mod.Media(self, "videos")
 
     # ── persistent state ──
     @property
@@ -397,6 +400,8 @@ class Engine:
                          if v.get("kind") in ("builtin", "hf-transducer")}
         cfg["profiles"] = {k: p for k, p in (cfg.get("profiles") or {}).items()
                            if (p.get("entry") or {}).get("kind") == "llamacpp"}
+        for section in ("images", "videos"):   # stable-diffusion.cpp's sd-server only: there's no Docker here
+            cfg[section] = {k: e for k, e in (cfg.get(section) or {}).items() if e.get("kind") == "sdcpp"}
         return cfg
 
     # ── context windows and switches chosen on the page ──
@@ -1589,6 +1594,10 @@ class Engine:
         return [l.strip() for l in out.splitlines() if l.strip()] if rc == 0 else []
 
     def wait_memory(self, key: str, job: Job):
+        self.wait_free(self.models[key].get("min_free_gib", 95), job)
+
+    def wait_free(self, need: float, job: Job):
+        """Wait until `need` GiB are available (3 minutes at most), the GPU's processes gone first."""
         # The Flash launcher refuses to start while any process holds the GPU;
         # give a stopped server's workers time to exit first.
         for i in range(60):
@@ -1603,7 +1612,6 @@ class Engine:
             time.sleep(2)
         else:
             job.say("Still on the GPU after 2 minutes: " + "; ".join(self.gpu_tenants()))
-        need = self.models[key].get("min_free_gib", 95)
         deadline = time.time() + 180
         last = -1.0
         while True:
@@ -2109,6 +2117,18 @@ class Engine:
         except Exception as e:  # noqa: BLE001
             job.say(f"⚠ Voice: {e}")
 
+    def _media(self, what: str, job: Job):
+        """The same for the Images and Video tabs' servers (media.py): paused before the voice NIM, started again
+        after it. A picture or video problem is said in the log and never fails or holds up the switch."""
+        for section in ("images", "videos"):
+            media = getattr(self, section, None)
+            if media is None:
+                continue
+            try:
+                getattr(media, what)(job)
+            except Exception as e:  # noqa: BLE001
+                job.say(f"⚠ {'Images' if section == 'images' else 'Video'}: {e}")
+
     @staticmethod
     def check_cancel(job: Job | None):
         # only while the job runs: the rollback that follows a cancel (the job is "failed" by then) must not stop too
@@ -2189,6 +2209,7 @@ class Engine:
                     self.stop_model(target, job)
                 cur = "memory"; job.step(cur, "running")
                 self.check_cancel(job)
+                self._media("pause_for_switch", job)
                 self._voice("pause_for_switch", job)
                 self.wait_memory(target, job)
                 job.step(cur, "done")
@@ -2251,6 +2272,7 @@ class Engine:
                     job.say(f"Couldn't stop it: {e2}")
         finally:
             self._voice("resume_after_switch", job)
+            self._media("resume_after_switch", job)
             job.finished = time.time()
             self._status_cache = None
             self._swap_lock.release()
@@ -2435,6 +2457,7 @@ class Engine:
             job.step(cur, "done")
             cur = "memory"; job.step(cur, "running")
             self.check_cancel(job)
+            self._media("pause_for_switch", job)
             self._voice("pause_for_switch", job)
             self.wait_memory(key, job)
             job.step(cur, "done")
@@ -2471,6 +2494,7 @@ class Engine:
                 self._settings_rollback(job, key, old if has_contexts else None, old_sw, old_build)
         finally:
             self._voice("resume_after_switch", job)
+            self._media("resume_after_switch", job)
             job.finished = time.time()
             self._status_cache = None
             self._swap_lock.release()
@@ -2635,9 +2659,9 @@ class Engine:
 
     # ── boot reconcile ──
     def reconcile_at_boot(self):
-        """Bring the last chosen model back (see _reconcile_model), then the voice NIM Vision Server was using:
-        after the model, so a loading model always gets its memory first. Downloads whose pin moved to a new commit
-        are linked into it first (carry_pins)."""
+        """Bring the last chosen model back (see _reconcile_model), then the voice NIM Vision Server was using, then
+        the picture and video servers that ran beside it: after the model, so a loading model always gets its memory
+        first. Downloads whose pin moved to a new commit are linked into it first (carry_pins)."""
         try:
             self.carry_pins()
         except Exception as e:  # noqa: BLE001 — never stops the service
@@ -2646,6 +2670,7 @@ class Engine:
             self._reconcile_model()
         finally:
             self._reconcile_voice()
+            self._reconcile_media()
 
     def _reconcile_voice(self):
         voice = getattr(self, "voice", None)
@@ -2661,6 +2686,20 @@ class Engine:
                 self.activity(f"Voice, at start: {msg}")
         except Exception as e:  # noqa: BLE001 — never stops the service
             self.activity(f"Voice: couldn't start it at boot: {e}")
+
+    def _reconcile_media(self):
+        """The Images and Video tabs' servers (media.Media.at_start): one that ran instead of the chat model is
+        forgotten, one that ran beside it starts again if there's room."""
+        for section in ("images", "videos"):
+            media = getattr(self, section, None)
+            if media is None:
+                continue
+            try:
+                msg = media.at_start()
+                if msg:
+                    self.activity(f"{media.tab}, at start: {msg}")
+            except Exception as e:  # noqa: BLE001 — never stops the service
+                self.activity(f"{media.tab}: couldn't start it at boot: {e}")
 
     def _reconcile_model(self):
         """If nothing is serving a few minutes after the service starts, bring
@@ -2683,6 +2722,13 @@ class Engine:
             return
         st = self.status(fresh=True)
         if st["active"] or st["loading"] or port_open(self.api_port):
+            return
+        # a picture or video model runs instead of the chat model (the Swapper restarted meanwhile): leave it be
+        try:
+            instead = any(getattr(self, s).instead_alive() for s in ("images", "videos") if hasattr(self, s))
+        except Exception:  # noqa: BLE001 — a picture or video problem never keeps the chat model away
+            instead = False
+        if instead:
             return
         try:
             self.begin_swap(desired)

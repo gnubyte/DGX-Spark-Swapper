@@ -167,6 +167,14 @@ class ConfigTests(unittest.TestCase):
             for key, m in config.merge(site(), CATALOG, platform)["models"].items():
                 left = re.findall(r"\{\{[A-Z_]+\}\}", json.dumps(m))
                 self.assertEqual(left, [], f"{key} still has placeholders")
+            # the picture and video models keep the ones media.py fills when it starts one: the port, the served id
+            # and their downloaded files ({{FILE:n}})
+            merged = config.merge(site(), CATALOG, platform)
+            for section in ("images", "videos"):
+                for key, e in merged[section].items():
+                    left = [p for p in re.findall(r"\{\{[^{}]+\}\}", json.dumps(e))
+                            if not re.fullmatch(r"\{\{(PORT|SERVED_ID|FILE:\d+)\}\}", p)]
+                    self.assertEqual(left, [], f"{section}: {key} still has placeholders")
 
     def test_new_spark_recipes_are_in_the_catalog(self):
         models = config.merge(site(), CATALOG, hardware.NVIDIA_GB10)["models"]

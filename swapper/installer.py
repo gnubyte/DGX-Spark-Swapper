@@ -32,6 +32,16 @@ from engine import DEMO, FRONT_CONF, FRONT_MARK, Job, SwapFailed, key_digest, me
 from storage import Storage, StorageError
 
 LLAMACPP_REPO = "unslothai/llama.cpp"
+# stable-diffusion.cpp's sd-server (the Images and Video tabs on a Strix Halo): one pinned release, its Vulkan build
+# for each OS, checked against the sha256 GitHub publishes for it (the release API's "digest").
+SDCPP_REPO = "leejet/stable-diffusion.cpp"
+SDCPP_TAG = "master-1204-682da3a"
+SDCPP_ASSETS = {   # OS → (asset, bytes, sha256)
+    "windows": ("sd-master-682da3a-bin-win-vulkan-x64.zip", 32536929,
+                "d78ffb51b56a9a37ff9536438c440f00a824ba8a2a509f64e92268b2d9709224"),
+    "linux": ("sd-master-682da3a-bin-Linux-Ubuntu-26.04-x86_64-vulkan.zip", 50894652,
+              "df4a88cf81f4c749ec50f67e4d5ba4ded4a66d25793d231236b3375e0fc44a07"),
+}
 _PROGRESS = re.compile(r"\d+(\.\d+)?%|\d+(\.\d+)?\s*[KMGT]i?B/s|\bETA\b", re.I)
 
 INFRA = {
@@ -41,12 +51,13 @@ INFRA = {
     "flash_recipe": ("Qwen3.8 Flash Next (vLLM) recipe", "MiaAI-Lab/Qwen3.8-Flash-Next-Single-DGX-Spark"),
     "vulkan": ("AMD GPU drivers (Vulkan)", "Mesa's RADV driver, which llama.cpp uses to run models on the Radeon 8060S."),
     "llamacpp": ("llama.cpp (Vulkan, with MTP drafts)", "Unsloth's prebuilt llama.cpp — it has the MTP drafting the Qwen3.8 recipes need. Checksum-verified."),
+    "sdcpp": ("stable-diffusion.cpp (Vulkan)", f"sd-server {SDCPP_TAG}, which runs the picture and video models on the Images and Video tabs. Checksum-verified."),
     "gpumem": ("GPU memory limit", "Lets the GPU map up to ~108 GiB of the 128 GB, which Qwen3.8 Flash Next needs. Changes a boot setting; takes effect after a reboot."),
     "openclaw": ("OpenClaw", "Agent gateway; the Swapper repoints it at the active model."),
     "ssl": ("HTTPS front for the model API", "nginx on :11443 with this page's certificate. It requires the API key, so models without a key of their own aren't open to the network."),
 }
 
-ORDER = ["git", "docker", "vulkan", "llamacpp", "gpumem", "sglang_recipe", "flash_recipe", "openclaw", "ssl"]
+ORDER = ["git", "docker", "vulkan", "llamacpp", "sdcpp", "gpumem", "sglang_recipe", "flash_recipe", "openclaw", "ssl"]
 
 # The Windows edition: what each of its actions is called on the Provisioning tab
 INFRA_WINDOWS = {
@@ -54,6 +65,8 @@ INFRA_WINDOWS = {
                                                 "models on. Install or update it from amd.com/support."),
     "llamacpp": ("llama.cpp (Vulkan, with MTP drafts)", "Unsloth's prebuilt llama.cpp for Windows — it has the MTP "
                                                         "drafting the Qwen models use. Checksum-verified."),
+    "sdcpp": ("stable-diffusion.cpp (Vulkan)", f"sd-server {SDCPP_TAG} for Windows, which runs the picture and video "
+                                               "models on the Images and Video tabs. Checksum-verified."),
     "gpumem": ("GPU memory", "How much memory the GPU may use: its dedicated memory (Variable Graphics Memory, set in "
                              "AMD Software) plus the shared memory Windows lends it."),
 }
@@ -189,10 +202,10 @@ class Installer:
     @property
     def infra_actions(self) -> list[str]:
         if winplat.IS_WINDOWS:
-            # no git, Docker, nginx front or OpenClaw on Windows: the driver, llama.cpp and the GPU's memory
-            return ["vulkan", "llamacpp", "gpumem"]
+            # no git, Docker, nginx front or OpenClaw on Windows: the driver, llama.cpp, sd.cpp and the GPU's memory
+            return ["vulkan", "llamacpp", "sdcpp", "gpumem"]
         if self.platform == hardware.AMD_STRIX_HALO:
-            keep = {"git", "vulkan", "llamacpp", "gpumem", "openclaw", "ssl"}
+            keep = {"git", "vulkan", "llamacpp", "sdcpp", "gpumem", "openclaw", "ssl"}
         else:
             keep = {"git", "docker", "sglang_recipe", "flash_recipe", "openclaw", "ssl"}
         return [a for a in ORDER if a in keep]
@@ -229,6 +242,7 @@ class Installer:
                                  "detail": "directory missing"},
                 "vulkan": {"present": True, "detail": "AMD Radeon 8060S Graphics (RADV GFX1151)"},
                 "llamacpp": {"present": True, "detail": "b11541-mix-2500203 (Vulkan, MTP drafts)"},
+                "sdcpp": {"present": True, "tag": SDCPP_TAG, "detail": f"{SDCPP_TAG} (Vulkan)"},
                 "gpumem": {"present": True, "detail": "The GPU may use 108 GiB (enough for every model here)."},
                 "openclaw": {"present": True, "running": True, "detail": "openclaw 1.4.2"},
                 "ssl": {"present": True, "swapper_cert": True, "nginx_up": True, "nginx_configured": True,
@@ -380,6 +394,17 @@ class Installer:
         return {"present": True, "tag": info.get("tag"), "mtp": mtp,
                 "detail": f"{info.get('tag', '?')} ({info.get('backend', 'vulkan').capitalize()}"
                           + (", MTP drafts)" if mtp else ", no MTP drafts — update it)")}
+
+    def _state_sdcpp(self) -> dict:
+        info = self.engine.load_state().get("sdcpp") or {}
+        exe = Path(info.get("bin") or "/nonexistent")
+        if not exe.is_file():
+            return {"present": False, "detail": "not installed"}
+        tag = info.get("tag") or "?"
+        if tag != SDCPP_TAG:
+            return {"present": False, "tag": tag,
+                    "detail": f"{tag} is installed; this Spark Swapper runs {SDCPP_TAG}: install it again"}
+        return {"present": True, "tag": tag, "detail": f"{tag} ({info.get('backend', 'vulkan').capitalize()})"}
 
     def _biggest_gpu_need(self) -> int:
         return max([int(m.get("gpu_gib") or 0) for m in self.engine.models.values()
@@ -867,6 +892,54 @@ class Installer:
         for old in builds[:-2]:
             shutil.rmtree(old, ignore_errors=True)
         job.say(f"Done: llama.cpp {tag}. Running models pick it up the next time they start.")
+
+    def _do_sdcpp(self, job: Job):
+        """stable-diffusion.cpp's sd-server: the pinned release's Vulkan build for this OS (SDCPP_ASSETS), checked
+        against its sha256, unpacked into a folder of its own and tried once (--help)."""
+        arch = fetch.machine()
+        if arch != "x64":
+            raise InstallFailed(f"stable-diffusion.cpp publishes its Vulkan build for x64 only, not {arch}.")
+        name, size, sha = SDCPP_ASSETS["windows" if winplat.IS_WINDOWS else "linux"]
+        current = self.engine.load_state().get("sdcpp") or {}
+        if current.get("tag") == SDCPP_TAG and Path(current.get("bin") or "/nonexistent").is_file():
+            job.say(f"stable-diffusion.cpp {SDCPP_TAG} is already installed.")
+            return
+        archive = self.engine.state_dir / "downloads" / name
+        job.say(f"Downloading stable-diffusion.cpp {SDCPP_TAG} from github.com/{SDCPP_REPO}…")
+        fetch.download(f"https://github.com/{SDCPP_REPO}/releases/download/{SDCPP_TAG}/{name}", archive, size=size,
+                       sha256=sha, say=job.say, label=name)
+        dest = self.engine.runtime_dir / "sd.cpp" / SDCPP_TAG
+        if dest.exists():
+            shutil.rmtree(dest)
+        job.say(f"Unpacking into {dest}…")
+        fetch.safe_extract(archive, dest)
+        world_readable(self.engine.runtime_dir)
+        server = "sd-server.exe" if winplat.IS_WINDOWS else "sd-server"
+        exe = next((p for p in dest.rglob(server) if p.is_file()), None)
+        if not exe:
+            raise InstallFailed(f"The archive has no {server}.")
+        if not winplat.IS_WINDOWS:          # a zip keeps no execute bits
+            for p in exe.parent.iterdir():
+                if p.is_file() and (p.suffix == "" or ".so" in p.name):
+                    p.chmod(0o755)
+        rc, out = sh([str(exe), "--help"], timeout=60, env={**os.environ, "LD_LIBRARY_PATH": str(exe.parent)})
+        job.say(out[-600:])
+        if rc != 0 and "--listen-port" not in out:
+            hint = "."
+            if "GLIBC" in out:
+                hint = (": its Linux build is made on Ubuntu 26.04 and needs a C library (glibc) at least that new. "
+                        "Upgrade the system, then install it again.")
+            elif "vulkan" in out.lower():
+                hint = " — install the AMD GPU drivers (Vulkan) first."
+            raise InstallFailed("sd-server won't start" + hint)
+        self.engine.save_state(sdcpp={"tag": SDCPP_TAG, "bin": str(exe), "backend": "vulkan",
+                                      "installed_at": time.time()})
+        archive.unlink(missing_ok=True)
+        # Keep this build and the one before it.
+        builds = sorted((p for p in dest.parent.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime)
+        for old in builds[:-2]:
+            shutil.rmtree(old, ignore_errors=True)
+        job.say(f"Done: stable-diffusion.cpp {SDCPP_TAG}. Picture and video models use it the next time they start.")
 
     def _do_gpumem(self, job: Job):
         if winplat.IS_WINDOWS:

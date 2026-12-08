@@ -112,6 +112,12 @@ def merge(site: dict, catalog: dict, platform: str, custom: dict | None = None) 
     # The speech models Vision Server talks with (the Voice tab), for this platform. "_comment" and the like aren't entries.
     voices = render({k: v for k, v in ((catalog or {}).get("voices") or {}).items() if isinstance(v, dict)}, values)
     out["voices"] = {k: {**v, "key": k} for k, v in voices.items() if platform in (v.get("platforms") or [platform])}
+    # The picture and video models (the Images and Video tabs), the same way. {{PORT}}, {{SERVED_ID}} and {{FILE:n}}
+    # stay as they are: media.py fills them in when it starts one.
+    for section in ("images", "videos"):
+        entries = render({k: v for k, v in ((catalog or {}).get(section) or {}).items() if isinstance(v, dict)}, values)
+        out[section] = {k: {**v, "key": k} for k, v in entries.items()
+                        if platform in (v.get("platforms") or [platform])}
     out["profiles"] = (catalog or {}).get("profiles") or {}   # engine templates for "Add from Hugging Face"
     out["builds"] = (catalog or {}).get("builds") or {}       # Dockerfiles for images built on the box
     out["catalog_version"] = (catalog or {}).get("catalog_version", 1)
