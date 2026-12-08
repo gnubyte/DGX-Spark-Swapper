@@ -3168,7 +3168,8 @@ function tryImages(e, t) {
     o.selected = s === d.size;
     size.append(o);
   }
-  const steps = numberInput(1, 200, 1, d.steps, d.steps ? "" : "20");
+  const steps = numberInput(1, 200, 1, d.steps, d.steps ? "" : "auto");
+  if (!d.steps) steps.title = "Left empty, the model keeps its own number of steps.";
   const seed = numberInput(0, 4294967295, 1, "", "random");
   const go = el("button", "btn primary", "Make the picture");
   go.type = "submit";

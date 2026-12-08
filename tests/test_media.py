@@ -1619,6 +1619,23 @@ class MediaGenerateTests(MediaBase):
         with self.assertRaisesRegex(ValueError, "Video tab"):
             self.img.begin_video({"prompt": "x"})
 
+    def test_a_card_without_steps_keeps_the_models_own_schedule(self):
+        # Qwen-Image 2.1's Turbo carries its own 8-step schedule: vLLM-Omni is sent no step count unless one is typed
+        self.make()
+        del self.img.entry("zimage")["defaults"]["steps"]
+        self.mark(self.img, "zimage")
+        self.img.start("zimage")
+        self.up.models = ["z-image-turbo"]
+        self.img.generate_image({"prompt": "a red fox", "seed": 7})
+        self.assertNotIn("num_inference_steps", json.loads(self.up.posted("/v1/images/generations")[-1][1]))
+        for typed in ("", None):
+            self.img.generate_image({"prompt": "a red fox", "steps": typed})
+            self.assertNotIn("num_inference_steps", json.loads(self.up.posted("/v1/images/generations")[-1][1]))
+        self.img.generate_image({"prompt": "a red fox", "steps": 12})
+        self.assertEqual(json.loads(self.up.posted("/v1/images/generations")[-1][1])["num_inference_steps"], 12)
+        with self.assertRaises(ValueError):
+            self.img.generate_image({"prompt": "a red fox", "steps": 0})
+
     def test_a_picture_from_sd_server(self):
         self.make(platform=hardware.AMD_STRIX_HALO)
         self.eng.llama_sandbox = lambda: []

@@ -1351,7 +1351,9 @@ class Media:
             raise ValueError("That prompt is too long (4,000 characters at most).")
         size = str(body.get("size") or d.get("size") or "1024x1024").strip()
         _size(size)
-        steps = _whole(body.get("steps"), d.get("steps") or 20, 1, 200, "steps")
+        steps = None        # a card without steps (Qwen-Image's Turbo) keeps the model's own schedule unless one is typed
+        if body.get("steps") not in (None, "") or d.get("steps"):
+            steps = _whole(body.get("steps"), d.get("steps") or 0, 1, 200, "steps")
         seed = _whole(body.get("seed"), random.randrange(2 ** 31 - 1), 0, 2 ** 32 - 1, "seed")
         negative = str(body.get("negative_prompt") or "").strip()[:4000]
         t0 = time.time()
@@ -1361,16 +1363,19 @@ class Media:
                     "size": size, "key": e["key"]}
         if e.get("kind") == "sdcpp":
             # sd-server takes its own settings inside the prompt (sd_cpp_extra_args), in its native schema
-            extra = {"seed": seed, "sample_params": {"sample_steps": steps}}
+            sample = {"sample_steps": steps} if steps else {}     # none: sd-server's own (--steps, or 20)
             if d.get("cfg_scale") is not None:
-                extra["sample_params"]["guidance"] = {"txt_cfg": d["cfg_scale"]}
+                sample["guidance"] = {"txt_cfg": d["cfg_scale"]}
+            extra = {"seed": seed, **({"sample_params": sample} if sample else {})}
             if negative:
                 extra["negative_prompt"] = negative
             payload = {"prompt": f"{prompt} <sd_cpp_extra_args>{json.dumps(extra)}</sd_cpp_extra_args>", "n": 1,
                        "size": size, "output_format": "png"}
         else:
             payload = {"model": self.served_id(e), "prompt": prompt, "n": 1, "size": size,
-                       "response_format": "b64_json", "seed": seed, "num_inference_steps": steps}
+                       "response_format": "b64_json", "seed": seed}
+            if steps:
+                payload["num_inference_steps"] = steps
             if negative:
                 payload["negative_prompt"] = negative
             for ours, theirs in (("cfg_scale", "guidance_scale"), ("guidance_scale", "guidance_scale"),
