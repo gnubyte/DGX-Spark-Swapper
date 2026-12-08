@@ -1,5 +1,25 @@
 "use strict";
 
+/* ───────────── theme: first of all, so the page is never drawn in another one ───────────── */
+/* The look chosen in this browser (localStorage "swapper.theme") goes on <html data-theme="…">, where app.css has a
+   block of custom properties for each. "evergreen" is light or dark as the system is. Settings ▸ This browser and
+   the select beside the version line both choose from this list (the pickers are further down). */
+const THEMES = [
+  { id: "evergreen", name: "Evergreen", note: "Light or dark, as the system is" },
+  { id: "evergreen-light", name: "Evergreen light", note: "Always light" },
+  { id: "evergreen-dark", name: "Evergreen dark", note: "Always dark" },
+  { id: "phosphor", name: "Phosphor", note: "Green phosphor on black" },
+  { id: "neon", name: "Neon", note: "Cyan and magenta on indigo" },
+  { id: "mono", name: "Mono", note: "White on black" },
+  { id: "ice", name: "Ice", note: "A cold blue terminal" },
+];
+// localStorage can be switched off or full: then a choice here lasts this visit only
+function stored(key) { try { return localStorage.getItem(key); } catch (_) { return null; } }
+function remember(key, value) { try { localStorage.setItem(key, value); } catch (_) { /* this visit only */ } }
+const themeOf = (id) => THEMES.find((t) => t.id === id) || THEMES[0];
+function applyTheme(id) { document.documentElement.dataset.theme = themeOf(id).id; }
+applyTheme(stored("swapper.theme"));
+
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => {
   const n = document.createElement(tag);
@@ -129,9 +149,7 @@ function versionLine(version, released) {
    just the snow off, remembered in this browser as "swapper.snow". The look is in app.css's festive block. */
 
 const inSeason = (d = new Date()) => d.getMonth() === 11 || (d.getMonth() === 0 && d.getDate() <= 6);
-// localStorage can be switched off or full: then the season follows the calendar and the switch lasts this visit
-function stored(key) { try { return localStorage.getItem(key); } catch (_) { return null; } }
-function remember(key, value) { try { localStorage.setItem(key, value); } catch (_) { /* this visit only */ } }
+// (without localStorage, the season follows the calendar and the Snow switch lasts this visit: see stored() above)
 
 function festiveSeason() {
   const q = new URLSearchParams(location.search).get("xmas");
@@ -141,11 +159,32 @@ function festiveSeason() {
   return inSeason();
 }
 
+// An SVG element with its attributes (and text): the holly here, the speed chart further down
+function svgEl(tag, attrs, text) {
+  const n = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+  if (text !== undefined) n.textContent = text;
+  return n;
+}
+
+// A sprig of holly for a brand mark: inline, so the theme colours it (app.css .holly: --holly and --berry)
+const HOLLY_LEAF = "M0 0Q1.4-1.2 3-3.6Q3.6-2.3 4.8-2.4Q5.6-3.4 6.6-3.9Q7.2-2.6 8.2-2.3Q9-2.9 9.8-2.6Q10-1.3 11.5 0" +
+  "Q10 1.3 9.8 2.6Q9 2.9 8.2 2.3Q7.2 2.6 6.6 3.9Q5.6 3.4 4.8 2.4Q3.6 2.3 3 3.6Q1.4 1.2 0 0Z";
+function hollySprig() {
+  const svg = svgEl("svg", { class: "holly", viewBox: "0 0 24 24", "aria-hidden": "true", focusable: "false" });
+  const leaves = svgEl("g", { class: "leaves" }), berries = svgEl("g", { class: "berries" });
+  for (const turn of [-150, -25]) leaves.append(svgEl("path", { transform: `translate(12 15) rotate(${turn})`, d: HOLLY_LEAF }));
+  for (const [cx, cy] of [[10.4, 16.6], [14, 16.9], [12.3, 13.9]]) berries.append(svgEl("circle", { cx, cy, r: 2.1 }));
+  svg.append(leaves, berries);
+  return svg;
+}
+
 function applyFestive() {
   const season = festiveSeason();
   const snow = season && stored("swapper.snow") !== "off";
   document.body.classList.toggle("xmas", season);
   document.body.classList.toggle("snowing", snow);
+  if (season) for (const m of document.querySelectorAll(".mark")) if (!m.querySelector(".holly")) m.append(hollySprig());
   if (snow && !document.querySelector("body > .snow")) {
     const flakes = el("div", "snow");   // decoration only: hidden from screen readers, and clicks go through it
     flakes.setAttribute("aria-hidden", "true");
@@ -161,6 +200,46 @@ $("snow-toggle").addEventListener("change", () => {
 });
 // a page left open into December (or past 6 January) catches up the next time it's looked at
 document.addEventListener("visibilitychange", () => { if (!document.hidden) applyFestive(); });
+
+/* ───────────── the theme pickers ───────────── */
+/* Settings ▸ This browser lists the themes as radio buttons, each with a swatch drawn in its own colours (it carries
+   data-theme too); the select beside the version line is the same choice on every tab, for anyone signed in. Both
+   show the theme in use, and a choice made in another tab of this page follows here. */
+function themePickers() {
+  $("theme-foot").replaceChildren(...THEMES.map((t) => Object.assign(el("option", "", t.name), { value: t.id })));
+  $("theme-list").replaceChildren(...THEMES.map((t) => {
+    const opt = el("label", "theme-opt");
+    const radio = Object.assign(el("input"), { type: "radio", name: "theme", value: t.id });
+    const sw = el("span", "swatch");
+    sw.dataset.theme = t.id;
+    sw.setAttribute("aria-hidden", "true");
+    const dots = el("span", "sw-dots");     // its up, busy, warning and down colours
+    dots.append(el("i"), el("i"), el("i"), el("i"));
+    sw.append(el("b", "", "Aa"), el("i", "sw-bar"), dots);
+    const words = el("span", "", t.name);
+    words.append(" ", el("span", "muted", t.note));   // the space keeps the two apart when read out as one name
+    opt.append(radio, sw, words);
+    return opt;
+  }));
+  showTheme();
+}
+
+function showTheme() {
+  const id = document.documentElement.dataset.theme;
+  $("theme-foot").value = id;
+  for (const r of $("theme-list").querySelectorAll("input")) r.checked = r.value === id;
+}
+
+function chooseTheme(id) {
+  applyTheme(id);
+  remember("swapper.theme", themeOf(id).id);
+  showTheme();
+}
+
+$("theme-foot").addEventListener("change", (ev) => chooseTheme(ev.target.value));
+$("theme-list").addEventListener("change", (ev) => { if (ev.target.name === "theme") chooseTheme(ev.target.value); });
+addEventListener("storage", (ev) => { if (ev.key === "swapper.theme") { applyTheme(ev.newValue); showTheme(); } });
+themePickers();
 
 // On a phone the section tabs are a strip that scrolls sideways: bring the chosen one into view, without moving
 // the page itself.
@@ -2517,13 +2596,7 @@ function speedView(m, s) {
 /* A small chart of the speed as the chat grows (memplan's "curve": [tokens already in the chat, tok/s]), as inline
    SVG drawn with the page's colors. The points sit evenly spaced, as their windows grow about fourfold each time. */
 function speedCurve(curve, label) {
-  const NS = "http://www.w3.org/2000/svg";
-  const mk = (tag, attrs, text) => {
-    const n = document.createElementNS(NS, tag);
-    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
-    if (text !== undefined) n.textContent = text;
-    return n;
-  };
+  const mk = svgEl;
   const W = 300, H = 76, L = 8, R = 8, T = 16, B = 18;
   const max = Math.max(...curve.map((p) => p[1])) || 1;
   const x = (i) => L + i * (W - L - R) / (curve.length - 1);

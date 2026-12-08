@@ -96,8 +96,12 @@ the first picture or video model.
 **Users tab** (admin) — add users, reset passwords, remove accounts.
 
 **Settings tab** (admin) — updates (see below), a Hugging Face token for gated models, an
-NGC API key for NVIDIA's speech models, what this box is, and which version it runs and the day
-that came out.
+NGC API key for NVIDIA's speech models, what this box is, which version it runs and the day
+that came out, and this browser's theme.
+
+**Theme** — in the page footer for everyone, and under *This browser* on the Settings tab:
+Evergreen (the default, light or dark as the system is), Evergreen light, Evergreen dark, or
+one of four dark terminal themes, Phosphor, Neon, Mono and Ice. Each browser keeps its own.
 
 ---
 

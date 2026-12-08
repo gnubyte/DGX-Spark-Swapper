@@ -96,14 +96,20 @@
     files and Windows refuses links without Developer Mode, and Vision Server is given that folder. Linux keeps the
     Hugging Face cache, and NVIDIA's speech NIMs stay Linux-only.
   - Neither new voice has run yet: not Zeroshot on a Spark, not Ultra in Vision Server.
-- **A fresh look, "Evergreen".** New colours throughout, with every text colour readable to WCAG AA in light and dark
-  mode, and the brand mark recoloured to match, the Windows edition's icon included. The header fits all nine tabs
-  (Models, Images, Video, Voice, Storage, Connect, Provisioning, Users, Settings) on a 1280-pixel screen and still
-  works on a phone. The Connect tab's Vision guide no longer stops with "v is not defined", and a few small page
+- **A fresh look, "Evergreen", and a choice of themes.** New colours throughout, with every text colour readable to
+  WCAG AA in light and dark mode, and the brand mark recoloured to match, the Windows edition's icon included. The
+  amber is gone: loading and work in progress are blue, a warning is a clear yellow and something down a true red,
+  and the health dots also say it by shape. **Theme**, in the footer and on the Settings tab, picks Evergreen (light
+  or dark with the system), Evergreen light, Evergreen dark, or one of four dark terminal themes: Phosphor, Neon, Mono
+  and Ice, in a monospace font with square corners, faint scanlines and a blinking cursor (it holds still when the
+  system asks for reduced motion). Every theme keeps WCAG AA, and each browser remembers its own. The header fits all
+  nine tabs (Models, Images, Video, Voice, Storage, Connect, Provisioning, Users, Settings) on a 1280-pixel screen and
+  still works on a phone. The Connect tab's Vision guide no longer stops with "v is not defined", and a few small page
   defects are fixed.
 - **A light Christmas touch from 1 December to 6 January:** a little snow behind the cards, a sprig of holly on the
-  logo and a thin ribbon. **Snow** turns it off and is remembered per browser. The snow is also off when the system
-  asks for reduced motion, in forced-colours mode and in print, and the festive colours never stand for a status.
+  logo and a thin candy-cane ribbon, in every theme. **Snow** turns it off and is remembered per browser. The snow is
+  also off when the system asks for reduced motion, in forced-colours mode and in print, and the festive colours never
+  stand for a status.
 - **The page says which version it runs and when it came out:** "Version 2026.12.8 · Released 8 December 2026" in the
   footer, on the Settings tab and on the sign-in screen.
 - **Releases are named by the day they ship.** This one is 2026.12.8; a second release the same day would be
