@@ -2698,9 +2698,11 @@ class MemoryHeldTests(LinuxEdition):
         eng = self.demo("amd-strix-halo")
         video = min((k for k, e in eng.videos.entries.items() if e.get("mode") != "instead"),
                     key=lambda k: eng.videos.entries[k]["need_gib"])
-        sd = self.tmp / "sd-server"             # stable-diffusion.cpp, which the Strix Halo's video models run on
-        sd.write_text("")
-        eng.update_state("sdcpp", lambda v: {"bin": str(sd)})
+        # stable-diffusion.cpp, which the Strix Halo's video models run on, is installed in the demo, as its
+        # Provisioning tab says: nothing on the Images or Video tab asks for it
+        self.assertTrue(eng.videos.sd_server())
+        details = [c["detail"] or "" for c in eng.videos.status()["entries"]]
+        self.assertFalse([d for d in details if "stable-diffusion.cpp isn't installed" in d], details)
         seen = []
         for running in ([], [video]):
             if running:
@@ -2730,6 +2732,7 @@ class MemoryHeldTests(LinuxEdition):
                 self.assertEqual(engine_mod.demo_meminfo(eng), mem)
             self.assertEqual(eng.images.budget()["available"], mem["available"])
             self.assertEqual(eng.voice.room({"need_gib": 18})[1], mem["available"])
+        again.assert_not_called()       # each tenant's report swallows its errors: the mock counts the calls anyway
 
     def test_on_the_spark_demo_a_big_video_model_runs_instead_of_the_chat_model(self):
         # as on a real Spark, a video model doesn't fit beside the chat model and the picture model; it can run instead
@@ -2751,6 +2754,16 @@ class MemoryHeldTests(LinuxEdition):
         self.assertEqual(job.state, "done", job.error)
         st = eng.videos.status()
         self.assertEqual((st["running"], (st["instead"] or {}).get("key")), (key, key))
+        # the chat model has made room for it (the demo's never stops; a box's does): the bar has the video model and
+        # the system's share, and the rest is free
+        st = eng.status(fresh=True)
+        use = st["memory_use"]
+        self.assertFalse(use["capped"], use)
+        self.assertEqual([p["kind"] for p in use["parts"]], ["video", "other"])
+        held = float(e.get("peak_gib") or e["need_gib"])
+        self.assertAlmostEqual(use["available_gib"], engine_mod.DEMO_TOTAL_GIB - held - engine_mod.DEMO_SYSTEM_GIB,
+                               delta=0.1 + 1e-9)
+        self.assertEqual(st["memory"]["available"], use["available_gib"])
 
     def test_off_the_demo_the_memory_is_the_boxs(self):
         # a box's status, room checks and /api/media read its meminfo, and never the demo's figure

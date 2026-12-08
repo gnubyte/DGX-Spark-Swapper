@@ -1274,6 +1274,8 @@ class Engine:
                 parts.append({"kind": kind, "key": key, "label": str(label), "gib": round(gib, 1), "estimate": True})
         key = st.get("active") or st.get("loading")
         chat = (st.get("models") or {}).get(key) if key else None
+        if chat and DEMO and self._demo_runs_instead():
+            chat = None     # the demo's chat model keeps serving while a model runs in its place; a box stops it
         if chat:
             add("chat", key, chat.get("title") or key, memplan.holds(self.models.get(key) or {}, chat.get("memory")))
         try:
@@ -1335,7 +1337,21 @@ class Engine:
         m = dict(models).get(key) if key else None
         if not m:
             return {"active": None, "models": {}}
-        return {"active": key, "models": {key: {"title": m["title"], "memory": self._plans(m, None)["memory"]}}}
+        try:
+            plan = memplan.memory_plan(m, self.platform, m.get("context"))
+        except Exception:  # noqa: BLE001 — an estimate, as in _plans
+            plan = None
+        return {"active": key, "models": {key: {"title": m["title"], "memory": plan}}}
+
+    def _demo_runs_instead(self) -> bool:
+        """A picture or video model runs instead of the chat model in the demo, whose chat model never stops."""
+        for section in ("images", "videos"):
+            try:
+                if getattr(self, section).instead_alive():
+                    return True
+            except Exception:  # noqa: BLE001 — the memory bar never breaks the status poll
+                pass
+        return False
 
     def _context_summary(self, key: str, m: dict, c: dict, installed: bool, need: float | None = None) -> dict:
         """One window of a card for the page; a window that runs another build says which, and whether it's installed.

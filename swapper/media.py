@@ -367,6 +367,8 @@ class Media:
 
     # ── stable-diffusion.cpp's sd-server (Strix Halo, Linux and Windows) ──
     def sd_server(self) -> Path | None:
+        if engine_mod.DEMO:
+            return Path("sd-server")    # the demo's Provisioning tab shows it installed, and the demo runs nothing
         p = Path((self.engine.load_state().get("sdcpp") or {}).get("bin") or "/nonexistent")
         return p if p.is_file() else None
 
