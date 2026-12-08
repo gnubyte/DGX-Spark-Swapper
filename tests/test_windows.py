@@ -656,8 +656,11 @@ class WindowsRunTests(WindowsEdition):
         m = st["models"]["haloqwen4"]
         self.assertEqual((m["memory"]["gate"], m["memory"]["need_gib"]), ("gpu", float(eng.models["haloqwen4"]["gpu_gib"])))
         use = st["memory_use"]
+        # llama.cpp counts what it holds, its plan's parts and its 1.5 GiB of compute buffers, not its GPU gate
+        held = [p["gib"] for p in m["memory"]["parts"] if p["part"] in ("weights", "kv", "state", "mmproj", "draft")]
         self.assertEqual((use["parts"][0]["kind"], use["parts"][0]["key"], use["parts"][0]["gib"]),
-                         ("chat", "haloqwen4", m["memory"]["need_gib"]))
+                         ("chat", "haloqwen4", round(sum(held) + 1.5, 1)))
+        self.assertLess(use["parts"][0]["gib"], m["memory"]["need_gib"])
         self.assertEqual(use["parts"][-1]["kind"], "other")
         self.assertEqual((use["total_gib"], use["available_gib"], use["gpu_total_gib"]), (128.0, 70.0, 112.0))
         self.assertNotIn("gpu_used_gib", use, "Windows doesn't say how much of it is in use")

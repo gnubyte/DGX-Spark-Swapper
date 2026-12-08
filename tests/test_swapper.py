@@ -2067,7 +2067,7 @@ class MemoryPlanTests(unittest.TestCase):
     def test_a_card_without_memory_numbers_is_one_part(self):
         self.assertEqual(memplan.memory_plan({"kind": "docker", "min_free_gib": 85}, "nvidia-gb10"),
                          {"need_gib": 85.0, "gate": "free", "parts": [{"part": "total", "label": "Needs", "gib": 85.0}],
-                          "over": False, "estimate": True})
+                          "over": False, "kv_basis": None, "source": None, "estimate": True})
         self.assertEqual(memplan.memory_plan({"kind": "docker"}, "nvidia-gb10")["need_gib"], 95.0,
                          "what wait_memory waits for when a card doesn't say")
         self.assertEqual(memplan.memory_plan({"kind": "llamacpp", "min_free_gib": 30}, "amd-strix-halo")["gate"], "free",
@@ -2308,7 +2308,8 @@ class StatusViewsTests(LinuxEdition):
             self.assertLessEqual(self.OLD, set(st), platform)
             self.assertEqual(st["bandwidth"], {**hardware.BANDWIDTH[platform], "source": "spec"})
             self.assertEqual(st["memory_use"], {"total_gib": 121.0, "available_gib": 60.0, "parts": [
-                {"kind": "other", "key": "other", "label": "Everything else", "gib": 61.0, "estimate": True}]})
+                {"kind": "other", "key": "other", "label": "Everything else", "gib": 61.0, "estimate": True}],
+                "capped": False})
             for key, m in st["models"].items():
                 self.assertLessEqual(self.OLD_MODEL, set(m), key)
                 for field in ("running", "healthy", "installed", "updatable", "recommended", "anthropic_api",
@@ -2336,9 +2337,12 @@ class StatusViewsTests(LinuxEdition):
             st = eng.status(fresh=True)
         use = st["memory_use"]
         self.assertEqual(st["active"], "memtest")
+        # llama.cpp holds its parts (25.2 + 2.5 + 0.1 + 0.8) and its compute buffers, not its 36 GiB start gate;
+        # ComfyUI holds ~17 GB
         self.assertEqual([(p["kind"], p["key"], p["gib"]) for p in use["parts"]],
-                         [("chat", "memtest", 36.0), ("voice", "magpie", 18.0), ("pictures", "pictures", 22.0),
-                          ("image", "halo-z-image", 16.0), ("other", "other", 6.0)])
+                         [("chat", "memtest", 30.1), ("voice", "magpie", 18.0), ("pictures", "pictures", 16.0),
+                          ("image", "halo-z-image", 16.0), ("other", "other", 17.9)])
+        self.assertFalse(use["capped"])
         self.assertEqual([p["label"] for p in use["parts"]][:2], ["Memory test", "NVIDIA Magpie"])
         self.assertTrue(all(p["estimate"] is True for p in use["parts"]))
         self.assertEqual((use["total_gib"], use["available_gib"], use["gpu_total_gib"], use["gpu_used_gib"]),
@@ -2349,7 +2353,10 @@ class StatusViewsTests(LinuxEdition):
         with self.quiet(eng, units={"swapper-llama-memtest"}, mem={"total": 128.0, "available": 110.0}):
             st = eng.status(fresh=True)
         self.assertEqual((st["active"], st["loading"]), (None, "memtest"))
-        self.assertEqual([(p["kind"], p["gib"]) for p in st["memory_use"]["parts"]], [("chat", 36.0), ("other", 0.0)])
+        # what it will hold (30.1) is more than the 18 GiB in use while it loads: it counts what is in use, marked
+        self.assertEqual([(p["kind"], p["gib"]) for p in st["memory_use"]["parts"]], [("chat", 18.0), ("other", 0.0)])
+        self.assertEqual([p.get("capped") for p in st["memory_use"]["parts"]], [True, None])
+        self.assertTrue(st["memory_use"]["capped"])
 
     def test_a_broken_tenant_never_breaks_the_status(self):
         eng = self.make(catalog=memcatalog(magpie={"kind": "nim", "role": "speak", "platforms": ["amd-strix-halo"]}))
@@ -2511,3 +2518,208 @@ class OptionsRowNeedsTests(LinuxEdition):
                     if row.get("chosen") or row.get("tokens") == s["context"]:     # the choice made now
                         self.assertEqual(row["need_gib"], s["memory"]["need_gib"], msg=(platform, key, row))
             self.assertGreater(rows, 0, platform)
+
+
+class MemoryHeldTests(LinuxEdition):
+    """The memory bar counts what each tenant holds (llama.cpp what it loads, an engine that reserves its memory up
+    front its start gate), and its parts and what's free add up to the box's memory: tenants that come to more than
+    is in use are scaled down to fit, and marked. A card whose KV figure is one chat, under an engine that reserves a
+    pool for many chats, says so in its memory strip."""
+
+    ONE_CHAT = {"tf27b", "tfflash", "bolt", "nemotron", "laguna", "flash"}
+    HELD = ("weights", "kv", "state", "mmproj", "draft")
+
+    def status_serving(self, platform: str, key: str, total: float, available: float) -> dict:
+        """The status while catalog card `key` serves at its window, with this much memory and nothing else running."""
+        eng = self.make(platform)
+        m = eng.models[key]
+        with self.quiet(eng, served={"id": m["served_id"], "context": m["context"]},
+                        mem={"total": total, "available": available, "free": 5.0}):
+            return eng.status(fresh=True)
+
+    def adds_up(self, use: dict):
+        """The parts, "other" last and none below 0, and what's free come to the total (within the parts' rounding)."""
+        self.assertEqual(use["parts"][-1]["kind"], "other", use)
+        self.assertTrue(all(p["gib"] >= 0 for p in use["parts"]), use)
+        self.assertAlmostEqual(sum(p["gib"] for p in use["parts"]) + use["available_gib"], use["total_gib"],
+                               delta=0.05 + 1e-9, msg=use)
+        self.assertEqual(use["capped"], any(p.get("capped") for p in use["parts"]), use)
+
+    def test_llama_cpp_counts_what_it_loads_not_its_start_gate(self):
+        # the DGX Spark's Qwen4 and Ripple run llama.cpp's server in a container, a Strix Halo's cards as units
+        for platform, key, total, available in (("nvidia-gb10", "qwen4", 121.0, 84.0),
+                                                ("nvidia-gb10", "ripple", 121.0, 70.0),
+                                                ("amd-strix-halo", "haloqwen4", 128.0, 70.0)):
+            st = self.status_serving(platform, key, total, available)
+            plan, use = st["models"][key]["memory"], st["memory_use"]
+            held = sum(p["gib"] for p in plan["parts"] if p["part"] in self.HELD)
+            self.assertEqual([(p["kind"], p["key"]) for p in use["parts"]], [("chat", key), ("other", "other")])
+            self.assertEqual(use["parts"][0]["gib"], round(held + 1.5, 1), f"{key}: its parts and compute buffers")
+            self.assertLess(use["parts"][0]["gib"], plan["need_gib"], key)
+            self.assertFalse(use["capped"], key)
+            self.adds_up(use)
+
+    def test_an_engine_that_reserves_its_memory_counts_its_start_gate(self):
+        # SGLang's, vLLM's and TensorFold's pools are taken when they start: what they hold is their gate
+        st = self.status_serving("nvidia-gb10", "nemotron", 121.0, 15.0)
+        need = st["models"]["nemotron"]["memory"]["need_gib"]
+        self.assertEqual([(p["kind"], p["gib"]) for p in st["memory_use"]["parts"]],
+                         [("chat", need), ("other", round(106.0 - need, 1))])
+        self.adds_up(st["memory_use"])
+
+    def test_tenants_over_what_is_in_use_are_scaled_to_fit_and_marked(self):
+        # a gate is the most an engine takes, and one still loading holds less: 80 GiB are in use here
+        st = self.status_serving("nvidia-gb10", "qwen4vllm", 121.0, 41.0)
+        use = st["memory_use"]
+        self.assertGreater(st["models"]["qwen4vllm"]["memory"]["need_gib"], 80.0)
+        self.assertEqual([(p["kind"], p["gib"], p.get("capped")) for p in use["parts"]],
+                         [("chat", 80.0, True), ("other", 0.0, None)])
+        self.assertTrue(use["capped"])
+        self.adds_up(use)
+
+    def test_the_parts_and_whats_free_always_add_up(self):
+        magpie = {"kind": "nim", "role": "speak", "title": "NVIDIA Magpie", "need_gib": 18,
+                  "platforms": ["amd-strix-halo"], "port": 8895, "container": "swapper-voice-magpie"}
+        eng = self.make(catalog=memcatalog(magpie=magpie))
+        eng.images = mock.Mock(**{"memory_parts.return_value": [
+            {"kind": "image", "key": "halo-z-image", "label": "Z-Image Turbo", "gib": 15.33}]})
+        speak = {"key": "magpie", "kind": "riva-tts", "title": "NVIDIA Magpie", "state": "ready", "ready": True}
+        figures = [30.1, 18.0, 16.0, 15.3]                      # the chat model, the voice, pictures, the image server
+        for total, available, capped in ((128.0, 30.0, False), (128.0, 48.6, False), (128.0, 48.7, True),
+                                         (128.0, 97.4, True), (128.0, 128.0, True), (121.74, 3.33, False),
+                                         (121.74, 60.05, True), (121.0, 0.0, False), (121.0, 125.0, True)):
+            what = (total, available)
+            with self.quiet(eng, served={"id": "memtest", "context": 131072},
+                            mem={"total": total, "available": available}), \
+                    mock.patch.object(eng.voice, "for_vision", return_value={"speak": speak, "hear": {"key": None}}), \
+                    mock.patch.object(eng, "pictures_running", return_value=True):
+                use = eng.status(fresh=True)["memory_use"]
+            self.assertEqual([p["kind"] for p in use["parts"]], ["chat", "voice", "pictures", "image", "other"], what)
+            tenants = [p["gib"] for p in use["parts"][:-1]]
+            used = max(0.0, total - available)
+            self.assertAlmostEqual(sum(tenants) + use["parts"][-1]["gib"], used, delta=0.05 + 1e-9, msg=what)
+            self.assertEqual(use["capped"], capped, what)
+            if capped:
+                # in proportion to their figures, in whole tenths, with nothing left for "other"
+                self.assertEqual(use["parts"][-1]["gib"], 0.0, what)
+                for gib, figure in zip(tenants, figures):
+                    self.assertAlmostEqual(gib, figure * used / sum(figures), delta=0.1 + 1e-9, msg=what)
+            else:
+                self.assertEqual(tenants, figures, what)
+            if available <= total:
+                self.adds_up(use)
+
+    def test_pictures_count_what_comfyui_holds_and_start_with_room_to_spare(self):
+        self.assertEqual((engine_mod.PICTURES_HOLD_GIB, engine_mod.PICTURES_NEED_GIB), (16, 22))
+        eng = self.make(catalog=memcatalog(), openclaw=dict(site()["openclaw"], home=str(self.tmp / "empty")))
+        with self.quiet(eng, mem={"total": 128.0, "available": 100.0}), \
+                mock.patch.object(eng, "pictures_running", return_value=True):
+            use = eng.status(fresh=True)["memory_use"]
+        self.assertEqual([(p["kind"], p["gib"]) for p in use["parts"]], [("pictures", 16.0), ("other", 12.0)])
+        with mock.patch.object(eng, "status", return_value={"active": None, "models": {}, "memory": {"available": 20}}):
+            ps = eng.pictures_status()
+        self.assertEqual((ps["need_gib"], next(c["ok"] for c in ps["checks"] if c["key"] == "memory")), (22, False),
+                         "ComfyUI starts with 22 GiB free, as before")
+
+    def demo_adds_up(self, platform: str):
+        """The demo's memory bar on `platform`, worked out in this process, adds up."""
+        with mock.patch.dict(os.environ, {"SWAPPER_DEMO_PLATFORM": platform}), \
+                mock.patch.object(engine_mod, "DEMO", True), \
+                mock.patch.object(engine_mod, "sh", return_value=(1, "")), \
+                mock.patch.object(engine_mod, "port_open", return_value=False):
+            eng = self.make(platform)
+            st = eng.status(fresh=True)
+        self.assertEqual(eng.platform, platform)
+        use = st["memory_use"]
+        # the demo's memory is fixed, as it was: what it serves can come to more than the 30.6 GiB that leaves in
+        # use, and then it is scaled to fit like anything else
+        self.assertEqual((use["total_gib"], use["available_gib"]), (128.0, 97.4))
+        self.assertEqual((use["parts"][0]["kind"], use["parts"][0]["key"]), ("chat", st["active"]))
+        self.adds_up(use)
+
+    def test_the_demo_adds_up_on_a_spark(self):
+        self.demo_adds_up("nvidia-gb10")
+
+    def test_the_demo_adds_up_on_a_strix_halo(self):
+        self.demo_adds_up("amd-strix-halo")
+
+    def test_fit_scales_whole_tenths_down_to_the_room(self):
+        self.assertEqual(memplan.fit([233, 73], 400), [233, 73], "they fit: as they are")
+        self.assertEqual(memplan.fit([900, 280], 306), [233, 73])
+        for tenths, room in (([900, 280], 306), ([301, 180, 160, 153], 306), ([10, 10, 10], 20), ([7, 7, 6], 10),
+                             ([1, 1, 1], 2), ([5, 0, 3], 4), ([5], 0), ([3, 4], -2), ([], 7), ([0, 0], 0)):
+            out = memplan.fit(tenths, room)
+            what = (tenths, room, out)
+            self.assertEqual(sum(out), min(sum(tenths), max(room, 0)), what)
+            self.assertTrue(all(0 <= o <= t for o, t in zip(out, tenths)), what)
+            if sum(tenths) > room:
+                self.assertTrue(all(abs(o - t * max(room, 0) / sum(tenths)) < 1 for o, t in zip(out, tenths)), what)
+
+    def test_which_cards_llama_cpp_serves(self):
+        models = CATALOG["models"]
+        llama = {k for k, m in models.items() if memplan.llama_cpp(m)}
+        self.assertEqual(llama, {k for k, m in models.items() if m["kind"] == "llamacpp"} | {"qwen4", "ripple"},
+                         "the Spark's Qwen4 and Ripple run llama.cpp's server image")
+        self.assertTrue(llama.isdisjoint(self.ONE_CHAT | {"qwen4vllm", "qwen4nvfp4", "ornith", "standard"}))
+        # a llama.cpp cache mounted into another engine's container isn't llama.cpp
+        self.assertFalse(memplan.llama_cpp({"kind": "docker", "docker_run": [
+            "-v", "{{HOME}}/.cache/llama.cpp:/cache", "vllm/vllm-openai:v0.12.0"]}))
+        self.assertTrue(memplan.llama_cpp({"kind": "docker", "docker_run": ["ghcr.io/ggml-org/llama.cpp:server-cuda"]}))
+        self.assertFalse(memplan.llama_cpp(None))
+        # without a figure for what it loads, a llama.cpp card counts its gate
+        self.assertEqual(memplan.holds(memcard(), {"need_gib": 36.0, "parts": [{"part": "total", "gib": 36.0}]}), 36.0)
+        self.assertIsNone(memplan.holds(memcard(), None))
+
+    def test_a_kv_figure_for_one_chat_says_so(self):
+        eng = self.make("nvidia-gb10")
+        with self.quiet(eng):
+            models = eng.status(fresh=True)["models"]
+        plan, source = models["nemotron"]["memory"], CATALOG["models"]["nemotron"]["memory"]["source"]
+        self.assertEqual((plan["kv_basis"], plan["source"]), ("one chat", source))
+        # SGLang reserves its KV pool for many chats when it starts: one 1M chat is a small part of it
+        self.assertEqual([(p["part"], p["label"]) for p in plan["parts"]],
+                         [("weights", "Weights"), ("kv", "KV cache · 1M, one chat"), ("draft", "Drafter"),
+                          ("engine", "Engine's KV pool for more chats, and headroom")])
+        self.assertEqual((plan["need_gib"], round(sum(p["gib"] for p in plan["parts"]), 1)), (100.0, 100.0))
+        # a pool whose size is known is the KV cache itself; llama.cpp holds a window for each chat
+        self.assertEqual((models["qwen4vllm"]["memory"]["kv_basis"], models["qwen4"]["memory"]["kv_basis"]),
+                         ("pool", "window"))
+        self.assertEqual(models["qwen4"]["memory"]["parts"][-1]["label"], "Engine and headroom")
+
+    def test_each_window_of_a_one_chat_card_says_so(self):
+        eng = self.make("nvidia-gb10")
+        for key in sorted(self.ONE_CHAT):
+            for tokens in [c["tokens"] for c in eng.contexts_of(eng.models[key])] or [None]:
+                m = eng.preview(key, tokens, {})
+                plan = memplan.memory_plan(m, "nvidia-gb10", m["context"])
+                what = (key, m["context"])
+                parts = {p["part"]: p for p in plan["parts"]}
+                self.assertEqual(plan["kv_basis"], "one chat", what)
+                self.assertTrue(parts["kv"]["label"].endswith(", one chat"), what)
+                self.assertEqual(parts["engine"]["label"], "Engine's KV pool for more chats, and headroom", what)
+                self.assertFalse(plan["over"], what)
+                self.assertAlmostEqual(sum(p["gib"] for p in plan["parts"]), plan["need_gib"], places=6, msg=what)
+
+    def test_the_catalog_says_which_kv_figures_are_one_chat(self):
+        # a card's source says when its KV figure is one full chat, and its memory says so: in the card and in each
+        # build or window that gives its memory again
+        one = re.compile(r"one full( \S+)? chat")
+        cards = set()
+        for key, m in CATALOG["models"].items():
+            blocks = [("card", m.get("memory"))]
+            blocks += [(f"variant {n}", (v.get("fields") or {}).get("memory"))
+                       for n, v in (m.get("variants") or {}).items()]
+            blocks += [(f"window {c.get('tokens')}", c.get("memory")) for c in m.get("contexts") or []]
+            blocks += [(f"switch {s.get('name')}", s.get("memory")) for s in m.get("switches") or []]
+            for where, mem in blocks:
+                what = f"{key}, {where}"
+                if not isinstance(mem, dict):
+                    continue
+                if "source" in mem:
+                    self.assertEqual(mem.get("kv_basis") == "one chat", bool(one.search(mem["source"])), what)
+                if "kv_basis" in mem:
+                    cards.add(key)
+                    self.assertEqual((mem["kv_basis"], mem.get("streams")), ("one chat", 1), what)
+                    self.assertNotIn("kv_pool_tokens", mem, what)
+                    self.assertFalse(memplan.llama_cpp(m), f"{what}: llama.cpp allocates a window for each chat")
+        self.assertEqual(cards, self.ONE_CHAT)

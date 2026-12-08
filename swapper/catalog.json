@@ -35,6 +35,7 @@
       },
       "memory": {
         "weights_gib": 14.95, "draft_gib": 3.58, "kv_bytes_per_token": 65536, "kv_dtype": "bf16", "state_mib": 144, "streams": 1,
+        "kv_basis": "one chat",
         "source": "file sizes: the MLX 4-bit weights 16.05 GB, the DFlash2 drafter 3.85 GB. Qwen3.8 27B's config: 16 of its 64 layers keep a KV cache (4 KV heads × 256), the 48 linear-attention layers hold 144 MiB a chat. TensorFold publishes neither its KV dtype nor its pool, so this is one full chat at bf16"
       },
       "speed_model": { "read_gb_per_token": 15.0, "efficiency": 0.8, "drafts": { "label": "DFlash2 drafts", "chat": 4.0, "code": 9.5 } },
@@ -115,6 +116,7 @@
             },
             "memory": {
               "weights_gib": 66, "kv_bytes_per_token": 24576, "kv_dtype": "bf16", "state_mib": 108, "streams": 1,
+              "kv_basis": "one chat",
               "source": "the recipe's \"loads ~66 GiB of weights\" (INT4-AutoRound; the rest of the 121.8 GiB checkpoint stays on the disk). Flash Next's config: 12 of 48 layers keep a KV cache (2 KV heads × 256), 36 linear-attention layers hold 108 MiB a chat. TensorFold publishes neither its KV dtype nor its pool, so this is one full chat at bf16"
             },
             "install": {
@@ -172,6 +174,7 @@
       },
       "memory": {
         "weights_gib": 81, "kv_bytes_per_token": 24576, "kv_dtype": "bf16", "state_mib": 108, "streams": 1,
+        "kv_basis": "one chat",
         "source": "the recipe's \"loads ~81 GiB of weights\" (NVIDIA FP4; about 14 GiB of the 95 GiB checkpoint stays on the disk). Flash Next's config: 12 of 48 layers keep a KV cache (2 KV heads × 256), 36 linear-attention layers hold 108 MiB a chat. TensorFold publishes neither its KV dtype nor its pool, so this is one full chat at bf16"
       },
       "speed_model": { "read_gb_per_token": 5.6, "efficiency": 0.5, "drafts": { "label": "MTP drafts", "chat": 2.4, "code": 2.2 } },
@@ -859,6 +862,7 @@
       },
       "memory": {
         "weights_gib": 22.43, "draft_gib": 0.89, "kv_bytes_per_token": 8192, "kv_dtype": "bf16", "state_mib": 160, "streams": 1,
+        "kv_basis": "one chat",
         "source": "file sizes: the IQ2_XXS + NVFP4 weights 24.08 GB, the LiLiCorr drafter 0.96 GB. Bolt's config: 8 of 88 blocks are attention (2 KV heads × 128), 40 Mamba-2 blocks hold 160 MiB a request. TensorFold publishes neither its KV dtype nor its pool, so this is one full chat at bf16"
       },
       "speed_model": { "read_gb_per_token": 3.5, "efficiency": 0.5, "drafts": { "label": "LiLiCorr drafts", "chat": 2.0, "code": 3.7 } },
@@ -916,6 +920,7 @@
       },
       "memory": {
         "weights_gib": 20.08, "draft_gib": 1.26, "kv_bytes_per_token": 6144, "kv_dtype": "bf16", "state_mib": 46, "streams": 1,
+        "kv_basis": "one chat",
         "source": "file sizes: the NVFP4 weights 21.56 GB, the DSpark drafter 1.35 GB. Lightning's config: 6 of 52 blocks are attention (2 KV heads × 128), 23 Mamba-2 blocks hold 46 MiB a request. The recipe sets neither SGLang's KV dtype nor its pool here, so this is one full 1M chat at bf16; SGLang reserves the rest of what it takes"
       },
       "speed_model": { "read_gb_per_token": 2.4, "efficiency": 0.5, "drafts": { "label": "DSpark drafts", "chat": 2.2, "code": 2.2 } },
@@ -961,6 +966,7 @@
       },
       "memory": {
         "weights_gib": 92.85, "draft_gib": 2.08, "kv_bytes_per_token": 49152, "kv_dtype": "bf16", "state_mib": 72, "streams": 1,
+        "kv_basis": "one chat",
         "source": "file sizes: the NVFP4 checkpoint 99.70 GB, the DFlash drafter 2.23 GB. Laguna's config: 12 of 48 layers keep a full KV cache (8 KV heads × 128, bf16 as vLLM's auto picks), 36 sliding-window layers hold 72 MiB. This is one full 256K chat; vLLM's pool at --gpu-memory-utilization 0.85 hasn't been read from a box (if every checkpoint byte stays resident it is smaller than one window)"
       },
       "speed_model": { "read_gb_per_token": 6.3, "efficiency": 0.5, "drafts": { "label": "DFlash drafts", "chat": 3.6, "code": 3.6 } },
@@ -1344,6 +1350,7 @@
       },
       "memory": {
         "weights_gib": 72, "kv_bytes_per_token": 24576, "kv_dtype": "bf16", "state_mib": 108, "streams": 1,
+        "kv_basis": "one chat",
         "source": "an estimate: the ~99 GiB checkpoint less the ~27 GiB per-layer-embedding table the recipe builds and offloads (not measured on a box). Flash Next's config: 12 of 48 layers keep a KV cache (2 KV heads × 256), 36 linear-attention layers hold 108 MiB a chat. The recipe's KV dtype and pool aren't known here, so this is one full chat at bf16"
       },
       "speed_model": { "read_gb_per_token": 5.6, "efficiency": 0.5, "drafts": { "label": "MTP drafts", "chat": 2.0, "code": 2.0 } },

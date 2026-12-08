@@ -229,6 +229,9 @@ STEP_LABELS = {
 # floor). Spark Swapper's switch is a flag file the command reads.
 PICTURES_UNIT = "qwen-image.service"
 PICTURES_NEED_GIB = 22
+# What ComfyUI holds once it's loaded (~17 GB): what the memory bar counts while pictures run. The start check keeps
+# PICTURES_NEED_GIB, which leaves room to spare.
+PICTURES_HOLD_GIB = 16
 
 
 class SwapFailed(Exception):
@@ -1209,11 +1212,12 @@ class Engine:
 
     def memory_use(self, st: dict) -> dict:
         """What holds the box's memory now, for the memory bar: {"total_gib", "available_gib", "parts": [{"kind":
-        chat|voice|pictures|image|video|other, "key", "label", "gib", "estimate": True}]}, plus "gpu_total_gib" and
-        "gpu_used_gib" on a Strix Halo where known. Each tenant counts what it needs: the chat model serving or
-        loading (its start gate, memplan), the voice NIM, pictures while ComfyUI runs, and the image and video
-        servers. "other" is the rest of what is in use. `st` is the status being made (its models and memory). A part
-        that can't be worked out is left out."""
+        chat|voice|pictures|image|video|other, "key", "label", "gib", "estimate": True, "capped"?}], "capped": bool},
+        plus "gpu_total_gib" and "gpu_used_gib" on a Strix Halo where known. Each tenant counts what it holds: the chat
+        model serving or loading (memplan.holds: what llama.cpp loads, or the start gate of an engine that reserves
+        its memory up front), the voice NIM, ComfyUI while pictures run, and the image and video servers. "other" is
+        the rest of what is in use (total less available), so the parts and what's free add up to the total. `st` is
+        the status being made (its models and memory). A part that can't be worked out is left out."""
         mem = st.get("memory") or {}
         total, available = memplan.num(mem.get("total")), memplan.num(mem.get("available"))
         parts: list[dict] = []
@@ -1225,7 +1229,7 @@ class Engine:
         key = st.get("active") or st.get("loading")
         chat = (st.get("models") or {}).get(key) if key else None
         if chat:
-            add("chat", key, chat.get("title") or key, (chat.get("memory") or {}).get("need_gib"))
+            add("chat", key, chat.get("title") or key, memplan.holds(self.models.get(key) or {}, chat.get("memory")))
         try:
             voices = self.voice.entries
             if any(isinstance(e, dict) and e.get("kind") == "nim" for e in voices.values()):
@@ -1238,7 +1242,7 @@ class Engine:
             pass
         try:
             if self.pictures_running():
-                add("pictures", "pictures", "Pictures (Qwen-Image)", PICTURES_NEED_GIB)
+                add("pictures", "pictures", "Pictures (Qwen-Image)", PICTURES_HOLD_GIB)
         except Exception:  # noqa: BLE001
             pass
         for attr, kind in (("images", "image"), ("videos", "video")):
@@ -1250,11 +1254,20 @@ class Engine:
                             p.get("label") or p.get("key") or kind, p.get("gib"))
             except Exception:  # noqa: BLE001
                 pass
+        out = {"total_gib": total, "available_gib": available, "parts": parts, "capped": False}
         if total is not None and available is not None:
-            other = max(0.0, total - available - sum(p["gib"] for p in parts))
-            parts.append({"kind": "other", "key": "other", "label": "Everything else", "gib": round(other, 1),
+            # what is in use, in tenths of a GiB as the parts are rounded. The tenants' figures are estimates (a start
+            # gate is the most an engine takes, and one still loading holds less), so they can come to more than that:
+            # then they are scaled down to fit and marked, and the parts and what's free still add up to the total
+            used = max(0, round((total - available) * 10))
+            tenths = [round(p["gib"] * 10) for p in parts]
+            if sum(tenths) > used:
+                tenths = memplan.fit(tenths, used)
+                for p, t in zip(parts, tenths):
+                    p.update(gib=t / 10, capped=True)
+                out["capped"] = True
+            parts.append({"kind": "other", "key": "other", "label": "Everything else", "gib": (used - sum(tenths)) / 10,
                           "estimate": True})
-        out = {"total_gib": total, "available_gib": available, "parts": parts}
         gpu = st.get("gpu")
         if isinstance(gpu, dict):
             for k, field in (("total_gib", "gpu_total_gib"), ("used_gib", "gpu_used_gib")):
