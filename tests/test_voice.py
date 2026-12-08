@@ -114,6 +114,7 @@ class FakeDocker:
         self.logins: list[dict] = []
         self.crash = False
         self.broken: set[str] = set()      # containers docker can't start (a port already taken, say)
+        self.exits: set[str] = set()       # containers that stop as soon as they start (Zeroshot before NVIDIA's OK)
 
     def __call__(self, cmd, timeout=60, env=None, input_text=None, cwd=None):
         self.calls.append(list(cmd))
@@ -131,13 +132,14 @@ class FakeDocker:
             if name in self.broken:
                 return 125, "docker: Error response from daemon: port is already allocated."
             label = next(a.split("=", 1)[1] for a in cmd if a.startswith("swapper.args="))
-            self.containers[name] = {"status": "restarting" if self.crash else "running", "label": label,
-                                     "restarts": 5 if self.crash else 0, "env": dict(env or {}), "argv": list(cmd)}
+            status = "exited" if name in self.exits else "restarting" if self.crash else "running"
+            self.containers[name] = {"status": status, "label": label, "restarts": 5 if self.crash else 0,
+                                     "env": dict(env or {}), "argv": list(cmd), "image": cmd[-1]}
             return 0, "abc123"
         if cmd[:2] == ["docker", "start"]:
             if cmd[2] in self.broken:
                 return 1, "Error response from daemon: port is already allocated"
-            self.containers[cmd[2]]["status"] = "running"
+            self.containers[cmd[2]]["status"] = "exited" if cmd[2] in self.exits else "running"
             return 0, cmd[2]
         if cmd[:2] == ["docker", "stop"]:
             if cmd[-1] in self.containers:
@@ -147,6 +149,10 @@ class FakeDocker:
             self.containers.pop(cmd[3], None)
             return 0, cmd[3]
         if cmd[:2] == ["docker", "rmi"]:
+            using = [n for n, c in self.containers.items() if c.get("image") == cmd[2]]
+            if using:      # as docker does: not while a container made from it is left, even a stopped one
+                return 1, (f'Error response from daemon: conflict: unable to remove repository reference "{cmd[2]}" '
+                           f"(must force) - container {using[0]} is using its referenced image")
             self.images.discard(cmd[2])
             return 0, f"Untagged: {cmd[2]}"
         if cmd[:2] == ["docker", "logs"]:
@@ -171,8 +177,30 @@ class HealthBase(http.server.BaseHTTPRequestHandler):
         pass
 
 
+class WatchedLock:
+    """Voice's lock (an RLock) for a race test: sets `waiting` when a thread has to wait because another holds it, so
+    the test knows when to let the holder go on."""
+
+    def __init__(self, waiting: threading.Event):
+        self._lock = threading.RLock()
+        self.waiting = waiting
+
+    def __enter__(self):
+        if not self._lock.acquire(blocking=False):
+            self.waiting.set()
+            self._lock.acquire()
+        return self
+
+    def __exit__(self, *exc):
+        self._lock.release()
+
+
 class VoiceBase(TempDir):
     def make(self, available=60.0, key=KEY):
+        # The speech NIMs belong to the Linux edition (DGX Spark): these tests run as it, the way VoiceWindowsTests runs
+        # as the Windows edition, so they run on a Windows PC too.
+        self.addCleanup(setattr, winplat, "IS_WINDOWS", winplat.IS_WINDOWS)
+        winplat.IS_WINDOWS = False
         os.environ["SWAPPER_PLATFORM"] = "nvidia-gb10"
         self.addCleanup(os.environ.pop, "SWAPPER_PLATFORM", None)
         self.home = self.tmp / "home"
@@ -236,6 +264,66 @@ class VoiceBase(TempDir):
     def fresh(self):
         self.v._cache = None
         self.v._health.clear()
+
+    def running(self) -> set[str]:
+        return {n for n, c in self.docker.containers.items() if c["status"] in ("running", "restarting")}
+
+    def failed_install_then_remove(self, kept: str, failing: str) -> Job:
+        """`kept` installed and chosen; then an install of `failing`, the other NIM in the same image, fails the way
+        Zeroshot's first start does before NVIDIA has granted the account access: its container stops while starting.
+        Then `kept` is removed. Returns the removal."""
+        self.zeroshot()
+        bad = self.eng.cfg["voices"][failing]
+        self.docker.images.add(self.magpie["image"])
+        self.v._update(installed={kept: time.time()})
+        self.v.choose("speak", kept)
+        self.docker.exits.add(bad["container"])
+        job = wait(self.v.begin_install(self.installer(), failing))
+        self.assertEqual(job.state, "failed")
+        self.assertIn(f"{bad['container']} stopped while starting (exited)", job.error)
+        self.assertEqual(self.docker.containers[bad["container"]]["status"], "exited",
+                         "a failed install keeps its container, so trying again is quick")
+        self.assertFalse(self.v.installed(bad))
+        return wait(self.v.begin_remove(self.installer(), kept))
+
+    def resume_racing(self, other):
+        """Magpie is chosen and was paused by a switch that is done now: resume_after_switch starts it again, which
+        docker takes a moment to do. `other` runs on another thread in that moment; returns what it returned."""
+        self.v.choose("speak", "magpie")
+        job = Job("x", None, ["memory"])
+        self.assertTrue(self.v.pause_for_switch(job))
+        go = threading.Event()      # `other` is done, or waits for the voice lock: the resume holds it
+        self.v._lock = WatchedLock(go)
+        resume = threading.Thread(target=self.v.resume_after_switch, args=(job,), daemon=True)
+        starting = threading.Event()
+        docker = voice_mod.sh
+
+        def sh(cmd, **kw):
+            if cmd[:2] == ["docker", "inspect"] and cmd[-1] == MAGPIE and threading.current_thread() is resume:
+                starting.set()      # start_nim looks before it starts Magpie
+                go.wait(10)
+            return docker(cmd, **kw)
+        voice_mod.sh = sh
+        got: dict = {}
+
+        def run():
+            try:
+                got["out"] = other()
+            except Exception as ex:  # noqa: BLE001 — raised again on the test's own thread
+                got["error"] = ex
+            finally:
+                go.set()
+        racer = threading.Thread(target=run, daemon=True)
+        resume.start()
+        self.assertTrue(starting.wait(10), "the resume never started Magpie")
+        racer.start()
+        for t in (resume, racer):
+            t.join(30)
+            self.assertFalse(t.is_alive(), "stuck")
+        voice_mod.sh = docker
+        if "error" in got:
+            raise got["error"]
+        return got.get("out")
 
 
 class VoiceTests(VoiceBase):
@@ -365,6 +453,44 @@ class VoiceTests(VoiceBase):
         self.v.choose("speak", "kokoro")
         self.assertIsNone(self.v.at_start(), "not chosen: left off")
         self.assertEqual(self.docker.containers[MAGPIE]["status"], "exited")
+
+    def test_a_switch_that_begins_as_the_swapper_starts_the_voice_still_pauses_it(self):
+        eng = self.make()
+        self.pulled()
+        self.v.choose("speak", "magpie")
+        self.docker.containers[MAGPIE]["status"] = "exited"           # the box rebooted
+        go = threading.Event()      # the switch has paused the voice, or waits for the voice lock: at_start holds it
+        self.v._lock = WatchedLock(go)
+        checked = threading.Event()
+        switching = self.v.switching
+
+        def just_before_a_switch():
+            busy = switching()
+            if threading.current_thread() is boot:
+                checked.set()       # at_start found no switch running...
+                go.wait(10)         # ...and one begins now
+            return busy
+        self.v.switching = just_before_a_switch
+        boot = threading.Thread(target=self.v.at_start, daemon=True)
+        boot.start()
+        self.assertTrue(checked.wait(10), "at_start never looked for a switch")
+        job = eng.job = Job("tfflash", None, ["memory"])
+
+        def pause():                # the switch's memory step, before its model loads
+            try:
+                self.v.pause_for_switch(job)
+            finally:
+                go.set()
+        switch = threading.Thread(target=pause, daemon=True)
+        switch.start()
+        for t in (boot, switch):
+            t.join(30)
+            self.assertFalse(t.is_alive(), "stuck")
+        self.assertEqual(self.docker.containers[MAGPIE]["status"], "exited", "not beside the loading model")
+        self.assertTrue(self.v._state().get("paused"))
+        job.state = "done"
+        self.assertIn("Started", self.v.resume_after_switch(job), "the switch starts it when it's done")
+        self.assertEqual(self.running(), {MAGPIE})
 
     def test_the_swap_pauses_the_voice_before_the_load_and_resumes_it_after(self):
         eng = self.make()
@@ -555,6 +681,52 @@ class VoiceTests(VoiceBase):
         self.assertEqual(self.docker.containers[ZEROSHOT]["status"], "running")
         self.assertNotIn(MAGPIE, self.docker.containers)
 
+    def test_choosing_zeroshot_while_a_switch_starts_magpie_again_leaves_only_zeroshot_running(self):
+        # "Choose it once the switch is done", the page said; the click lands as the switch starts Magpie again
+        self.make(available=30.0)            # room for one speech NIM beside the model, not two
+        self.both_installed()
+        self.resume_racing(lambda: self.v.choose("speak", "magpie-zeroshot"))
+        self.assertEqual(self.running(), {ZEROSHOT}, "the choice stops Magpie, or Magpie isn't started after it")
+        self.assertEqual(self.v.chosen()["speak"], "magpie-zeroshot")
+        self.assertFalse(self.v._state().get("paused"))
+
+    def test_choosing_kokoro_while_a_switch_starts_magpie_again_leaves_no_speech_nim_running(self):
+        self.make(available=30.0)
+        self.both_installed()
+        self.resume_racing(lambda: self.v.choose("speak", "kokoro"))
+        self.assertEqual(self.running(), set(), "Magpie gives its memory back to the model")
+        self.assertEqual(self.v.chosen()["speak"], "kokoro")
+        self.assertFalse(self.v._state().get("paused"))
+
+    def test_an_install_counts_the_speech_nim_a_switch_is_starting_again(self):
+        self.make(available=30.0)
+        self.zeroshot()
+        self.pulled()
+        self.ZHealth.ready = True             # Zeroshot, once started, would be ready at once
+        ins = self.installer()
+        job = self.resume_racing(lambda: wait(self.v.begin_install(ins, "magpie-zeroshot")))
+        # its start waits for the resume, then counts what Magpie takes as it loads (the free memory doesn't show it)
+        self.assertEqual(job.state, "failed")
+        self.assertIn("NVIDIA Magpie TTS Zeroshot needs about 18 GiB free to start and 12 GiB are free, counting the "
+                      "~18 GiB NVIDIA Magpie TTS Multilingual takes as it loads. Switch to a smaller model", job.error)
+        self.assertEqual(self.running(), {MAGPIE})
+        self.assertNotIn(ZEROSHOT, self.docker.containers, "never two loading into the memory at once")
+        self.assertEqual(self.v.chosen()["speak"], "magpie")
+
+    def test_a_switch_leaves_the_chosen_nim_paused_while_an_install_of_the_other_loads(self):
+        # a failed switch's rollback, or the boot's model load: an install's start step went ahead meanwhile
+        self.make(available=30.0)
+        z = self.zeroshot()
+        self.pulled()
+        self.v.choose("speak", "magpie")
+        job = Job("x", None, ["memory"])
+        self.assertTrue(self.v.pause_for_switch(job))
+        self.v.start_nim(z)                   # the install's start: Zeroshot loads
+        self.assertIn("NVIDIA Magpie TTS Multilingual stays paused: 12 GiB are free, counting the ~18 GiB NVIDIA "
+                      "Magpie TTS Zeroshot takes as it loads, and it needs about 18.", self.v.resume_after_switch(job))
+        self.assertEqual(self.running(), {ZEROSHOT})
+        self.assertTrue(self.v._state().get("paused"))
+
     def test_the_second_nim_installs_from_the_image_already_here(self):
         self.make()
         z = self.zeroshot()
@@ -595,7 +767,7 @@ class VoiceTests(VoiceBase):
         self.assertEqual((self.v.installed(self.magpie), self.v.installed(z)), (False, True))
         # one that runs counts too, even without its install mark
         self.pulled()
-        self.docker.containers[ZEROSHOT] = {"status": "running", "restarts": 0, "label": ""}
+        self.docker.containers[ZEROSHOT] = {"status": "running", "restarts": 0, "label": "", "image": z["image"]}
         job = wait(self.v.begin_remove(self.installer(), "magpie"))
         self.assertEqual(job.state, "done", job.error)
         self.assertIn(z["image"], self.docker.images)
@@ -606,6 +778,27 @@ class VoiceTests(VoiceBase):
         self.assertIn(["docker", "rmi", z["image"]], self.docker.calls)
         self.assertNotIn(z["image"], self.docker.images)
         self.assertFalse(caches["magpie-zeroshot"].exists())
+
+    def test_removing_magpie_takes_the_image_even_after_a_failed_install_of_zeroshot(self):
+        self.make()
+        job = self.failed_install_then_remove("magpie", "magpie-zeroshot")
+        self.assertEqual(job.state, "done", job.error)
+        self.assertNotIn(self.magpie["image"], self.docker.images)
+        self.assertEqual(self.docker.containers, {}, "docker refuses the image while Zeroshot's container is left")
+        self.assertIn(f"removed container {ZEROSHOT}, left by an install of NVIDIA Magpie TTS Zeroshot that didn't "
+                      "finish", log_of(job))
+        self.assertIn(f"removed image {self.magpie['image']}", log_of(job))
+        self.assertNotIn("⚠", log_of(job))
+
+    def test_removing_zeroshot_takes_the_image_even_after_a_failed_install_of_magpie(self):
+        self.make()
+        job = self.failed_install_then_remove("magpie-zeroshot", "magpie")
+        self.assertEqual(job.state, "done", job.error)
+        self.assertNotIn(self.magpie["image"], self.docker.images)
+        self.assertEqual(self.docker.containers, {})
+        self.assertIn(f"removed container {MAGPIE}, left by an install of NVIDIA Magpie TTS Multilingual that didn't "
+                      "finish", log_of(job))
+        self.assertNotIn("⚠", log_of(job))
 
     def test_the_ngc_key_comes_from_settings_then_the_config_then_the_environment(self):
         eng = self.make(key=None)

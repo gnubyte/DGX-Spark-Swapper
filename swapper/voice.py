@@ -235,7 +235,7 @@ class Voice:
 
     def room(self, e: dict, freed: float = 0.0) -> tuple[bool, float]:
         """(whether there's memory to start it beside what runs now, GiB available). `freed`: what another voice NIM
-        that stops first gives back."""
+        that stops first gives back (less what one still loading will take: see _loading)."""
         available = float(meminfo().get("available") or 0) + freed
         return available >= float(e.get("need_gib", 18)) + 2, available
 
@@ -247,12 +247,26 @@ class Voice:
         return [e2 for k2, e2 in self.entries.items()
                 if k2 != key and e2.get("role") == role and e2.get("kind") == "nim"]
 
+    def _loading(self, key: str, role: str | None) -> tuple[float, str]:
+        """(GiB, words for a message) for the other speech NIMs of `role` that run but aren't ready yet: the free
+        memory doesn't show what one takes until it has loaded (a minute or two), so a start beside it counts that."""
+        loading = [x for x in self._other_nims(key, role)
+                   if self.container(x)[0] in ("running", "restarting") and not self.nim_ready(x)]
+        gib = sum(float(x.get("need_gib", 18)) for x in loading)
+        words = (f", counting the ~{gib:.0f} GiB {' and '.join(x['title'] for x in loading)} "
+                 f"{'takes as it loads' if len(loading) == 1 else 'take as they load'}") if loading else ""
+        return gib, words
+
+    def _image_siblings(self, key: str, e: dict) -> list[dict]:
+        """The other speech NIMs made from `e`'s container image: NVIDIA ships Magpie TTS Zeroshot in Magpie's."""
+        return [e2 for k2, e2 in self.entries.items()
+                if k2 != key and e2.get("kind") == "nim" and e2.get("image") == e.get("image")]
+
     def _image_users(self, key: str, e: dict) -> list[str]:
-        """The other voice models that still use `e`'s container image (installed, or running): NVIDIA ships Magpie
-        TTS Zeroshot in Magpie's image, so removing one of them must leave the image to the other."""
-        return [e2.get("title", k2) for k2, e2 in self.entries.items()
-                if k2 != key and e2.get("kind") == "nim" and e2.get("image") == e.get("image")
-                and (self._installed_mark(e2) or self.container(e2)[0] in ("running", "restarting"))]
+        """The other voice models that still use `e`'s container image (installed, or running), so removing one of
+        Magpie and Zeroshot leaves the image to the other."""
+        return [e2.get("title", e2["key"]) for e2 in self._image_siblings(key, e)
+                if self._installed_mark(e2) or self.container(e2)[0] in ("running", "restarting")]
 
     # ── state of each entry ──
     def transducer_folder(self, e: dict) -> Path:
@@ -440,16 +454,17 @@ class Voice:
     def at_start(self):
         """When the Swapper starts (after a reboot, or an update): docker doesn't revive the voice NIM, so start the
         chosen one here, if there's room beside the model; a switch that's running starts it when it's done."""
-        key = self.chosen()["speak"]
-        e = self.entries.get(key) if key else None
-        if not e or e.get("kind") != "nim" or not self.installed(e):
-            return None
-        if self.container(e)[0] in ("running", "restarting"):
-            return None
-        self._update(paused=True)
-        if self.switching():
-            return None
-        return self.resume_after_switch(None)
+        with self._lock:                     # not while a choice starts one, nor a switch pauses them
+            key = self.chosen()["speak"]
+            e = self.entries.get(key) if key else None
+            if not e or e.get("kind") != "nim" or not self.installed(e):
+                return None
+            if self.container(e)[0] in ("running", "restarting"):
+                return None
+            self._update(paused=True)
+            if self.switching():
+                return None
+            return self.resume_after_switch(None)
 
     def pause_for_switch(self, job=None) -> bool:
         """Before a model loads: stop the running voice NIM (it holds memory and the GPU, and a loading model needs
@@ -469,29 +484,34 @@ class Voice:
     def resume_after_switch(self, job=None) -> str | None:
         """After a switch (done or failed): start the chosen voice NIM again if it was paused and there's room.
         Returns what happened, for the job's note."""
-        if not self._state().get("paused"):
-            return None
-        key = self.chosen()["speak"]
-        e = self.entries.get(key) if key else None
-        if not e or e.get("kind") != "nim" or not self.installed(e):
+        # A choice decides which NIMs to stop by what runs at that moment, so it mustn't come between reading the
+        # choice here and docker starting it: that would leave two running.
+        with self._lock:
+            if not self._state().get("paused"):
+                return None
+            key = self.chosen()["speak"]
+            e = self.entries.get(key) if key else None
+            if not e or e.get("kind") != "nim" or not self.installed(e):
+                self._update(paused=False)
+                return None
+            taking, counting = self._loading(key, e.get("role"))     # another one an install is starting, say
+            fits, available = self.room(e, -taking)
+            if not fits:
+                free = f"{max(available, 0):.0f} GiB are free" + (f"{counting}," if counting else "")
+                msg = (f"{e['title']} stays paused: {free} and it needs about {e.get('need_gib', 18)}. Vision Server "
+                       "speaks with Kokoro until there's room (a smaller model, or Start on the Voice tab).")
+                if job:
+                    job.say(msg)
+                self.engine.activity(f"Voice: {e['title']} stays paused ({max(available, 0):.0f} GiB free)")
+                return msg
+            try:
+                self.start_nim(e)
+            except VoiceError as ex:
+                if job:
+                    job.say(f"⚠ {ex}")
+                self.engine.activity(f"Voice: {ex}")
+                return str(ex)
             self._update(paused=False)
-            return None
-        fits, available = self.room(e)
-        if not fits:
-            msg = (f"{e['title']} stays paused: {available:.0f} GiB are free and it needs about {e.get('need_gib', 18)}. "
-                   "Vision Server speaks with Kokoro until there's room (a smaller model, or Start on the Voice tab).")
-            if job:
-                job.say(msg)
-            self.engine.activity(f"Voice: {e['title']} stays paused ({available:.0f} GiB free)")
-            return msg
-        try:
-            self.start_nim(e)
-        except VoiceError as ex:
-            if job:
-                job.say(f"⚠ {ex}")
-            self.engine.activity(f"Voice: {ex}")
-            return str(ex)
-        self._update(paused=False)
         msg = f"Started {e['title']} again; Vision Server speaks with it once it's ready (a minute or two)."
         if job:
             job.say(msg)
@@ -575,17 +595,21 @@ class Voice:
             while self.switching():
                 self.engine.check_cancel(job)
                 time.sleep(1 if engine_mod.DEMO else 5)
-        fits, available = self.room(e)
-        if not fits and self.container(e)[0] != "running":
-            # another speech NIM that runs holds memory too: choosing the built-in voice stops it
-            busy = [x["title"] for x in self._other_nims(e["key"], e.get("role"))
-                    if self.container(x)[0] in ("running", "restarting")]
-            builtin = self.entries.get(self._default(e["role"]) or "") if busy and e.get("role") in ROLES else None
-            also = f", or choose {builtin['title']} first (that stops {' and '.join(busy)})" if builtin else ""
-            raise VoiceError(f"{e['title']} needs about {e.get('need_gib', 18)} GiB free to start and {available:.0f} "
-                             f"GiB are free. Switch to a smaller model on the Models tab{also}, then install again: "
-                             "the container is already downloaded.")
-        self.start_nim(e, say=job.say)
+        # Under the lock, so the room is judged by what runs: the NIM a switch just started again (resume_after_switch)
+        # is running then, and counted while it loads.
+        with self._lock:
+            taking, counting = self._loading(e["key"], e.get("role"))
+            fits, available = self.room(e, -taking)
+            if not fits and self.container(e)[0] != "running":
+                # another speech NIM that runs holds memory too: choosing the built-in voice stops it
+                busy = [x["title"] for x in self._other_nims(e["key"], e.get("role"))
+                        if self.container(x)[0] in ("running", "restarting")]
+                builtin = self.entries.get(self._default(e["role"]) or "") if busy and e.get("role") in ROLES else None
+                also = f", or choose {builtin['title']} first (that stops {' and '.join(busy)})" if builtin else ""
+                raise VoiceError(f"{e['title']} needs about {e.get('need_gib', 18)} GiB free to start and "
+                                 f"{max(available, 0):.0f} GiB are free{counting}. Switch to a smaller model on the "
+                                 f"Models tab{also}, then install again: the container is already downloaded.")
+            self.start_nim(e, say=job.say)
         job.step("start", "done")
 
         job.step("ready", "running")
@@ -674,6 +698,14 @@ class Voice:
                             job.say(f"kept image {e['image']}: {' and '.join(users)} still "
                                     f"{'uses' if len(users) == 1 else 'use'} it")
                         else:
+                            # Docker won't remove an image while any container made from it is left, even a stopped
+                            # one. With no other user, a sibling's container is what an install of it that didn't
+                            # finish left behind (installs run one at a time, so none is running now).
+                            for e2 in self._image_siblings(key, e):
+                                if self.container(e2)[0] != "absent":
+                                    sh(["docker", "rm", "-f", e2["container"]], timeout=120)
+                                    job.say(f"removed container {e2['container']}, left by an install of "
+                                            f"{e2['title']} that didn't finish")
                             rc, out = sh(["docker", "rmi", e["image"]], timeout=300)
                             job.say(f"removed image {e['image']}" if rc == 0 else
                                     f"⚠ couldn't remove {e['image']}: {out[-200:]}")
