@@ -33,6 +33,11 @@
         "decode": 58.3, "decode_concurrent": 220.6, "concurrency": 8, "prefill": 1793.0,
         "code": 136.9, "source": "sparkDash (MiaAI-Lab), prose; code decodes at 136.9 tok/s", "estimate": false
       },
+      "memory": {
+        "weights_gib": 14.95, "draft_gib": 3.58, "kv_bytes_per_token": 65536, "kv_dtype": "bf16", "state_mib": 144, "streams": 1,
+        "source": "file sizes: the MLX 4-bit weights 16.05 GB, the DFlash2 drafter 3.85 GB. Qwen3.8 27B's config: 16 of its 64 layers keep a KV cache (4 KV heads × 256), the 48 linear-attention layers hold 144 MiB a chat. TensorFold publishes neither its KV dtype nor its pool, so this is one full chat at bf16"
+      },
+      "speed_model": { "read_gb_per_token": 15.0, "efficiency": 0.8, "drafts": { "label": "DFlash2 drafts", "chat": 4.0, "code": 9.5 } },
       "repo": "https://github.com/MiaAI-Lab/Qwen3.8-27B-DGX-Spark-TensorFold",
       "footprint": {
         "dirs": ["{{HOME}}/.cache/tensorfold-qwen38-27b"],
@@ -108,6 +113,10 @@
               "decode": 64.4, "decode_concurrent": 200.9, "concurrency": 8, "prefill": 2500.0, "estimate": true,
               "source": "the long-context build's own sparkDash run at a 262,144-token window (greedy, thinking off): 64.4 tok/s alone, 200.9 across 8, prefill ≈2,500 tok/s. No run past 262K is published: a long prompt reads slower, and Spark Swapper measures it after the first load"
             },
+            "memory": {
+              "weights_gib": 66, "kv_bytes_per_token": 24576, "kv_dtype": "bf16", "state_mib": 108, "streams": 1,
+              "source": "the recipe's \"loads ~66 GiB of weights\" (INT4-AutoRound; the rest of the 121.8 GiB checkpoint stays on the disk). Flash Next's config: 12 of 48 layers keep a KV cache (2 KV heads × 256), 36 linear-attention layers hold 108 MiB a chat. TensorFold publishes neither its KV dtype nor its pool, so this is one full chat at bf16"
+            },
             "install": {
               "requires": ["git", "docker"],
               "size_gb": 160,
@@ -161,6 +170,11 @@
         "decode": 58.5, "decode_concurrent": 230.1, "concurrency": 5, "prefill": 2300.0,
         "code": 51.9, "source": "the recipe's own tools/bench_streams.py on the v1.2.7 build (greedy, 256 tokens, median of 3): 58.5 tok/s alone and 230.1 across 5 on prose, 51.9 and 206.8 on code; prefill 2,303–2,443 tok/s, a 200K-token prompt in 95.7 s", "estimate": false
       },
+      "memory": {
+        "weights_gib": 81, "kv_bytes_per_token": 24576, "kv_dtype": "bf16", "state_mib": 108, "streams": 1,
+        "source": "the recipe's \"loads ~81 GiB of weights\" (NVIDIA FP4; about 14 GiB of the 95 GiB checkpoint stays on the disk). Flash Next's config: 12 of 48 layers keep a KV cache (2 KV heads × 256), 36 linear-attention layers hold 108 MiB a chat. TensorFold publishes neither its KV dtype nor its pool, so this is one full chat at bf16"
+      },
+      "speed_model": { "read_gb_per_token": 5.6, "efficiency": 0.5, "drafts": { "label": "MTP drafts", "chat": 2.4, "code": 2.2 } },
       "repo": "https://github.com/MiaAI-Lab/Qwen3.8-Flash-Next-Single-DGX-Spark-TensorFold",
       "notes": [
         "256K and 128K run the v1.2.7 build, which has no YaRN. 512K and 1M run the long-context build: the recipe's earlier TensorFold engine with the INT4-AutoRound checkpoint (about 10% lower general scores on its authors' harness), YaRN ×4, images and video, no abliterated or PDF. It is a separate ~160 GB install: Options… offers it. Apps keep the same model ID whichever window serves. Abliterated at 512K: use the Qwen3.8 Flash Next (vLLM) card with Abliterated on.",
@@ -239,6 +253,11 @@
               "decode": 78, "range": "75–81", "estimate": true,
               "source": "Unsloth's runs on an RTX Spark (128 GB, mainline llama.cpp): UD-Q4_K_XL decodes 62.8–65.5 tok/s alone without drafts and 75–81 with its MTP head. Spark Swapper measures it after the first load"
             },
+            "memory": {
+              "weights_gib": 23.02, "mmproj_gib": 0.84, "kv_bytes_per_token": 20480, "kv_dtype": "f16", "state_mib": 60, "streams": 1,
+              "source": "file sizes at 85a5118: the UD-Q4_K_XL model file 24.72 GB, mmproj-BF16 0.90 GB; its 11.52 GB engram is read from the disk through the page cache, which the start gate counts (it is in the remainder here). Qwen4's config: 10 of 40 layers keep a KV cache (2 KV heads × 256), 30 linear-attention layers hold 60 MiB a chat; the four chats share one --kv-unified cache"
+            },
+            "speed_model": { "read_gb_per_token": 2.1, "efficiency": 0.5 },
             "arg_slots": { "model": ["--model", "/root/.cache/huggingface/hub/models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/85a51187d937d87d799be9a10fa30732ee31432c/UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf"] },
             "install": {
               "requires": ["docker"],
@@ -272,6 +291,11 @@
               "decode": 60, "range": "52–68", "estimate": true,
               "source": "estimate: Unsloth's UD-Q4_K_XL runs on an RTX Spark (75–81 tok/s with MTP), scaled down by the weights a token reads; no UD-Q6_K run on a Spark is published yet. Spark Swapper measures it after the first load"
             },
+            "memory": {
+              "weights_gib": 27.18, "mmproj_gib": 0.84, "kv_bytes_per_token": 20480, "kv_dtype": "f16", "state_mib": 60, "streams": 1,
+              "source": "file sizes at 85a5118: the UD-Q6_K model file 29.19 GB, mmproj-BF16 0.90 GB; its 21.76 GB engram is read from the disk through the page cache, which the start gate counts (it is in the remainder here). Qwen4's config: 10 of 40 layers keep a KV cache (2 KV heads × 256), 30 linear-attention layers hold 60 MiB a chat; the four chats share one --kv-unified cache"
+            },
+            "speed_model": { "read_gb_per_token": 2.5, "efficiency": 0.5 },
             "arg_slots": { "model": ["--model", "/root/.cache/huggingface/hub/models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/85a51187d937d87d799be9a10fa30732ee31432c/UD-Q6_K/Qwen4-35B-A3B-UD-Q6_K-00001-of-00002.gguf"] },
             "install": {
               "requires": ["docker"],
@@ -305,6 +329,11 @@
               "decode": 45, "range": "40–52", "estimate": true,
               "source": "estimate: Unsloth's UD-Q4_K_XL runs on an RTX Spark (75–81 tok/s with MTP), scaled down by the weights a token reads; no UD-Q8_K_XL run on a Spark is published yet. Spark Swapper measures it after the first load"
             },
+            "memory": {
+              "weights_gib": 37.75, "mmproj_gib": 0.84, "kv_bytes_per_token": 20480, "kv_dtype": "f16", "state_mib": 60, "streams": 1,
+              "source": "file sizes at 85a5118: the UD-Q8_K_XL model file 40.53 GB, mmproj-BF16 0.90 GB; its 21.76 GB engram is read from the disk through the page cache, which the start gate counts (it is in the remainder here). Qwen4's config: 10 of 40 layers keep a KV cache (2 KV heads × 256), 30 linear-attention layers hold 60 MiB a chat; the four chats share one --kv-unified cache"
+            },
+            "speed_model": { "read_gb_per_token": 3.45, "efficiency": 0.5 },
             "arg_slots": { "model": ["--model", "/root/.cache/huggingface/hub/models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/85a51187d937d87d799be9a10fa30732ee31432c/UD-Q8_K_XL/Qwen4-35B-A3B-UD-Q8_K_XL-00001-of-00002.gguf"] },
             "install": {
               "requires": ["docker"],
@@ -330,7 +359,8 @@
         { "name": "mtp", "label": "MTP drafts", "off_label": "No MTP drafts", "default": true,
           "detail": "Qwen4's own multi-token-prediction head drafts two tokens a step and llama.cpp checks them: about 20% faster in Unsloth's Spark runs. Off: plain decoding. (DFlash2 drafts need SGLang: that's the Qwen4 35B-A3B NVFP4 · SGLang card.)",
           "on_args": { "spec": ["--spec-type", "draft-mtp", "--spec-draft-n-max", "2"] },
-          "off_args": { "spec": [] } }
+          "off_args": { "spec": [] },
+          "speed_model": { "drafts": { "label": "MTP drafts", "chat": 1.2, "code": 1.2 } } }
       ],
       "arg_slots": {
         "model": ["--model", "/root/.cache/huggingface/hub/models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/85a51187d937d87d799be9a10fa30732ee31432c/UD-Q5_K_M/Qwen4-35B-A3B-UD-Q5_K_M-00001-of-00002.gguf"],
@@ -350,6 +380,11 @@
         "decode": 65, "range": "60–80", "estimate": true,
         "source": "Unsloth's runs on an RTX Spark (128 GB, mainline llama.cpp): UD-Q4_K_XL decodes 62.8–65.5 tok/s alone without drafts and 75–81 with its MTP head; no UD-Q5_K_M run on a Spark is published yet. Spark Swapper measures it after the first load"
       },
+      "memory": {
+        "weights_gib": 25.16, "mmproj_gib": 0.84, "kv_bytes_per_token": 20480, "kv_dtype": "f16", "state_mib": 60, "streams": 1,
+        "source": "file sizes at 85a5118: the UD-Q5_K_M model file 27.02 GB, mmproj-BF16 0.90 GB; its 15.36 GB engram is read from the disk through the page cache, which the start gate counts (it is in the remainder here). Qwen4's config: 10 of 40 layers keep a KV cache (2 KV heads × 256), 30 linear-attention layers hold 60 MiB a chat; the four chats share one --kv-unified cache"
+      },
+      "speed_model": { "read_gb_per_token": 2.3, "efficiency": 0.5 },
       "repo": "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF",
       "notes": [
         "Experimental: the first llama.cpp card on the DGX Spark, for a model released on 3 December 2026. It runs llama.cpp b12973, the first build with Qwen4 support, from the project's own arm64 CUDA 13.5 release (kernels for the Spark's GB10, sm_121a): the install checks both downloads against the SHA-256 the release publishes and builds a small image from them, nothing is compiled.",
@@ -424,7 +459,9 @@
                                 "--speculative-dflash-block-size", "8", "--speculative-draft-kv-cache-dtype", "bf16",
                                 "--speculative-use-block-verification"] },
           "off_args": { "spec": ["--speculative-algorithm", "NEXTN", "--speculative-num-steps", "3",
-                                 "--speculative-eagle-topk", "1", "--speculative-num-draft-tokens", "4"] } }
+                                 "--speculative-eagle-topk", "1", "--speculative-num-draft-tokens", "4"] },
+          "memory": { "draft_gib": 0.74 },
+          "speed_model": { "drafts": { "label": "DFlash2 drafts", "chat": 1.6, "code": 3.4 } } }
       ],
       "arg_slots": {
         "ctx": ["--context-length", "262144"],
@@ -445,6 +482,11 @@
         "decode": 49.1, "decode_concurrent": 115.6, "concurrency": 4, "estimate": true,
         "source": "tonyd2wild's Qwen4-35B-A3B-DGX-Spark runs of this setup (SGLang PR #55182, NVFP4 + DFlash2, mem 0.65, 512 tokens, ordinary prompts): 49.1 tok/s alone, 115.6 across 4, a ~9K-token prompt in 2.15 s, 2.09 tokens accepted a step. SGLang's own 104.1 tok/s for one chat goes with the acceptance on the drafter's card (4.35, pooled over maths, code and chat benchmarks): 49.1 × 4.35 / 2.09 ≈ 102. Spark Swapper measures it after the first load"
       },
+      "memory": {
+        "weights_gib": 43.66, "kv_bytes_per_token": 20480, "kv_dtype": "bf16", "state_mib": 60, "streams": 8, "kv_pool_tokens": 858000,
+        "source": "file sizes: the NVFP4 checkpoint 46.88 GB with its n-gram table in memory, the DFlash2 drafter 0.79 GB. Qwen4's config: 10 of 40 layers keep a KV cache (2 KV heads × 256), 30 linear-attention layers hold 60 MiB a chat. The pool (~858K tokens at bf16, which DFlash2 needs) is the figure this card's 512K window quotes, at --mem-fraction-static 0.65; with MTP drafts instead the cache is FP4, ~5.6 KiB a token, in about the same memory"
+      },
+      "speed_model": { "read_gb_per_token": 4.45, "efficiency": 0.5, "drafts": { "label": "MTP drafts", "chat": 1.6, "code": 1.6 } },
       "repo": "https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4",
       "notes": [
         "Experimental, and the speeds aren't SGLang's headline: their 104 tok/s for one chat goes with prompts the drafter predicts well (4.35 tokens accepted a step on its card's maths and code benchmarks). On ordinary prompts the same setup accepted 2.09 and measured 49 tok/s alone and 116 across four: the fastest single chat measured on a Spark, about 2% ahead of the NVFP4 · vLLM card with MTP drafts (which does more across four: 141).",
@@ -523,7 +565,8 @@
         { "name": "mtp", "label": "MTP drafts", "off_label": "No MTP drafts", "default": true, "name_suffix": " · MTP",
           "detail": "Qwen4's own multi-token-prediction head drafts one token a step and vLLM checks it: the setting behind 48 tok/s alone and 141 across four (three drafts a step measured slower on a GB10). Off: plain decoding. (DFlash2 drafts need SGLang: that's the Qwen4 35B-A3B NVFP4 · SGLang card.)",
           "on_args": { "spec": ["--speculative-config", "{\"method\":\"mtp\",\"num_speculative_tokens\":1,\"index_share_for_mtp_iteration\":true}"] },
-          "off_args": { "spec": [] } }
+          "off_args": { "spec": [] },
+          "speed_model": { "drafts": { "label": "MTP drafts", "chat": 1.6, "code": 1.6 } } }
       ],
       "arg_slots": {
         "ctx": ["--max-model-len", "262144"],
@@ -541,6 +584,11 @@
         "decode": 48.1, "decode_concurrent": 140.9, "concurrency": 4, "estimate": true,
         "source": "tonyd2wild's Qwen4-35B-A3B-DGX-Spark runs of this setup (vllm/vllm-openai:qwen4, NVFP4, MTP 1, util 0.62, fp8 KV cache, n-gram table on the disk, 256K): 48.1 tok/s alone, 140.9 across 4, a ~9.6K-token prompt in 1.79 s, ready in about 1m50s. Spark Swapper measures it after the first load"
       },
+      "memory": {
+        "weights_gib": 25, "kv_bytes_per_token": 10240, "kv_dtype": "fp8", "state_mib": 60, "streams": 8, "kv_pool_tokens": 3500000,
+        "source": "vLLM's \"loads ~25 GiB of weights\": the n-gram table of the 46.9 GB checkpoint stays on the disk. Qwen4's config: 10 of 40 layers keep a KV cache (2 KV heads × 256, FP8), 30 linear-attention layers hold 60 MiB a chat. The pool (~3.5M tokens) is the figure this card's 512K window quotes, at --gpu-memory-utilization 0.62"
+      },
+      "speed_model": { "read_gb_per_token": 4.45, "efficiency": 0.5 },
       "repo": "https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4",
       "notes": [
         "Experimental: vLLM's Qwen4 support (vllm-project/vllm#71659) wasn't merged when this card was written, so it runs the image vLLM's own Qwen4 recipe points to, vllm/vllm-openai:qwen4 (vLLM 0.1.dev26393+gf247de72b), pinned by digest: the install tags it swapper/vllm-qwen4:f247de7 and adds nothing. Its sm_120 kernels run on the GB10; FlashInfer compiles a few sm_121a kernels at the first start and keeps them in ~/.cache/vllm-qwen4.",
@@ -588,8 +636,200 @@
       ]
     },
 
-    "bolt": {
+    "ripple": {
       "order": 6,
+      "platforms": ["nvidia-gb10"],
+      "family": "ripple-65b",
+      "title": "Ripple 65B Preview",
+      "tagline": "Ricursive's new 65B dense model for coding and agents, in AtomicChat's 4- to 8-bit GGUFs: text only, tool calling, windows up to 256K. Dense, so it's slow: about 5 tok/s without drafts.",
+      "engine": "llama.cpp b12973 (CUDA) · AD-Q4_K_M GGUF",
+      "experimental": true,
+      "kind": "docker",
+      "container": "swapper-ripple-65b",
+      "served_id": "ripple-65b-preview",
+      "context": 131072,
+      "contexts": [
+        { "tokens": 32768, "label": "32K", "pictures": true, "add_free_gib": -6,
+          "detail": "a 32K window (KV cache 2 GiB): the least memory",
+          "args": { "ctx": ["--ctx-size", "32768"] } },
+        { "tokens": 131072, "label": "128K", "pictures": true, "add_free_gib": 0,
+          "detail": "a 128K window (KV cache 8 GiB), the default",
+          "args": { "ctx": ["--ctx-size", "131072"] } },
+        { "tokens": 262144, "label": "256K", "pictures": true, "add_free_gib": 9,
+          "detail": "a 256K window (KV cache 16 GiB): decoding slows as a chat fills it",
+          "args": { "ctx": ["--ctx-size", "262144"] } }
+      ],
+      "builds_label": "Quantization",
+      "own_build": {
+        "name": "q4", "label": "AD-Q4_K_M", "size_gb": 51,
+        "time": "20–45 minutes: downloads ~45 GB",
+        "detail": "4-bit, 40.4 GB (37.7 GiB in memory), AtomicChat's imatrix quant: the same top token as the full model 95.9% of the time, the fastest, the default"
+      },
+      "variants": {
+        "q6": {
+          "label": "AD-Q6_K", "choosable": true, "size_gb": 68,
+          "time": "25–60 minutes: downloads ~62 GB",
+          "detail": "6-bit, 57.7 GB (53.7 GiB in memory): 98.7% the same top token, about a third slower",
+          "fields": {
+            "engine": "llama.cpp b12973 (CUDA) · AD-Q6_K GGUF",
+            "min_free_gib": 74,
+            "eta": "about a minute (reads ~54 GiB of weights into memory)",
+            "openclaw_model_name": "Ripple 65B Preview AD-Q6_K (llama.cpp, 128K ctx)",
+            "perf": {
+              "decode": 3.6, "range": "3.3–3.9", "estimate": true,
+              "source": "estimate: Myric's 5.4 tok/s on a Spark (a 38.8 GB Q4_K_M, no drafts), scaled by the 57.7 GB a token reads; no AD-Q6_K run on a Spark is published. Spark Swapper measures it after the first load"
+            },
+            "memory": {
+              "weights_gib": 53.71, "kv_bytes_per_token": 65536, "kv_dtype": "f16", "state_mib": 384, "streams": 1,
+              "source": "file sizes at df550a7: AD-Q6_K 57,666,225,856 B in two parts. Ripple's config: 16 of 80 layers are global and keep a KV cache (8 KV heads × 128, f16); the other 64 use a 1,024-token sliding window, about 384 MiB with llama.cpp's 512-token batch"
+            },
+            "speed_model": { "read_gb_per_token": 54.92, "efficiency": 0.8 },
+            "arg_slots": { "model": ["--model", "/root/.cache/huggingface/hub/models--AtomicChat--Ripple-65B-Preview-GGUF/snapshots/df550a7178a87bbfb6ee2bdbd37603c553d536ee/Ripple-65B-Preview-AD-Q6_K-00001-of-00002.gguf"] },
+            "install": {
+              "requires": ["docker"],
+              "size_gb": 68,
+              "time": "25–60 minutes: downloads ~62 GB (the weights and the drafter) and the ~0.8 GB llama.cpp release it builds its image from",
+              "note": "Only the AD-Q6_K files and the DFlash2 drafter are downloaded, into the Hugging Face cache.",
+              "steps": [
+                { "do": "mkdirs", "paths": ["{{HOME}}/.cache/huggingface"] },
+                { "do": "docker_build", "build": "llamacpp-cuda" },
+                { "do": "hf_snapshot", "repo": "AtomicChat/Ripple-65B-Preview-GGUF", "revision": "df550a7178a87bbfb6ee2bdbd37603c553d536ee",
+                  "include": ["Ripple-65B-Preview-AD-Q6_K-00001-of-00002.gguf", "Ripple-65B-Preview-AD-Q6_K-00002-of-00002.gguf"] },
+                { "do": "hf_snapshot", "repo": "Beinsezii/Ripple-65B-Preview-DFlash2-GGUF", "revision": "de43be00d552bbb603955c37fe6d378f2c59abe9",
+                  "include": ["Ripple-65B-Preview-DFlash2-Q8_0.gguf"] }
+              ],
+              "ready": [
+                { "docker_image_or_container": "swapper/llama-cpp-cuda:b12973", "container": "swapper-ripple-65b" },
+                { "hf_snapshot": "AtomicChat/Ripple-65B-Preview-GGUF", "revision": "df550a7178a87bbfb6ee2bdbd37603c553d536ee",
+                  "include": ["Ripple-65B-Preview-AD-Q6_K-00001-of-00002.gguf", "Ripple-65B-Preview-AD-Q6_K-00002-of-00002.gguf"] },
+                { "hf_snapshot": "Beinsezii/Ripple-65B-Preview-DFlash2-GGUF", "revision": "de43be00d552bbb603955c37fe6d378f2c59abe9",
+                  "include": ["Ripple-65B-Preview-DFlash2-Q8_0.gguf"] }
+              ]
+            }
+          }
+        },
+        "q8": {
+          "label": "Q8_0", "choosable": true, "size_gb": 80,
+          "time": "30–70 minutes: downloads ~73 GB",
+          "detail": "8-bit, 68.8 GB (64.1 GiB in memory): 99.0% the same top token, the closest to the original and the slowest (about 3 tok/s)",
+          "fields": {
+            "engine": "llama.cpp b12973 (CUDA) · Q8_0 GGUF",
+            "min_free_gib": 84,
+            "eta": "about a minute (reads ~64 GiB of weights into memory)",
+            "openclaw_model_name": "Ripple 65B Preview Q8_0 (llama.cpp, 128K ctx)",
+            "perf": {
+              "decode": 3.0, "range": "2.8–3.3", "estimate": true,
+              "source": "estimate: Myric's 5.4 tok/s on a Spark (a 38.8 GB Q4_K_M, no drafts), scaled by the 68.8 GB a token reads; no Q8_0 run on a Spark is published. Spark Swapper measures it after the first load"
+            },
+            "memory": {
+              "weights_gib": 64.11, "kv_bytes_per_token": 65536, "kv_dtype": "f16", "state_mib": 384, "streams": 1,
+              "source": "file sizes at df550a7: Q8_0 68,840,113,568 B in two parts. Ripple's config: 16 of 80 layers are global and keep a KV cache (8 KV heads × 128, f16); the other 64 use a 1,024-token sliding window, about 384 MiB with llama.cpp's 512-token batch"
+            },
+            "speed_model": { "read_gb_per_token": 65.55, "efficiency": 0.8 },
+            "arg_slots": { "model": ["--model", "/root/.cache/huggingface/hub/models--AtomicChat--Ripple-65B-Preview-GGUF/snapshots/df550a7178a87bbfb6ee2bdbd37603c553d536ee/Ripple-65B-Preview-Q8_0-00001-of-00002.gguf"] },
+            "install": {
+              "requires": ["docker"],
+              "size_gb": 80,
+              "time": "30–70 minutes: downloads ~73 GB (the weights and the drafter) and the ~0.8 GB llama.cpp release it builds its image from",
+              "note": "Only the Q8_0 files and the DFlash2 drafter are downloaded, into the Hugging Face cache.",
+              "steps": [
+                { "do": "mkdirs", "paths": ["{{HOME}}/.cache/huggingface"] },
+                { "do": "docker_build", "build": "llamacpp-cuda" },
+                { "do": "hf_snapshot", "repo": "AtomicChat/Ripple-65B-Preview-GGUF", "revision": "df550a7178a87bbfb6ee2bdbd37603c553d536ee",
+                  "include": ["Ripple-65B-Preview-Q8_0-00001-of-00002.gguf", "Ripple-65B-Preview-Q8_0-00002-of-00002.gguf"] },
+                { "do": "hf_snapshot", "repo": "Beinsezii/Ripple-65B-Preview-DFlash2-GGUF", "revision": "de43be00d552bbb603955c37fe6d378f2c59abe9",
+                  "include": ["Ripple-65B-Preview-DFlash2-Q8_0.gguf"] }
+              ],
+              "ready": [
+                { "docker_image_or_container": "swapper/llama-cpp-cuda:b12973", "container": "swapper-ripple-65b" },
+                { "hf_snapshot": "AtomicChat/Ripple-65B-Preview-GGUF", "revision": "df550a7178a87bbfb6ee2bdbd37603c553d536ee",
+                  "include": ["Ripple-65B-Preview-Q8_0-00001-of-00002.gguf", "Ripple-65B-Preview-Q8_0-00002-of-00002.gguf"] },
+                { "hf_snapshot": "Beinsezii/Ripple-65B-Preview-DFlash2-GGUF", "revision": "de43be00d552bbb603955c37fe6d378f2c59abe9",
+                  "include": ["Ripple-65B-Preview-DFlash2-Q8_0.gguf"] }
+              ]
+            }
+          }
+        }
+      },
+      "switches": [
+        { "name": "dflash2", "label": "DFlash2 drafts", "off_label": "No drafts", "default": false,
+          "experimental": true, "name_suffix": " · DFlash2",
+          "detail": "Beinsezii's DFlash2 drafter (Q8_0, 4.3 GB, converted after llama.cpp's NoPE fix #32363) proposes up to 16 tokens a step and llama.cpp checks each against Ripple, so the answers don't get worse. Myric measured 16.9 tok/s on a Spark this way (about 8.5 sustained in an agent loop), but greedy and on a patched build older than this one; at the recommended temperature 1.0 drafts help much less. Takes about 5 GiB more memory. Off: plain decoding.",
+          "on_args": { "spec": ["-md", "/root/.cache/huggingface/hub/models--Beinsezii--Ripple-65B-Preview-DFlash2-GGUF/snapshots/de43be00d552bbb603955c37fe6d378f2c59abe9/Ripple-65B-Preview-DFlash2-Q8_0.gguf",
+                                "-ngld", "999", "--spec-type", "draft-dflash2", "--spec-draft-n-max", "16", "--fit", "off"] },
+          "off_args": { "spec": [] },
+          "memory": { "draft_gib": 4.0 },
+          "speed_model": { "drafts": { "label": "DFlash2 drafts (greedy runs)", "chat": 1.5, "code": 3.0 } } }
+      ],
+      "arg_slots": {
+        "model": ["--model", "/root/.cache/huggingface/hub/models--AtomicChat--Ripple-65B-Preview-GGUF/snapshots/df550a7178a87bbfb6ee2bdbd37603c553d536ee/Ripple-65B-Preview-AD-Q4_K_M.gguf"],
+        "ctx": ["--ctx-size", "131072"],
+        "spec": []
+      },
+      "vision": false,
+      "anthropic_api": true,
+      "min_free_gib": 58,
+      "start_timeout_s": 1200,
+      "eta": "under a minute (reads ~38 GiB of weights into memory)",
+      "openclaw_provider": "ripple",
+      "openclaw_model_name": "Ripple 65B Preview AD-Q4_K_M (llama.cpp, 128K ctx)",
+      "openclaw_context": 131072,
+      "perf": {
+        "decode": 5.4, "range": "5–5.6", "estimate": true,
+        "source": "Myric's Spark runs (llama.cpp 7d7f02875 with two patches since merged, a 38.8 GB Q4_K_M, greedy): 5.4 tok/s without drafts; with DFlash2 drafts 13.7 / 16.3 / 16.9 tok/s at n-max 4 / 8 / 16, about 8.5 sustained in an agent loop. AD-Q4_K_M is 4% larger and b12973 itself wasn't measured. Drafted speeds are greedy and drop a lot at the recommended temperature 1.0. Spark Swapper measures it after the first load"
+      },
+      "memory": {
+        "weights_gib": 37.65, "kv_bytes_per_token": 65536, "kv_dtype": "f16", "state_mib": 384, "streams": 1,
+        "source": "file sizes at df550a7: AD-Q4_K_M 40,426,079,712 B. Ripple's config: 16 of 80 layers are global and keep a KV cache (8 KV heads × 128, f16); the other 64 use a 1,024-token sliding window, about 384 MiB with llama.cpp's 512-token batch"
+      },
+      "speed_model": { "read_gb_per_token": 38.5, "efficiency": 0.8 },
+      "repo": "https://huggingface.co/AtomicChat/Ripple-65B-Preview-GGUF",
+      "notes": [
+        "Experimental: Ricursive Intelligence released Ripple 65B Preview (Apache-2.0) on 4 November 2026. This card runs it on the Spark's llama.cpp b12973 image, which has Ripple's architecture and DFlash2 drafts (llama.cpp b12416 and later). The weights are AtomicChat's imatrix GGUFs and the drafter Beinsezii's DFlash2 Q8_0, both at pinned commits.",
+        "Options… chooses the quantization (AD-Q4_K_M, AD-Q6_K or Q8_0, each its own download; the drafter comes with each), the window (32K, 128K or 256K, one chat at a time) and DFlash2 drafts.",
+        "A dense 65B model reads all of its weights for every token, so it decodes at about 5 tok/s at 4-bit and about 3 at 8-bit, and slower as a chat fills the window. DFlash2 drafts reached 16.9 tok/s in Myric's greedy runs on a Spark, but this card samples at Ricursive's recommended temperature 1.0 by default, where drafts help much less (another Spark setup went from 33.8 to 15.2 tok/s on code).",
+        "Ripple decides for itself whether to think (its answer then opens with <think>). It has no thinking switch, and llama.cpp's --reasoning off doesn't stop it, so the card doesn't pass it. Sampling follows Ricursive's generation_config (temperature 1.0, top-p 0.95, no top-k); tool calls use the GGUF's own ChatML template with <tool_call> blocks.",
+        "Ricursive's own Spark launcher (spark.py: SGLang 0.5.19, the NVFP4 weights and DFlash2 tree drafts) is faster, about 19.5 tok/s for one request in their figures, and serves an OpenAI API, but it's capped at 131,072 tokens and needs Python 3.12 and the CUDA 13 toolkit outside Docker. It isn't packaged here."
+      ],
+      "install": {
+        "requires": ["docker"],
+        "size_gb": 51,
+        "time": "20–45 minutes: downloads ~45 GB (the weights and the drafter) and the ~0.8 GB llama.cpp release it builds its image from",
+        "note": "Weights go to the Hugging Face cache: only the AD-Q4_K_M file and the DFlash2 drafter, not the repo's other quantizations (Options… on the card installs another one).",
+        "steps": [
+          { "do": "mkdirs", "paths": ["{{HOME}}/.cache/huggingface"] },
+          { "do": "docker_build", "build": "llamacpp-cuda" },
+          { "do": "hf_snapshot", "repo": "AtomicChat/Ripple-65B-Preview-GGUF", "revision": "df550a7178a87bbfb6ee2bdbd37603c553d536ee",
+            "include": ["Ripple-65B-Preview-AD-Q4_K_M.gguf"] },
+          { "do": "hf_snapshot", "repo": "Beinsezii/Ripple-65B-Preview-DFlash2-GGUF", "revision": "de43be00d552bbb603955c37fe6d378f2c59abe9",
+            "include": ["Ripple-65B-Preview-DFlash2-Q8_0.gguf"] }
+        ],
+        "ready": [
+          { "docker_image_or_container": "swapper/llama-cpp-cuda:b12973", "container": "swapper-ripple-65b" },
+          { "hf_snapshot": "AtomicChat/Ripple-65B-Preview-GGUF", "revision": "df550a7178a87bbfb6ee2bdbd37603c553d536ee",
+            "include": ["Ripple-65B-Preview-AD-Q4_K_M.gguf"] },
+          { "hf_snapshot": "Beinsezii/Ripple-65B-Preview-DFlash2-GGUF", "revision": "de43be00d552bbb603955c37fe6d378f2c59abe9",
+            "include": ["Ripple-65B-Preview-DFlash2-Q8_0.gguf"] }
+        ]
+      },
+      "docker_run": [
+        "--network", "host", "--gpus", "all", "--ulimit", "memlock=-1", "--restart", "unless-stopped",
+        "-v", "{{HOME}}/.cache/huggingface:/root/.cache/huggingface:ro",
+        "swapper/llama-cpp-cuda:b12973",
+        "{{ARGS:model}}",
+        "--alias", "ripple-65b-preview",
+        "--host", "127.0.0.1", "--port", "{{API_PORT}}", "--api-key", "{{API_KEY}}",
+        "{{ARGS:ctx}}", "--parallel", "1", "--kv-unified",
+        "--n-gpu-layers", "999", "--flash-attn", "on", "--cache-type-k", "f16", "--cache-type-v", "f16", "--jinja",
+        "--load-mode", "none",
+        "{{ARGS:spec}}",
+        "--temp", "1.0", "--top-p", "0.95", "--top-k", "0", "--min-p", "0.0",
+        "--no-webui"
+      ]
+    },
+
+    "bolt": {
+      "order": 7,
       "platforms": ["nvidia-gb10"],
       "family": "nemotron-3.5-bolt",
       "title": "Nemotron 3.5 Bolt",
@@ -617,6 +857,11 @@
         "decode": 73.7, "decode_concurrent": 240.3, "concurrency": 8, "prefill": 2400.0,
         "code": 137.3, "source": "the recipe's own measurement of 2026-10-20 (TensorFold's bench_concurrent.py, greedy, thinking off, 256 tokens): 73.7 tok/s alone on prose, 240.3 across 8; code 137.3 alone, 342 across 8", "estimate": false
       },
+      "memory": {
+        "weights_gib": 22.43, "draft_gib": 0.89, "kv_bytes_per_token": 8192, "kv_dtype": "bf16", "state_mib": 160, "streams": 1,
+        "source": "file sizes: the IQ2_XXS + NVFP4 weights 24.08 GB, the LiLiCorr drafter 0.96 GB. Bolt's config: 8 of 88 blocks are attention (2 KV heads × 128), 40 Mamba-2 blocks hold 160 MiB a request. TensorFold publishes neither its KV dtype nor its pool, so this is one full chat at bf16"
+      },
+      "speed_model": { "read_gb_per_token": 3.5, "efficiency": 0.5, "drafts": { "label": "LiLiCorr drafts", "chat": 2.0, "code": 3.7 } },
       "repo": "https://github.com/MiaAI-Lab/Nemotron-3.5-Bolt-TensorFold-DGX-Spark",
       "footprint": {
         "dirs": ["{{HOME}}/.cache/tensorfold-nemotron-bolt", "{{HOME}}/.local/state/nemotron35-bolt-tf"],
@@ -641,7 +886,7 @@
     },
 
     "nemotron": {
-      "order": 7,
+      "order": 8,
       "platforms": ["nvidia-gb10"],
       "family": "nemotron-3.5-lightning",
       "title": "Nemotron 3.5 Lightning",
@@ -669,6 +914,11 @@
         "decode": 124.2, "decode_concurrent": 354.6, "concurrency": 8,
         "source": "community measurement of the same model and DSpark drafter on a DGX Spark (vLLM, code; Classmethod) — this recipe serves it with SGLang", "estimate": true
       },
+      "memory": {
+        "weights_gib": 20.08, "draft_gib": 1.26, "kv_bytes_per_token": 6144, "kv_dtype": "bf16", "state_mib": 46, "streams": 1,
+        "source": "file sizes: the NVFP4 weights 21.56 GB, the DSpark drafter 1.35 GB. Lightning's config: 6 of 52 blocks are attention (2 KV heads × 128), 23 Mamba-2 blocks hold 46 MiB a request. The recipe sets neither SGLang's KV dtype nor its pool here, so this is one full 1M chat at bf16; SGLang reserves the rest of what it takes"
+      },
+      "speed_model": { "read_gb_per_token": 2.4, "efficiency": 0.5, "drafts": { "label": "DSpark drafts", "chat": 2.2, "code": 2.2 } },
       "repo": "https://github.com/MiaAI-Lab/Nemotron3.5-Lightning-DGX-Spark-RTX-5090-6000-PRO",
       "install": {
         "requires": ["git", "docker"],
@@ -688,7 +938,7 @@
     },
 
     "laguna": {
-      "order": 8,
+      "order": 9,
       "platforms": ["nvidia-gb10"],
       "family": "laguna-s-2.1",
       "title": "Laguna S 2.1",
@@ -709,6 +959,11 @@
         "decode": 76.7, "decode_concurrent": 139.6, "concurrency": 4,
         "source": "the recipe's own benchmark chart: 76.7 tok/s for one request, 34.9 each with 4 at once", "estimate": false
       },
+      "memory": {
+        "weights_gib": 92.85, "draft_gib": 2.08, "kv_bytes_per_token": 49152, "kv_dtype": "bf16", "state_mib": 72, "streams": 1,
+        "source": "file sizes: the NVFP4 checkpoint 99.70 GB, the DFlash drafter 2.23 GB. Laguna's config: 12 of 48 layers keep a full KV cache (8 KV heads × 128, bf16 as vLLM's auto picks), 36 sliding-window layers hold 72 MiB. This is one full 256K chat; vLLM's pool at --gpu-memory-utilization 0.85 hasn't been read from a box (if every checkpoint byte stays resident it is smaller than one window)"
+      },
+      "speed_model": { "read_gb_per_token": 6.3, "efficiency": 0.5, "drafts": { "label": "DFlash drafts", "chat": 3.6, "code": 3.6 } },
       "repo": "https://github.com/MiaAI-Lab/Laguna-S-2.1-DGX-Spark-RTX-6000-PRO",
       "notes": [
         "The recipe's limit of 4 requests at once is deliberate: DFlash crashes at vLLM's default of 256.",
@@ -756,7 +1011,7 @@
     },
 
     "inkling": {
-      "order": 9,
+      "order": 10,
       "platforms": ["nvidia-gb10"],
       "family": "inkling-2-mini",
       "title": "Inkling 2 Mini",
@@ -780,6 +1035,11 @@
         "source": "a DGX Spark owner's llama-benchy run on the NVIDIA forum (NVFP4 with MTP drafts, served by a third-party engine, not this vLLM build): 35.9 tok/s alone, 80.9 across 4, prefill ≈3,176 tok/s. Spark Swapper measures the vLLM build after the first load",
         "estimate": true
       },
+      "memory": {
+        "weights_gib": 18.78, "kv_bytes_per_token": 32768, "kv_dtype": "bf16", "state_mib": 160, "streams": 8, "kv_pool_tokens": 1270000,
+        "source": "file sizes: the checkpoint 20.16 GB. Inkling's config: 4 global layers, two of them looped, keep 8 KV instances (8 KV heads × 128, bf16 as vLLM's auto picks; half that if the loop passes share it); 20 sliding-window layers hold 160 MiB a request. The pool is derived, not read from a box: what --gpu-memory-utilization 0.5 of a 121 GiB Spark leaves after the weights and ~3 GiB of runtime"
+      },
+      "speed_model": { "read_gb_per_token": 3.4, "efficiency": 0.5 },
       "repo": "https://huggingface.co/thinkingmachines/Inkling-2-Mini",
       "notes": [
         "Takes images as input (each side 40–4,096 px), sent as image_url parts in the OpenAI chat API; no audio. Video is not listed as an input.",
@@ -827,7 +1087,7 @@
     },
 
     "ornith": {
-      "order": 10,
+      "order": 11,
       "platforms": ["nvidia-gb10"],
       "family": "ornith-1.5",
       "title": "Ornith 1.5 122B",
@@ -849,6 +1109,11 @@
       "perf": {
         "source": "not published (the model card says throughput wasn't measured) — Spark Swapper measures it after the first load", "estimate": false
       },
+      "memory": {
+        "weights_gib": 61.04, "kv_bytes_per_token": 24576, "kv_dtype": "f16", "state_mib": 144, "streams": 1,
+        "source": "file sizes: the EXL3 weights 65.54 GB. Ornith's config (the Qwen3.5-122B-A10B layout): 12 of 48 layers keep a KV cache (2 KV heads × 256, TabbyAPI's FP16 cache), 36 linear-attention layers hold 144 MiB a chat"
+      },
+      "speed_model": { "read_gb_per_token": 4.8, "efficiency": 0.5 },
       "repo": "https://huggingface.co/Mia-AiLab/Ornith-1.5-122B-EXL3-EAQv1-4-bpw",
       "notes": [
         "Experimental: the weights' card only reports a short text smoke test with ExLlamaV3 v1.6.1; vision, long context and speed are untested, and ExLlamaV3 on the Spark's GPU architecture is compiled here from source.",
@@ -880,7 +1145,7 @@
     },
 
     "vllmfp4": {
-      "order": 11,
+      "order": 12,
       "platforms": ["nvidia-gb10"],
       "family": "qwen3.8-flash-next",
       "title": "Qwen3.8 Flash Next (NVIDIA FP4 · vLLM)",
@@ -900,6 +1165,11 @@
       "perf": {
         "source": "not published (NVIDIA's card reports accuracy only) — Spark Swapper measures it after the first load", "estimate": false
       },
+      "memory": {
+        "weights_gib": 81, "kv_bytes_per_token": 12288, "kv_dtype": "fp8", "state_mib": 108, "streams": 8, "kv_pool_tokens": 1100000,
+        "source": "the 95.17 GiB checkpoint less its ~14 GiB per-layer-embedding table, which VLLM_PLE_TABLE_MEMORY=disk keeps on the disk. Flash Next's config: 12 of 48 layers keep a KV cache (2 KV heads × 256, FP8), 36 linear-attention layers hold 108 MiB a request. The pool is derived, not read from a box: what --gpu-memory-utilization 0.8 of a 121 GiB Spark leaves after the weights and ~3 GiB of runtime"
+      },
+      "speed_model": { "read_gb_per_token": 5.6, "efficiency": 0.5, "drafts": { "label": "MTP drafts", "chat": 2.0, "code": 2.0 } },
       "repo": "https://huggingface.co/nvidia/Qwen3.8-Flash-Next-FP4-Local",
       "notes": [
         "Uses the same checkpoint as the TensorFold recipe: if that is installed, nothing is downloaded again.",
@@ -956,7 +1226,7 @@
     },
 
     "standard": {
-      "order": 12,
+      "order": 13,
       "platforms": ["nvidia-gb10"],
       "family": "qwen3.8-27b",
       "title": "Qwen3.8 27B (SGLang)",
@@ -976,6 +1246,11 @@
       "perf": {
         "decode": 24.2, "source": "the recipe's own benchmark (EAGLE/MTP, code probe; ~18 tok/s on long prose)", "estimate": false
       },
+      "memory": {
+        "weights_gib": 22.12, "kv_bytes_per_token": 32768, "kv_dtype": "fp8_e4m3", "state_mib": 144, "streams": 16, "kv_pool_tokens": 2000000,
+        "source": "file sizes: the NVFP4 checkpoint 23.75 GB. Qwen3.8 27B's config: 16 of 64 layers keep a KV cache (4 KV heads × 256, FP8), 48 linear-attention layers hold 144 MiB a request. The pool is derived, not read from a box: what --mem-fraction-static 0.80 of a 121 GiB Spark leaves after the weights, SGLang's mamba cache and ~3 GiB of runtime"
+      },
+      "speed_model": { "read_gb_per_token": 19.4, "efficiency": 0.8, "drafts": { "label": "EAGLE drafts", "chat": 1.6, "code": 2.2 } },
       "repo": "https://github.com/MiaAI-Lab/Qwen3.8-27B-SGLang-DGX-Spark",
       "footprint": { "dirs": ["{{HOME}}/sglang-spark"] },
       "install": {
@@ -1025,7 +1300,7 @@
     },
 
     "flash": {
-      "order": 13,
+      "order": 14,
       "platforms": ["nvidia-gb10"],
       "family": "qwen3.8-flash-next",
       "title": "Qwen3.8 Flash Next (vLLM)",
@@ -1067,6 +1342,11 @@
         "decode": 48.7, "decode_concurrent": 162.9, "concurrency": 8, "prefill": 2200.0,
         "source": "sparkDash sweep in the recipe's README (prose)", "estimate": false
       },
+      "memory": {
+        "weights_gib": 72, "kv_bytes_per_token": 24576, "kv_dtype": "bf16", "state_mib": 108, "streams": 1,
+        "source": "an estimate: the ~99 GiB checkpoint less the ~27 GiB per-layer-embedding table the recipe builds and offloads (not measured on a box). Flash Next's config: 12 of 48 layers keep a KV cache (2 KV heads × 256), 36 linear-attention layers hold 108 MiB a chat. The recipe's KV dtype and pool aren't known here, so this is one full chat at bf16"
+      },
+      "speed_model": { "read_gb_per_token": 5.6, "efficiency": 0.5, "drafts": { "label": "MTP drafts", "chat": 2.0, "code": 2.0 } },
       "repo": "https://github.com/MiaAI-Lab/Qwen3.8-Flash-Next-Single-DGX-Spark",
       "notes": [
         "The one way to serve Flash Next abliterated at 512K: the TensorFold card's 512K/1M build runs a different (INT4) checkpoint the abliteration overlay can't graft onto, and its 256K build has no YaRN. Turn on Abliterated in this card's Options…."
@@ -1122,6 +1402,11 @@
       "perf": {
         "decode": 26.5, "source": "yandaq/qwen3.8-27b-strix-halo (Ryzen AI Max+ 395, thinking off; prose 23.1, code 29.5)", "estimate": false
       },
+      "memory": {
+        "weights_gib": 15.66, "kv_bytes_per_token": 65536, "kv_dtype": "f16", "state_mib": 144, "streams": 1,
+        "source": "file sizes: Q4_K_M 16.81 GB, with the MTP head inside. Qwen3.8 27B's config: 16 of 64 layers keep a KV cache (4 KV heads × 256, f16), 48 linear-attention layers hold 144 MiB a chat"
+      },
+      "speed_model": { "read_gb_per_token": 16.0, "efficiency": 0.8, "drafts": { "label": "MTP drafts", "chat": 1.8, "code": 2.3 } },
       "repo": "https://github.com/yandaq/qwen3.8-27b-strix-halo",
       "install": {
         "requires": ["vulkan", "llamacpp"],
@@ -1165,6 +1450,11 @@
       "perf": {
         "decode": 15.2, "source": "yandaq/qwen3.8-27b-strix-halo (Ryzen AI Max+ 395, thinking off; prose 13.2, code 17.1)", "estimate": false
       },
+      "memory": {
+        "weights_gib": 29.3, "kv_bytes_per_token": 65536, "kv_dtype": "f16", "state_mib": 144, "streams": 1,
+        "source": "file sizes: UD-Q8_K_XL 31.46 GB, with the MTP head inside. Qwen3.8 27B's config: 16 of 64 layers keep a KV cache (4 KV heads × 256, f16), 48 linear-attention layers hold 144 MiB a chat"
+      },
+      "speed_model": { "read_gb_per_token": 30.1, "efficiency": 0.8, "drafts": { "label": "MTP drafts", "chat": 1.9, "code": 2.5 } },
       "repo": "https://github.com/yandaq/qwen3.8-27b-strix-halo",
       "install": {
         "requires": ["vulkan", "llamacpp"],
@@ -1188,10 +1478,10 @@
       "model_file": "unsloth/Qwen3.8-Flash-Next-GGUF/UD-Q3_K_XL/Qwen3.8-Flash-Next-UD-Q3_K_XL-00001-of-00003.gguf",
       "draft_file": "unsloth/Qwen3.8-Flash-Next-GGUF/MTP/mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf",
       "files": [
-        { "repo": "unsloth/Qwen3.8-Flash-Next-GGUF", "path": "UD-Q3_K_XL/Qwen3.8-Flash-Next-UD-Q3_K_XL-00001-of-00003.gguf" },
-        { "repo": "unsloth/Qwen3.8-Flash-Next-GGUF", "path": "UD-Q3_K_XL/Qwen3.8-Flash-Next-UD-Q3_K_XL-00002-of-00003.gguf" },
-        { "repo": "unsloth/Qwen3.8-Flash-Next-GGUF", "path": "UD-Q3_K_XL/Qwen3.8-Flash-Next-UD-Q3_K_XL-00003-of-00003.gguf" },
-        { "repo": "unsloth/Qwen3.8-Flash-Next-GGUF", "path": "MTP/mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf" }
+        { "repo": "unsloth/Qwen3.8-Flash-Next-GGUF", "revision": "766911a6b7369840a91dbcd95f9f997acaab6cd6", "path": "UD-Q3_K_XL/Qwen3.8-Flash-Next-UD-Q3_K_XL-00001-of-00003.gguf" },
+        { "repo": "unsloth/Qwen3.8-Flash-Next-GGUF", "revision": "766911a6b7369840a91dbcd95f9f997acaab6cd6", "path": "UD-Q3_K_XL/Qwen3.8-Flash-Next-UD-Q3_K_XL-00002-of-00003.gguf" },
+        { "repo": "unsloth/Qwen3.8-Flash-Next-GGUF", "revision": "766911a6b7369840a91dbcd95f9f997acaab6cd6", "path": "UD-Q3_K_XL/Qwen3.8-Flash-Next-UD-Q3_K_XL-00003-of-00003.gguf" },
+        { "repo": "unsloth/Qwen3.8-Flash-Next-GGUF", "revision": "766911a6b7369840a91dbcd95f9f997acaab6cd6", "path": "MTP/mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf" }
       ],
       "args": [
         "--ctx-size", "131072", "--n-gpu-layers", "999", "--parallel", "1", "--threads", "12",
@@ -1212,6 +1502,11 @@
       "perf": {
         "decode": 40, "range": "30–50", "source": "estimate from the box's memory bandwidth (6B active parameters at ~3.5 bits); no published Strix Halo measurement yet — the Swapper measures it after the first load", "estimate": true
       },
+      "memory": {
+        "weights_gib": 83.8, "draft_gib": 2.6, "kv_bytes_per_token": 24576, "kv_dtype": "f16", "state_mib": 108, "streams": 1,
+        "source": "file sizes at 766911a: the three UD-Q3_K_XL shards 89.98 GB, all resident (--load-mode none), and the MTP head 2.79 GB. Flash Next's config: 12 of 48 layers keep a KV cache (2 KV heads × 256, f16), 36 linear-attention layers hold 108 MiB a chat"
+      },
+      "speed_model": { "read_gb_per_token": 3.3, "efficiency": 0.5, "drafts": { "label": "MTP drafts", "chat": 1.2, "code": 1.2 } },
       "repo": "https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF",
       "install": {
         "requires": ["vulkan", "llamacpp", "gpumem"],
@@ -1296,6 +1591,11 @@
               "decode": 55, "range": "45–65", "estimate": true,
               "source": "estimate from the box's memory bandwidth (25 GB of weights, 3B active parameters a token, MTP drafts); no published Strix Halo measurement yet — the Swapper measures it after the first load"
             },
+            "memory": {
+              "weights_gib": 23.02, "mmproj_gib": 0.84, "kv_bytes_per_token": 20480, "kv_dtype": "f16", "state_mib": 60, "streams": 1,
+              "source": "file sizes at 85a5118: the UD-Q4_K_XL model file 24.72 GB, mmproj-BF16 0.90 GB; its 11.52 GB engram stays on the CPU side, outside the GPU gate. Qwen4's config: 10 of 40 layers keep a KV cache (2 KV heads × 256, f16), 30 linear-attention layers hold 60 MiB a chat"
+            },
+            "speed_model": { "read_gb_per_token": 2.1, "efficiency": 0.5 },
             "install": {
               "requires": ["vulkan", "llamacpp"],
               "size_gb": 40,
@@ -1327,6 +1627,11 @@
               "decode": 46, "range": "38–54", "estimate": true,
               "source": "estimate from the box's memory bandwidth (29 GB of weights, 3B active parameters a token, MTP drafts); no published Strix Halo measurement yet — the Swapper measures it after the first load"
             },
+            "memory": {
+              "weights_gib": 27.18, "mmproj_gib": 0.84, "kv_bytes_per_token": 20480, "kv_dtype": "f16", "state_mib": 60, "streams": 1,
+              "source": "file sizes at 85a5118: the UD-Q6_K model file 29.19 GB, mmproj-BF16 0.90 GB; its 21.76 GB engram stays on the CPU side, outside the GPU gate. Qwen4's config: 10 of 40 layers keep a KV cache (2 KV heads × 256, f16), 30 linear-attention layers hold 60 MiB a chat"
+            },
+            "speed_model": { "read_gb_per_token": 2.5, "efficiency": 0.5 },
             "install": {
               "requires": ["vulkan", "llamacpp"],
               "size_gb": 55,
@@ -1358,6 +1663,11 @@
               "decode": 36, "range": "30–42", "estimate": true,
               "source": "estimate from the box's memory bandwidth (41 GB of weights, 3B active parameters a token, MTP drafts); no published Strix Halo measurement yet — the Swapper measures it after the first load"
             },
+            "memory": {
+              "weights_gib": 37.75, "mmproj_gib": 0.84, "kv_bytes_per_token": 20480, "kv_dtype": "f16", "state_mib": 60, "streams": 1,
+              "source": "file sizes at 85a5118: the UD-Q8_K_XL model file 40.53 GB, mmproj-BF16 0.90 GB; its 21.76 GB engram stays on the CPU side, outside the GPU gate. Qwen4's config: 10 of 40 layers keep a KV cache (2 KV heads × 256, f16), 30 linear-attention layers hold 60 MiB a chat"
+            },
+            "speed_model": { "read_gb_per_token": 3.45, "efficiency": 0.5 },
             "install": {
               "requires": ["vulkan", "llamacpp"],
               "size_gb": 66,
@@ -1377,7 +1687,8 @@
           "default": true,
           "detail": "Qwen4's own multi-token-prediction head drafts two tokens a step and llama.cpp checks them, so the answers are the same, only quicker. Off: plain decoding.",
           "on_args": { "spec": ["--spec-type", "draft-mtp", "--spec-draft-n-max", "2"] },
-          "off_args": { "spec": [] }
+          "off_args": { "spec": [] },
+          "speed_model": { "drafts": { "label": "MTP drafts", "chat": 1.2, "code": 1.2 } }
         }
       ],
       "vision": true,
@@ -1394,6 +1705,11 @@
         "decode": 50, "range": "40–60", "estimate": true,
         "source": "estimate from the box's memory bandwidth (27 GB of weights, 3B active parameters a token, MTP drafts); no published Strix Halo measurement yet — the Swapper measures it after the first load"
       },
+      "memory": {
+        "weights_gib": 25.16, "mmproj_gib": 0.84, "kv_bytes_per_token": 20480, "kv_dtype": "f16", "state_mib": 60, "streams": 1,
+        "source": "file sizes at 85a5118: the UD-Q5_K_M model file 27.02 GB, mmproj-BF16 0.90 GB; its 15.36 GB engram stays on the CPU side, outside the GPU gate. Qwen4's config: 10 of 40 layers keep a KV cache (2 KV heads × 256, f16), 30 linear-attention layers hold 60 MiB a chat"
+      },
+      "speed_model": { "read_gb_per_token": 2.3, "efficiency": 0.5 },
       "repo": "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF",
       "notes": [
         "Needs Unsloth's llama.cpp b12966-mix-e49c75f or newer, the first build with Qwen4 support (it merges ggml-org/llama.cpp#33626, ahead of upstream's b12969). Update llama.cpp on the Provisioning tab if this box has an older one.",
@@ -1404,6 +1720,178 @@
         "requires": ["vulkan", "llamacpp"],
         "size_gb": 45,
         "time": "15–40 minutes: downloads ~43 GB",
+        "steps": [ { "do": "hf_files" } ],
+        "ready": [ { "hf_files": true } ]
+      }
+    },
+
+    "haloripple": {
+      "order": 5,
+      "platforms": ["amd-strix-halo"],
+      "family": "ripple-65b",
+      "title": "Ripple 65B Preview",
+      "tagline": "Ricursive's new 65B dense model for coding and agents, in AtomicChat's 4- to 6-bit GGUFs: text only, tool calling, windows up to 256K. Dense, so it's slow here: about 5 tok/s, and long prompts take minutes.",
+      "engine": "llama.cpp · Vulkan · AD-Q4_K_M",
+      "experimental": true,
+      "kind": "llamacpp",
+      "unit": "swapper-llama-haloripple",
+      "served_id": "ripple-65b-preview",
+      "llamacpp_min_build": 12966,
+      "model_file": "AtomicChat/Ripple-65B-Preview-GGUF/Ripple-65B-Preview-AD-Q4_K_M.gguf",
+      "draft_file": "Beinsezii/Ripple-65B-Preview-DFlash2-GGUF/Ripple-65B-Preview-DFlash2-Q8_0.gguf",
+      "files": [
+        { "repo": "AtomicChat/Ripple-65B-Preview-GGUF", "revision": "df550a7178a87bbfb6ee2bdbd37603c553d536ee", "path": "Ripple-65B-Preview-AD-Q4_K_M.gguf" },
+        { "repo": "Beinsezii/Ripple-65B-Preview-DFlash2-GGUF", "revision": "de43be00d552bbb603955c37fe6d378f2c59abe9", "path": "Ripple-65B-Preview-DFlash2-Q8_0.gguf" }
+      ],
+      "args": [
+        "{{ARGS:ctx}}", "--n-gpu-layers", "999", "--parallel", "1", "--threads", "12",
+        "--batch-size", "512", "--ubatch-size", "512", "--flash-attn", "on",
+        "--cache-type-k", "f16", "--cache-type-v", "f16", "--kv-unified", "--load-mode", "none", "--jinja",
+        "--temp", "1.0", "--top-p", "0.95", "--top-k", "0", "--min-p", "0.0"
+      ],
+      "spec_args": ["{{ARGS:spec}}"],
+      "arg_slots": {
+        "ctx": ["--ctx-size", "131072"],
+        "spec": []
+      },
+      "context": 131072,
+      "contexts": [
+        { "tokens": 32768, "label": "32K", "pictures": true, "add_free_gib": -6, "add_gpu_gib": -6,
+          "detail": "a 32K window (KV cache 2 GiB): the least memory; a full window takes about 4 minutes to read in",
+          "args": { "ctx": ["--ctx-size", "32768"] } },
+        { "tokens": 131072, "label": "128K", "pictures": true,
+          "detail": "a 128K window (KV cache 8 GiB), the default: a full one takes about 16 minutes to read in",
+          "args": { "ctx": ["--ctx-size", "131072"] } },
+        { "tokens": 262144, "label": "256K", "pictures": true, "add_free_gib": 9, "add_gpu_gib": 9,
+          "detail": "a 256K window (KV cache 16 GiB): filling it takes over half an hour, and decoding slows as it fills",
+          "args": { "ctx": ["--ctx-size", "262144"] } }
+      ],
+      "builds_label": "Quantization",
+      "own_build": {
+        "name": "q4",
+        "label": "AD-Q4_K_M",
+        "size_gb": 47,
+        "time": "15–45 minutes: downloads ~45 GB",
+        "detail": "4-bit, 40.4 GB (37.7 GiB in GPU memory), AtomicChat's imatrix quant: the same top token as the full model 95.9% of the time, the fastest, the default"
+      },
+      "variants": {
+        "q5": {
+          "label": "AD-Q5_K_M",
+          "choosable": true,
+          "size_gb": 55,
+          "time": "15–50 minutes: downloads ~52 GB",
+          "detail": "5-bit, 47.9 GB (44.6 GiB in GPU memory): 97.3% the same top token, about 15% slower",
+          "fields": {
+            "engine": "llama.cpp · Vulkan · AD-Q5_K_M",
+            "model_file": "AtomicChat/Ripple-65B-Preview-GGUF/Ripple-65B-Preview-AD-Q5_K_M.gguf",
+            "files": [
+              { "repo": "AtomicChat/Ripple-65B-Preview-GGUF", "revision": "df550a7178a87bbfb6ee2bdbd37603c553d536ee", "path": "Ripple-65B-Preview-AD-Q5_K_M.gguf" },
+              { "repo": "Beinsezii/Ripple-65B-Preview-DFlash2-GGUF", "revision": "de43be00d552bbb603955c37fe6d378f2c59abe9", "path": "Ripple-65B-Preview-DFlash2-Q8_0.gguf" }
+            ],
+            "gpu_gib": 59,
+            "min_free_gib": 63,
+            "openclaw_model_name": "Ripple 65B Preview AD-Q5_K_M (llama.cpp Vulkan, 128K ctx)",
+            "perf": {
+              "decode": 4.5, "range": "4.2–4.7", "estimate": true,
+              "source": "estimate: the 5.3 tok/s measured with AD-Q4_K_M on a Strix Halo (HIP, no drafts), scaled by the 47.9 GB a token reads; no AD-Q5_K_M run is published. The Swapper measures it after the first load"
+            },
+            "memory": {
+              "weights_gib": 44.64, "kv_bytes_per_token": 65536, "kv_dtype": "f16", "state_mib": 384, "streams": 1,
+              "source": "file sizes at df550a7: AD-Q5_K_M 47,929,624,032 B. Ripple's config: 16 of 80 layers are global and keep a KV cache (8 KV heads × 128, f16); the other 64 use a 1,024-token sliding window, about 384 MiB with llama.cpp's 512-token batch"
+            },
+            "speed_model": { "read_gb_per_token": 45.64, "efficiency": 0.8 },
+            "install": {
+              "requires": ["vulkan", "llamacpp"],
+              "size_gb": 55,
+              "time": "15–50 minutes: downloads ~52 GB",
+              "note": "Only the AD-Q5_K_M file and the DFlash2 drafter are downloaded.",
+              "steps": [ { "do": "hf_files" } ],
+              "ready": [ { "hf_files": true } ]
+            }
+          }
+        },
+        "q6": {
+          "label": "AD-Q6_K",
+          "choosable": true,
+          "size_gb": 65,
+          "time": "20–60 minutes: downloads ~62 GB",
+          "detail": "6-bit, 57.7 GB (53.7 GiB in GPU memory): 98.7% the same top token, about 30% slower",
+          "fields": {
+            "engine": "llama.cpp · Vulkan · AD-Q6_K",
+            "model_file": "AtomicChat/Ripple-65B-Preview-GGUF/Ripple-65B-Preview-AD-Q6_K-00001-of-00002.gguf",
+            "files": [
+              { "repo": "AtomicChat/Ripple-65B-Preview-GGUF", "revision": "df550a7178a87bbfb6ee2bdbd37603c553d536ee", "path": "Ripple-65B-Preview-AD-Q6_K-00001-of-00002.gguf" },
+              { "repo": "AtomicChat/Ripple-65B-Preview-GGUF", "revision": "df550a7178a87bbfb6ee2bdbd37603c553d536ee", "path": "Ripple-65B-Preview-AD-Q6_K-00002-of-00002.gguf" },
+              { "repo": "Beinsezii/Ripple-65B-Preview-DFlash2-GGUF", "revision": "de43be00d552bbb603955c37fe6d378f2c59abe9", "path": "Ripple-65B-Preview-DFlash2-Q8_0.gguf" }
+            ],
+            "gpu_gib": 68,
+            "min_free_gib": 72,
+            "openclaw_model_name": "Ripple 65B Preview AD-Q6_K (llama.cpp Vulkan, 128K ctx)",
+            "perf": {
+              "decode": 3.7, "range": "3.4–3.9", "estimate": true,
+              "source": "estimate: the 5.3 tok/s measured with AD-Q4_K_M on a Strix Halo (HIP, no drafts), scaled by the 57.7 GB a token reads; no AD-Q6_K run is published. The Swapper measures it after the first load"
+            },
+            "memory": {
+              "weights_gib": 53.71, "kv_bytes_per_token": 65536, "kv_dtype": "f16", "state_mib": 384, "streams": 1,
+              "source": "file sizes at df550a7: AD-Q6_K 57,666,225,856 B in two parts. Ripple's config: 16 of 80 layers are global and keep a KV cache (8 KV heads × 128, f16); the other 64 use a 1,024-token sliding window, about 384 MiB with llama.cpp's 512-token batch"
+            },
+            "speed_model": { "read_gb_per_token": 54.92, "efficiency": 0.8 },
+            "install": {
+              "requires": ["vulkan", "llamacpp"],
+              "size_gb": 65,
+              "time": "20–60 minutes: downloads ~62 GB",
+              "note": "Only the AD-Q6_K files and the DFlash2 drafter are downloaded.",
+              "steps": [ { "do": "hf_files" } ],
+              "ready": [ { "hf_files": true } ]
+            }
+          }
+        }
+      },
+      "switches": [
+        {
+          "name": "dflash2",
+          "label": "DFlash2 drafts",
+          "off_label": "No drafts",
+          "default": false,
+          "experimental": true,
+          "name_suffix": " · DFlash2",
+          "detail": "Beinsezii's DFlash2 drafter (Q8_0, 4.3 GB, converted after llama.cpp's NoPE fix #32363) proposes up to 8 tokens a step and llama.cpp checks each against Ripple, so the answers don't get worse. The one Strix Halo run with drafts reached 9.6 tok/s against 5.3 without, but greedy, on HIP rather than Vulkan and with an older drafter; at the recommended temperature 1.0 drafts help much less. Off: plain decoding.",
+          "on_args": { "spec": ["--spec-type", "draft-dflash2", "--spec-draft-n-max", "8", "-ngld", "999", "--fit", "off"] },
+          "off_args": { "spec": [] },
+          "memory": { "draft_gib": 4.0 },
+          "speed_model": { "drafts": { "label": "DFlash2 drafts (greedy runs)", "chat": 1.8, "code": 1.8 } }
+        }
+      ],
+      "vision": false,
+      "anthropic_api": true,
+      "min_free_gib": 56,
+      "gpu_gib": 52,
+      "start_timeout_s": 900,
+      "eta": "about a minute (reads ~38 GiB of weights into GPU memory)",
+      "openclaw_provider": "haloripple",
+      "openclaw_model_name": "Ripple 65B Preview AD-Q4_K_M (llama.cpp Vulkan, 128K ctx)",
+      "openclaw_context": 131072,
+      "perf": {
+        "decode": 5.3, "range": "5–5.6", "prefill": 140, "estimate": true,
+        "source": "Strix Halo runs of Ripple: 5.32 / 5.18 tok/s with this AD-Q4_K_M on llama.cpp b12252 HIP (prompts at 117–137 tok/s), and 5.58 tok/s with AtomicChat's 4% smaller plain Q4_K_M on upstream b12189 Vulkan (greedy, 128 tokens, prompts at 143–160 tok/s). Nothing was measured on Unsloth's build or on Windows. With DFlash2 drafts the HIP run reached 9.6 tok/s, greedy and with an older drafter; expect less at the recommended temperature 1.0. The Swapper measures it after the first load"
+      },
+      "memory": {
+        "weights_gib": 37.65, "kv_bytes_per_token": 65536, "kv_dtype": "f16", "state_mib": 384, "streams": 1,
+        "source": "file sizes at df550a7: AD-Q4_K_M 40,426,079,712 B. Ripple's config: 16 of 80 layers are global and keep a KV cache (8 KV heads × 128, f16); the other 64 use a 1,024-token sliding window, about 384 MiB with llama.cpp's 512-token batch"
+      },
+      "speed_model": { "read_gb_per_token": 38.5, "efficiency": 0.8 },
+      "repo": "https://huggingface.co/AtomicChat/Ripple-65B-Preview-GGUF",
+      "notes": [
+        "Experimental: Ricursive Intelligence released Ripple 65B Preview (Apache-2.0) on 4 November 2026. Needs Unsloth's llama.cpp b12966-mix-e49c75f or newer, as the Qwen4 card does: it has Ripple's architecture and DFlash2 drafts. Update llama.cpp on the Provisioning tab if this box has an older one. The weights are AtomicChat's imatrix GGUFs and the drafter Beinsezii's DFlash2 Q8_0, both at pinned commits.",
+        "Options… on the card picks the quantization (AD-Q4_K_M, AD-Q5_K_M or AD-Q6_K; each downloads on its own, with the drafter), the window (32K, 128K or 256K) and DFlash2 drafts. Everything is read into GPU memory: about 52 GiB with AD-Q4_K_M at 128K, drafter included, and 61 GiB at 256K.",
+        "A dense 65B model reads all of its weights for every token, so it decodes at about 5 tok/s and reads prompts at about 140 tok/s: a 32K prompt takes about 4 minutes before the first word, a full 128K one about 16. Agent tools that send a long history every turn feel this most.",
+        "Ripple decides for itself whether to think (its answer then opens with <think>). It has no thinking switch, and llama.cpp's --reasoning off doesn't stop it, so the card doesn't pass it. Sampling follows Ricursive's generation_config (temperature 1.0, top-p 0.95, no top-k); tool calls use the GGUF's own ChatML template with <tool_call> blocks."
+      ],
+      "install": {
+        "requires": ["vulkan", "llamacpp"],
+        "size_gb": 47,
+        "time": "15–45 minutes: downloads ~45 GB",
+        "note": "Only the AD-Q4_K_M file and the DFlash2 drafter are downloaded (Options… on the card installs another quantization).",
         "steps": [ { "do": "hf_files" } ],
         "ready": [ { "hf_files": true } ]
       }
@@ -1456,6 +1944,39 @@
       ],
       "repo": "https://docs.nvidia.com/nim/speech/latest/tts/"
     },
+    "magpie-zeroshot": {
+      "order": 3,
+      "role": "speak",
+      "kind": "nim",
+      "nvidia": true,
+      "platforms": ["nvidia-gb10"],
+      "title": "NVIDIA Magpie TTS Zeroshot",
+      "engine": "NVIDIA speech NIM 26.11 · GPU",
+      "tagline": "NVIDIA's zero-shot Magpie model and its two built-in voices, a woman's and a man's, from the same container as Magpie Multilingual. English only here, and NVIDIA has to approve your access to it first.",
+      "image": "nvcr.io/nim/nvidia/magpie-tts-multilingual:1.11.0",
+      "profile": "name=magpie-tts-zeroshot,batch_size=8",
+      "container": "swapper-voice-magpie-zeroshot",
+      "port": 8896,
+      "cache": "{{HOME}}/.cache/nim/magpie-tts-zeroshot",
+      "need_gib": 18,
+      "default_voice": "Magpie-ZeroShot-Multilingual.Female",
+      "languages": 1,
+      "start_timeout_s": 2700,
+      "needs_ngc_key": true,
+      "install": {
+        "requires": ["docker"],
+        "size_gb": 30,
+        "time": "20–45 minutes: NVIDIA's container (the one Magpie Multilingual uses), then the model it downloads on its first start"
+      },
+      "notes": [
+        "NVIDIA grants access to the Zeroshot model on request (\"Apply for access\" on its NGC page, with the account behind your NGC API key). Until that's approved, its first start fails because the container can't download the model; Vision Server keeps speaking with Kokoro.",
+        "Needs an NGC API key, set on the Settings tab, as Magpie Multilingual does. Both run from the same container image, so with one installed the other downloads only its model.",
+        "Holds about 18 GiB of the Spark's memory while it's on (NVIDIA's figures for this profile: 4.0 GB host, 13.1 GB GPU). A model switch pauses it and starts it again once there's room.",
+        "English only for now: Vision Server works out a voice's language from names like Magpie-Multilingual.EN-US.Aria, and these voices are Magpie-ZeroShot-Multilingual.Female and .Male. The model can also copy a voice from a short clip, but Vision Server doesn't send one.",
+        "Its HTTP API listens on 127.0.0.1 only, so nothing outside the box reaches it."
+      ],
+      "repo": "https://docs.nvidia.com/nim/speech/latest/tts/"
+    },
     "parakeet-v2": {
       "order": 1,
       "role": "hear",
@@ -1487,6 +2008,30 @@
       },
       "notes": ["sherpa-onnx's int8 export of nvidia/parakeet-tdt-0.6b-v3 (CC-BY-4.0), in the layout Vision Server loads v2 from."],
       "repo": "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3"
+    },
+    "parakeet-ultra": {
+      "order": 3,
+      "role": "hear",
+      "kind": "hf-transducer",
+      "nvidia": false,
+      "platforms": ["nvidia-gb10", "amd-strix-halo"],
+      "title": "Parakeet TDT 0.6B Ultra (Moondream)",
+      "engine": "Inside Vision Server · CPU · sherpa-onnx int8",
+      "tagline": "Moondream's further training of Parakeet v3: the same 25 European languages, and better than v3 at German, French and Spanish. For English, v2 is still the better ear.",
+      "repo_id": "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8",
+      "revision": "402e1190ce85b9793118ee223db21fb0d12f52db",
+      "include": ["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"],
+      "languages": 25,
+      "install": {
+        "size_gb": 1,
+        "time": "a minute or two"
+      },
+      "notes": [
+        "sherpa-onnx's int8 export of moondream/parakeet-ultra (CC-BY-4.0), which Moondream trained on from nvidia/parakeet-tdt-0.6b-v3, in the layout Vision Server loads v2 from.",
+        "Word error rates on FLEURS that sherpa-onnx publishes for the int8 exports: German 5.20% (v3 6.84%), French 7.48% (8.69%), Spanish 3.81% (4.55%), English 8.51% (v3 11.16%, v2 6.48%). So for English, v2 stays the better choice.",
+        "This export was made before sherpa-onnx's int8 fix (k2-fsa/sherpa-onnx#4179, which keeps 29 convolutions in float32 when quantizing). In that fix's own test it was worth about 2 points of English word error rate; no fixed int8 package is published yet."
+      ],
+      "repo": "https://huggingface.co/moondream/parakeet-ultra"
     }
   },
 
