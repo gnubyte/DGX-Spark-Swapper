@@ -140,8 +140,8 @@
 }
 
 /* The terminal themes: dark, monospace from end to end, square corners, faint scanlines, a glow on the headings, a
-   blinking cursor after the name and a prompt before the machine's name. Their own status colours stay apart from
-   their text: Phosphor's "up" is a lit, paler green than its green text. */
+   cursor after the name (it blinks a few times, then holds still) and a prompt before the machine's name. Their own
+   status colours stay apart from their text: Phosphor's "up" is a lit, paler green than its green text. */
 [data-theme="phosphor"] {     /* a green-phosphor terminal */
   color-scheme: dark;
   --bg: #030a06;
@@ -408,17 +408,22 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 .tab.on { background: var(--card); color: var(--ink); font-weight: 600; box-shadow: 0 0 0 1px var(--line), var(--shadow); }
 @media (max-width: 860px) { .tab { padding: 7px 12px; } }
 
-/* the terminal themes' touches: a block cursor after the name (it blinks unless the system asks for less motion)
-   and a prompt before the machine's name. Both are off in Evergreen (--cursor and --prompt are none there). */
+/* the terminal themes' touches: a block cursor after the name and a prompt before the machine's name. Both are off
+   in Evergreen (--cursor and --prompt are none there). The cursor blinks four times (4.4 s, under the 5 s after which
+   WCAG 2.2.2 wants a way to stop it) and then holds still, lit; with less motion asked for it doesn't blink at all. */
 .brand-name::after, #gate-title::after { content: var(--cursor); display: inline-block; width: .55em; height: 1em;
-  margin-left: .2em; vertical-align: -.12em; background: var(--accent); animation: cursor-blink 1.1s steps(1) infinite; }
+  margin-left: .2em; vertical-align: -.12em; background: var(--accent); animation: cursor-blink 1.1s steps(1) 4; }
 @keyframes cursor-blink { 50% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .brand-name::after, #gate-title::after { animation: none; } }
 .plat::before { content: var(--prompt); color: var(--accent-text); }
 /* faint scanlines over the whole page: still, and too faint to take any text below 4.5:1 (app.css's themes are
-   measured with them); never in print, in forced colours, or when the system asks for more contrast */
+   measured with them); never in print, in forced colours, or when the system asks for more contrast. The pictures
+   and videos made on the Images and Video tabs sit above them, so they show as they were made (none of their
+   ancestors starts a stacking context, so z-index here is against the lines), and so does the toast. */
 .scanlines { position: fixed; inset: 0; z-index: 30; pointer-events: none; background: var(--scanlines); }
 @media print, (forced-colors: active), (prefers-contrast: more) { .scanlines { display: none; } }
+.try-pic img, .try-pic video, .try-hist img { position: relative; z-index: 31; }
+.toast { z-index: 40; }
 
 /* ── festive: 1 December – 6 January. app.js sets body.xmas from this browser's own date, and body.snowing unless
    "Snow" (next to the version line) is off. Calm on purpose: snow falls behind the cards and panels and fades to 30%
@@ -714,6 +719,9 @@ label.theme-opt .muted { display: block; font-size: 12px; }
                       radial-gradient(farthest-side at 0 50%, color-mix(in srgb, var(--ink) 22%, transparent), transparent) left / 12px 100% no-repeat scroll,
                       radial-gradient(farthest-side at 100% 50%, color-mix(in srgb, var(--ink) 22%, transparent), transparent) right / 12px 100% no-repeat scroll,
                       var(--bg-2); }
+  /* a panel's heading and the note or button beside it: the note goes under the heading when the two don't fit
+     side by side, instead of squeezing the heading into a narrow column */
+  .panel-head { flex-wrap: wrap; row-gap: 4px; }
   .snip pre { padding-right: 12px; padding-top: 40px; }
   #about .cred { grid-template-columns: 1fr; }
 }
@@ -887,9 +895,10 @@ body.win .linux-only, body:not(.win) .win-only { display: none !important; }
 .card details p.mwarn { color: var(--warn-text); }
 
 /* the bandwidth bullet chart: the track is the peak, the band what a decode reaches in practice; ◇ the card's
-   ceiling (hollow: an estimate), ● the speed measured on this box */
+   ceiling (hollow: an estimate), ● the speed measured on this box. The track's outline is a field's edge colour, so
+   where the peak ends shows at 3:1 on the card. */
 .bw { margin: 8px 0 2px; }
-.bw-track { position: relative; height: 14px; border-radius: min(4px, var(--round)); border: 1px solid var(--line);
+.bw-track { position: relative; height: 14px; border-radius: min(4px, var(--round)); border: 1px solid var(--edge);
   background: color-mix(in srgb, var(--line) 45%, transparent); }
 .bw-band { position: absolute; inset: 0 auto 0 0; border-radius: min(3px, var(--round)) 0 0 min(3px, var(--round));
   background: color-mix(in srgb, var(--accent) 30%, transparent); box-shadow: inset -2px 0 0 var(--accent); }
@@ -917,9 +926,11 @@ body.win .linux-only, body:not(.win) .win-only { display: none !important; }
 .spark text { fill: var(--muted); font-size: 10px; font-family: inherit; font-variant-numeric: tabular-nums; }
 .spark text.v { fill: var(--ink); font-weight: 600; }
 
-/* the footer's memory meter: what holds the memory now, then what's free (the track) */
+/* the footer's memory meter: what holds the memory now, then what's free (the track). Voice is told from the chat
+   model by its stripes (leaning the other way from the pictures' stripes), not by a shade: a theme's accent can be its
+   text colour too, as in Phosphor, and then any mix of the two is the accent again. */
 .mu-chat { --c: var(--accent); }
-.mu-voice { --c: color-mix(in srgb, var(--accent) 50%, var(--ink)); }
+.mu-voice { --c: repeating-linear-gradient(45deg, var(--accent) 0 3px, color-mix(in srgb, var(--accent) 35%, transparent) 3px 6px); }
 .mu-pictures { --c: repeating-linear-gradient(135deg, var(--warn) 0 3px, color-mix(in srgb, var(--warn) 40%, transparent) 3px 6px); }
 .mu-image { --c: var(--warn); }
 .mu-video { --c: var(--busy); }

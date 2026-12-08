@@ -2466,6 +2466,44 @@ class PageTypesAndSessionTests(unittest.TestCase):
         self.assertTrue(all("memory" in m and "speed" in m for m in st["models"].values()))
 
 
+class PageThemeTests(unittest.TestCase):
+    """The page's themes: one block of custom properties each in app.css, listed in app.js's THEMES. Evergreen's dark
+    colours are written twice there (for a dark system, and for "Evergreen dark": CSS can't share one block between a
+    media query and a selector), so the two copies must not drift apart; and a terminal theme sets every property, so
+    none of them falls back to Evergreen's light values."""
+
+    @classmethod
+    def setUpClass(cls):
+        web = ROOT / "swapper" / "web"
+        cls.css = re.sub(r"/\*.*?\*/", "", (web / "app.css").read_text(encoding="utf-8"), flags=re.S)
+        cls.js = (web / "app.js").read_text(encoding="utf-8")
+
+    def props(self, selector):
+        """The custom properties of the rule `selector` (a regex) opens, whitespace evened out."""
+        m = re.search(selector + r"\s*\{([^{}]*)\}", self.css)
+        self.assertIsNotNone(m, selector)
+        return {k: " ".join(v.split()) for k, v in re.findall(r"(--[\w-]+)\s*:\s*([^;]+);", m.group(1))}
+
+    def test_evergreen_dark_is_the_same_on_a_dark_system_and_when_chosen(self):
+        system = self.props(r'@media \(prefers-color-scheme: dark\)\s*\{\s*'
+                            r':root:not\(\[data-theme\]\), \[data-theme="evergreen"\]')
+        chosen = self.props(r'(?m)^\[data-theme="evergreen-dark"\]')
+        self.assertGreater(len(system), 20)
+        self.assertEqual(chosen, system, "app.css's two copies of Evergreen's dark colours differ")
+        self.assertRegex(self.css, r'(?m)^\[data-theme="evergreen-dark"\]\s*\{\s*color-scheme: dark;')
+
+    def test_every_theme_is_listed_and_every_terminal_theme_sets_every_property(self):
+        base = self.props(r'(?m)^:root, \[data-theme\^="evergreen"\]')
+        own = dict(re.findall(r'(?m)^\[data-theme="([a-z-]+)"\]\s*\{([^{}]*)\}', self.css))
+        listed = re.findall(r'\{ id: "([a-z-]+)", name: "', re.search(r"const THEMES = \[(.*?)\];", self.js, re.S)[1])
+        self.assertEqual(listed[0], "evergreen", "the default comes first")
+        self.assertEqual(set(listed), {"evergreen", *own}, "app.js's THEMES against app.css's theme blocks")
+        terminal = [t for t in own if not t.startswith("evergreen")]
+        self.assertGreaterEqual(len(terminal), 4)
+        for tid in terminal:
+            self.assertEqual(set(base) - set(re.findall(r"(--[\w-]+)\s*:", own[tid])), set(), tid)
+
+
 class OptionsRowNeedsTests(LinuxEdition):
     """Each window and build the Options dialog lists says what the card needs to start with it ("need_gib"), its
     other choices staying as they are, so the dialog can show what each one adds to the memory it needs now."""

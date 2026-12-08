@@ -101,11 +101,11 @@
   amber is gone: loading and work in progress are blue, a warning is a clear yellow and something down a true red,
   and the health dots also say it by shape. **Theme**, in the footer and on the Settings tab, picks Evergreen (light
   or dark with the system), Evergreen light, Evergreen dark, or one of four dark terminal themes: Phosphor, Neon, Mono
-  and Ice, in a monospace font with square corners, faint scanlines and a blinking cursor (it holds still when the
-  system asks for reduced motion). Every theme keeps WCAG AA, and each browser remembers its own. The header fits all
-  nine tabs (Models, Images, Video, Voice, Storage, Connect, Provisioning, Users, Settings) on a 1280-pixel screen and
-  still works on a phone. The Connect tab's Vision guide no longer stops with "v is not defined", and a few small page
-  defects are fixed.
+  and Ice, in a monospace font with square corners, faint scanlines and a cursor that blinks for a few seconds and
+  then holds still (it doesn't blink when the system asks for reduced motion). Every theme keeps WCAG AA, and each
+  browser remembers its own. The header fits all nine tabs (Models, Images, Video, Voice, Storage, Connect,
+  Provisioning, Users, Settings) on a 1280-pixel screen and still works on a phone. The Connect tab's Vision guide no
+  longer stops with "v is not defined", and a few small page defects are fixed.
 - **A light Christmas touch from 1 December to 6 January:** a little snow behind the cards, a sprig of holly on the
   logo and a thin candy-cane ribbon, in every theme. **Snow** turns it off and is remembered per browser. The snow is
   also off when the system asks for reduced motion, in forced-colours mode and in print, and the festive colours never
