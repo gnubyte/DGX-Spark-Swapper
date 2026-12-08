@@ -3,8 +3,9 @@
 A calm, multi-user web control panel for local LLM boxes — the **NVIDIA DGX Spark**
 and the **AMD Strix Halo** (Ryzen AI Max+ 395, 128 GB). Switch between the models it
 serves with one click, install new ones with their published speed and context in
-front of you, connect Vision and your coding tools, and let it keep itself up to date —
-all over HTTPS with a self-signed certificate.
+front of you, make pictures and videos with models on the box, connect Vision and your
+coding tools, and let it keep itself up to date — all over HTTPS with a self-signed
+certificate.
 
 On a Strix Halo PC running **Windows**, the [Windows edition](#windows-edition-amd-strix-halo) does the
 same from an MSI: no administrator rights, nothing to set up but the AMD graphics driver.
@@ -25,10 +26,14 @@ no npm on the host.
 **Models tab**
 
 - Shows which model is serving right now (or that the box is idle/loading), with a
-  live memory meter and health dots for the HTTPS front and the OpenClaw gateway.
+  live memory meter (stacked by what holds the memory: the chat model, the voice, pictures,
+  the Images and Video servers, the rest) and health dots for the HTTPS front and the
+  OpenClaw gateway.
 - Every model the box can run, with its **context window and speed**: the speed its
   recipe publishes (one request, and the total across several at once), and the speed
-  Spark Swapper **measured on this box** the last time it loaded the model.
+  Spark Swapper **measured on this box** the last time it loaded the model. Each card also
+  shows what the model holds in memory and how fast the box's memory bandwidth lets it go
+  (see [Memory and speed](#memory-and-speed)).
 - **Install** on a model that isn't on the box yet: clones its recipe, builds or pulls
   its image, downloads its weights (resumable, checksum-verified) — and streams the log.
 - **Switch to this**: stops the running model, waits for memory to free up, starts the
@@ -46,10 +51,17 @@ no npm on the host.
   entry — after showing exactly what goes and what stays because another installed model
   uses it.
 
+**Images and Video tabs** — picture and video models, each tab running one at a time as a server
+of its own on the box (vLLM-Omni on the DGX Spark, stable-diffusion.cpp's `sd-server` on the Strix
+Halo, Linux and Windows): beside the chat model when there's memory for both, or instead of it.
+Install them (accepting the license where one asks), start them, try a prompt, remove them. See
+[Images and Video](#images-and-video-picture-and-video-models).
+
 **Voice tab** — what Vision Server (Sparkia) speaks and hears with, in the Vision apps and on
-the phone: Kokoro or **NVIDIA Magpie TTS Multilingual** for speaking, **NVIDIA Parakeet TDT**
-v2 (English) or v3 (25 languages) for listening. Install, use and remove the NVIDIA ones;
-Vision Server follows the choice from its next conversation. See [Voice](#voice-what-vision-server-speaks-and-hears-with).
+the phone: Kokoro, **NVIDIA Magpie TTS Multilingual** or **Magpie TTS Zeroshot** for speaking,
+**Parakeet TDT** v2 (English), v3 or Ultra (25 languages) for listening. Install, use and remove
+the downloaded ones; Vision Server follows the choice from its next conversation. See
+[Voice](#voice-what-vision-server-speaks-and-hears-with).
 
 **Storage tab** — how full the disk is (with the models' share of it), what each model
 takes (weights, image, recipe, caches — expandable), how much deleting it would really give
@@ -72,17 +84,20 @@ hardware:
 | Docker + NVIDIA GPU passthrough | ✓ | |
 | AMD GPU drivers (Mesa RADV, Vulkan) | | ✓ |
 | llama.cpp — Unsloth's Vulkan build with MTP drafts, checksum-verified | | ✓ |
+| stable-diffusion.cpp — `sd-server`'s Vulkan build, for the Images and Video tabs, checksum-verified | | ✓ |
 | GPU memory limit (`ttm.pages_limit`, ~108 GiB; needs a reboot) | | ✓ |
 | OpenClaw (Node.js + the `openclaw` npm package) | ✓ | ✓ |
 | HTTPS front: nginx on `:11443`, **requires the API key** | ✓ | ✓ |
 
-On the DGX Spark, llama.cpp comes with the model that uses it: installing the Qwen4 card
-builds its image from llama.cpp's official CUDA release.
+On the DGX Spark, llama.cpp comes with the models that use it: installing the Qwen4 or Ripple
+card builds its image from llama.cpp's official CUDA release. vLLM-Omni comes the same way, with
+the first picture or video model.
 
 **Users tab** (admin) — add users, reset passwords, remove accounts.
 
 **Settings tab** (admin) — updates (see below), a Hugging Face token for gated models, an
-NGC API key for NVIDIA's speech models, and what this box is.
+NGC API key for NVIDIA's speech models, what this box is, and which version it runs and the day
+that came out.
 
 ---
 
@@ -90,7 +105,9 @@ NGC API key for NVIDIA's speech models, and what this box is.
 
 Speeds are tokens per second for one request (decode), from each recipe's own
 benchmarks; "across 8" is the total with eight requests at once. Spark Swapper also
-measures every model on your box when it loads it, and shows that next to these.
+measures every model on your box when it loads it, and shows that next to these. Each card
+also shows what it holds in memory and the fastest the box's memory bandwidth lets it decode
+([Memory and speed](#memory-and-speed)).
 
 ### DGX Spark (NVIDIA GB10, 128 GB)
 
@@ -101,6 +118,7 @@ measures every model on your box when it loads it, and shows that next to these.
 | **Qwen4 35B-A3B** UD-Q4_K_XL, UD-Q5_K_M, UD-Q6_K or UD-Q8_K_XL (llama.cpp b12973 CUDA, MTP) — takes images · *experimental* | [unsloth/Qwen4-35B-A3B-GGUF](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) · [Unsloth's guide](https://unsloth.ai/docs/models/qwen4) | 131,072 to 1,048,576 (262,144 by default) | UD-Q4_K_XL 75–81 with MTP, 62.8–65.5 without (Unsloth's RTX Spark runs); UD-Q5_K_M ≈65, UD-Q6_K ≈60, UD-Q8_K_XL ≈45 estimated; measured on your box · 25–41 GB of weights + an 11.5–22 GB engram read from the disk |
 | **Qwen4 35B-A3B NVFP4** (vLLM Qwen4 image, MTP drafts) — takes images · *experimental* | [RadixArk/Qwen4-35B-A3B-NVFP4](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) · [tonyd2wild/Qwen4-35B-A3B-DGX-Spark](https://github.com/tonyd2wild/Qwen4-35B-A3B-DGX-Spark) | 262,144 (131,072 or 524,288) | 48.1 prose · 140.9 across 4, a ~9.6K-token prompt in 1.79 s (tonyd2wild's Spark runs) · 46.9 GB of weights, the SGLang card's download |
 | **Qwen4 35B-A3B NVFP4** (SGLang Qwen4 branch, DFlash2 drafts) — takes images · *experimental* | [RadixArk/Qwen4-35B-A3B-NVFP4](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) + [RadixArk/Qwen4-35B-A3B-Dflash2](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2) · [SGLang cookbook](https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen4-35B-A3B) | 262,144 (131,072 or 524,288) | 49.1 prose · 115.6 across 4 ([tonyd2wild's Spark runs](https://github.com/tonyd2wild/Qwen4-35B-A3B-DGX-Spark)); SGLang's 104.1 is at the drafter card's acceptance (4.35 a step, against 2.09 on prose) · 46.9 GB of weights |
+| **Ripple 65B Preview** AD-Q4_K_M, AD-Q6_K or Q8_0 (llama.cpp b12973 CUDA, DFlash2 drafts optional) — text only · *experimental* | [AtomicChat/Ripple-65B-Preview-GGUF](https://huggingface.co/AtomicChat/Ripple-65B-Preview-GGUF) + [Beinsezii/Ripple-65B-Preview-DFlash2-GGUF](https://huggingface.co/Beinsezii/Ripple-65B-Preview-DFlash2-GGUF) · [Ricursive's model card](https://huggingface.co/ricursiveAI/Ripple-65B-Preview) | 32,768 to 262,144 (131,072 by default) | ≈5.4 AD-Q4_K_M, ≈3.6 AD-Q6_K, ≈3.0 Q8_0, all estimates from Myric's Spark runs on another build; 16.9 with DFlash2 drafts in greedy runs, much less at the card's temperature 1.0; measured on your box · 40–69 GB of weights + a 4.3 GB drafter |
 | **Nemotron 3.5 Bolt** 74B-A9B (TensorFold Zig engine, IQ2_XXS + NVFP4, LiLiCorr drafts) | [MiaAI-Lab/Nemotron-3.5-Bolt-TensorFold-DGX-Spark](https://github.com/MiaAI-Lab/Nemotron-3.5-Bolt-TensorFold-DGX-Spark) | 262,144 | 73.7 prose · 137.3 code · 240.3 across 8 · 16 streams, 23 GB of weights |
 | **Nemotron 3.5 Lightning** 30B-A3B (SGLang, DSpark) | [MiaAI-Lab/Nemotron3.5-Lightning-DGX-Spark-RTX-5090-6000-PRO](https://github.com/MiaAI-Lab/Nemotron3.5-Lightning-DGX-Spark-RTX-5090-6000-PRO) | 1,048,576 | ≈124 · ≈355 across 8 (community measurement with vLLM; the recipe publishes none) |
 | **Laguna S 2.1** 118B (vLLM 0.25.1, NVFP4, DFlash) | [MiaAI-Lab/Laguna-S-2.1-DGX-Spark-RTX-6000-PRO](https://github.com/MiaAI-Lab/Laguna-S-2.1-DGX-Spark-RTX-6000-PRO) | 262,144 | 76.7 · 139.6 across 4 (the recipe's chart) |
@@ -153,7 +171,8 @@ as it's needed (`--load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU`, 
 Unsloth's guide), so the first prompts after a start are slower. Thinking is on by
 default; send `reasoning_effort` (`xhigh`, `high`, `low` or `off`) at the top level of a
 request to change it. llama-server also speaks the Anthropic API, so Claude Code can use it.
-llama.cpp has no DFlash drafter; DFlash2 and NVFP4 run on SGLang, on the next card.
+This card drafts with Qwen4's own MTP head; RadixArk's DFlash2 drafter and the NVFP4 weights run on
+SGLang, on the next card.
 
 Unsloth rewrote the GGUF repo's history after the release, so the commit 2.4 pinned
 (`a1d33fca`) is gone from Hugging Face and a fresh install failed. The card now pins
@@ -197,6 +216,22 @@ other adds only its image. Neither setup's accuracy has been measured on a Spark
 (MTP or DFlash2) don't change what the model says, so any difference from the FP8 model comes
 from the NVFP4 weights.
 
+**Ripple 65B Preview** (Ricursive Intelligence, Apache-2.0, released 4 November 2026) is a dense 65B
+model for coding and agents: text only, with tool calls in its GGUF's own ChatML template. Its card
+runs AtomicChat's imatrix GGUFs at a pinned commit on the same llama.cpp b12973 image as Qwen4
+(llama.cpp has Ripple's architecture and DFlash2 drafts from b12416), one chat at a time. Dense
+means every token reads all of the weights, so expect about 5 tok/s at 4-bit and 3 at 8-bit, and
+less as a chat fills the window. Those are estimates: Myric measured 5.4 tok/s on a Spark with a
+slightly smaller Q4_K_M on an earlier, patched build, and no AD-Q6_K or Q8_0 run on a Spark is
+published. The **DFlash2 drafts** switch (*experimental*, off by default) adds Beinsezii's DFlash2
+drafter, which proposes up to 16 tokens a step for llama.cpp to check; Myric's greedy runs reached
+16.9 tok/s (about 8.5 sustained in an agent loop), but the card samples at Ricursive's temperature
+1.0, where drafts help much less. Ripple decides for itself whether to think (its answer then opens
+with `<think>`); llama.cpp's `--reasoning off` doesn't stop it, so the card doesn't pass it.
+Ricursive's own Spark launcher (`spark.py`: SGLang with the NVFP4 weights and DFlash2 tree drafts,
+about 19.5 tok/s in their figures, at most 131,072 tokens, run outside Docker) is faster but isn't
+packaged here. Not yet run on a Spark with Spark Swapper.
+
 Weights live in the shared Hugging Face cache (`~/.cache/huggingface/hub`), so two models
 that use the same checkpoint — the Flash Next recipe and the vLLM FP4 card — take the disk
 space once, and **Delete** keeps a checkpoint while another installed model still uses it.
@@ -204,7 +239,8 @@ space once, and **Delete** keeps a checkpoint while another installed model stil
 ### Strix Halo (AMD Ryzen AI Max+ 395, 128 GB)
 
 llama.cpp's `llama-server` with the Vulkan backend, run as a systemd unit
-(`swapper-llama-<model>`), with the models' own MTP heads for speculative decoding.
+(`swapper-llama-<model>`), with the models' own MTP heads (or, for Ripple, a DFlash2 drafter) for
+speculative decoding.
 
 | Model | Weights | Context | Speed |
 |---|---|---:|---|
@@ -212,6 +248,7 @@ llama.cpp's `llama-server` with the Vulkan backend, run as a systemd unit
 | Qwen3.8 27B UD-Q8_K_XL | [unsloth/Qwen3.8-27B-GGUF](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF) (31.5 GB) | 131,072 | 15.2 (same source) |
 | Qwen3.8 Flash Next UD-Q3_K_XL + MTP head | [unsloth/Qwen3.8-Flash-Next-GGUF](https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF) (~93 GB) | 131,072 | not published — estimated 30–50; measured on your box after the first load |
 | Qwen4 35B-A3B UD-Q5_K_M (built-in MTP head) — takes images; **Options…** picks UD-Q4_K_XL to UD-Q8_K_XL | [unsloth/Qwen4-35B-A3B-GGUF](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) (37–63 GB with the vision projector; UD-Q5_K_M ~43 GB) | 131,072 to 1,048,576 | not published — estimated 40–60 for UD-Q5_K_M; measured on your box after the first load |
+| Ripple 65B Preview AD-Q4_K_M — text only; **Options…** picks AD-Q5_K_M or AD-Q6_K and DFlash2 drafts · *experimental* | [AtomicChat/Ripple-65B-Preview-GGUF](https://huggingface.co/AtomicChat/Ripple-65B-Preview-GGUF) (40–58 GB) + [Beinsezii's DFlash2 drafter](https://huggingface.co/Beinsezii/Ripple-65B-Preview-DFlash2-GGUF) (4.3 GB) | 32,768 to 262,144 (131,072 by default) | ≈5.3 for AD-Q4_K_M, an estimate from others' Strix Halo runs on other builds (HIP, and plain Q4_K_M on Vulkan); prompts at ≈140 tok/s; measured on your box after the first load |
 
 Flash Next needs the GPU to map ~96 GiB: run **Provisioning ▸ GPU memory limit** once
 and reboot. llama.cpp comes from [unslothai/llama.cpp](https://github.com/unslothai/llama.cpp)
@@ -220,6 +257,15 @@ build is checked against the SHA-256 the release publishes. Qwen4 35B-A3B needs 
 b12966 build (4 December 2026, which merges Qwen4 support ahead of mainline's b12969) or
 newer: its card refuses to start on an older one and says to update llama.cpp on the
 Provisioning tab.
+
+The Strix Halo's **Ripple 65B Preview** card (Linux and the Windows edition) needs that b12966
+build or newer too. Everything is read into GPU memory: 52 GiB with AD-Q4_K_M at 128K, drafter
+included. It decodes at about 5 tok/s (others measured 5.3 with this AD-Q4_K_M on HIP and 5.58 with
+a plain Q4_K_M on upstream Vulkan; nothing on Unsloth's build or on Windows) and reads prompts at
+about 140 tok/s, so a full 128K prompt takes about 16 minutes before the first word; agent tools that
+send their whole history every turn feel that most. Its DFlash2 drafts propose up to 8 tokens a step
+(9.6 tok/s in one greedy run on HIP, with an older drafter). Not yet run on a Strix Halo with Spark
+Swapper.
 
 ### Changing the API key
 
@@ -264,6 +310,11 @@ named by `"own_build"`, and its `"variants"` marked `"choosable": true`, each wi
 files are the same: what was downloaded at one of them is linked into the new commit instead
 of being downloaded again.
 
+A card's `"memory"` (`weights_gib`, `kv_bytes_per_token`, `state_mib`, `mmproj_gib`, `draft_gib`,
+`streams`) and `"speed_model"` (`read_gb_per_token`, `efficiency`, and the `drafts` speed-up) feed
+the [memory and speed](#memory-and-speed) views; a build, a window or a switch that is on lays its
+own over the card's, key by key. They're estimates, and their `"source"` says where each came from.
+
 ### Adding models from Hugging Face
 
 Models ▸ **＋ Add from Hugging Face** (admin) takes a link or `owner/name`. It asks
@@ -300,7 +351,8 @@ back. **Delete** refuses the model that is serving, and removes only things insi
 user's home, the Hugging Face cache and the Swapper's download folder — never the cache
 folders themselves, never anything a link points at. **Other things on the disk** lists
 checkpoints and images that no model accounts for (such as the INT4 Flash Next checkpoint
-older recipes left) so they can be cleaned up too.
+older recipes left) so they can be cleaned up too. What the Voice, Images and Video tabs
+downloaded counts as theirs, not as something left over.
 
 ### Model options
 
@@ -340,6 +392,19 @@ memory (256K +3 GiB, 512K +8, 1M +19 over the 34–49 GiB the quantization needs
   whatever the window, so pictures don't fit beside it.
 - **DFlash2 drafts**: on, RadixArk's block drafter (8 tokens a block, a BF16 KV cache); off,
   Qwen4's built-in MTP head drafts instead (`NEXTN`, 3 steps), with the model's own FP4 KV cache.
+
+**Ripple 65B Preview** (llama.cpp, on the Spark and the Strix Halo):
+
+- **Quantization:** AD-Q4_K_M (40 GB, the default and the fastest), AD-Q6_K (58 GB) or Q8_0 (69 GB)
+  on the Spark; AD-Q4_K_M, AD-Q5_K_M (48 GB) or AD-Q6_K on the Strix Halo. Each downloads on its own,
+  with the drafter, and is installed the way Qwen4's quantizations are.
+- **Context window: 32K, 128K or 256K**, one chat at a time. At 128K a start needs 58, 74 or 84 GiB
+  free on the Spark, and 52, 59 or 68 GiB of GPU memory on the Strix Halo, for the three
+  quantizations; 32K takes 6 GiB off and 256K adds 9. These count the drafter, on or off.
+- **DFlash2 drafts** (*experimental*, off by default): Beinsezii's DFlash2 drafter (Q8_0) proposes up
+  to 16 tokens a step on the Spark and 8 on the Strix Halo (`--spec-type draft-dflash2`), and Ripple
+  checks them, so the answers don't change. Off decodes plainly. On the Strix Halo, a llama.cpp whose
+  `--help` doesn't list `draft-dflash2` runs the model without them, and the log says so.
 
 **Qwen3.8 Flash Next (TensorFold)**:
 
@@ -385,6 +450,48 @@ which builds the new engine image (about an hour; no image is published for v1.2
 downloading the weights again. The model keeps serving meanwhile and uses the new version on its
 next start.
 
+### Memory and speed
+
+Every chat card in the catalog carries what it holds in memory and how many bytes it reads for each
+token it writes, so the page can show where the memory goes and how fast this box can go:
+
+- **On each card**, a strip shows what the model needs against the box's memory, part by part
+  (weights, KV cache at the chosen window, per-chat state, vision projector, drafter, and the engine
+  with its headroom), and the free space after it; Details has the numbers in GiB. **Options…** shows
+  what each window or build adds.
+- **In Details**, the speed the box's memory bandwidth allows: the fastest this model can decode, how
+  that falls as a chat fills the window, what drafts add when they're on, and what Spark Swapper
+  measured.
+- **The footer's memory meter** stacks what holds the memory now: the chat model, the voice, pictures,
+  the Images and Video servers, everything else, and what's free.
+
+| | Peak bandwidth | A decode reaches about | Memory |
+|---|---:|---:|---|
+| DGX Spark (GB10) | 273 GB/s | 220 GB/s | LPDDR5x, 256-bit, 8533 MT/s |
+| Strix Halo | 256 GB/s | 210 GB/s; 195 on Windows | LPDDR5X, 256-bit, 8000 MT/s |
+
+Writing a token means reading the weights it uses (all of them for a dense model; the shared part and
+the chosen experts for a mixture of experts) and the KV cache so far. So the ceiling is the peak
+bandwidth, times the share of it a decode of that kind of model reaches (0.8 for a dense model, often
+less for a mixture of experts), divided by those bytes. Ripple 65B at 4-bit reads 38.5 GB of weights a
+token, plus 0.4 GB of per-chat state: 273 GB/s × 0.8 ÷ 38.9 GB ≈ 5.6 tok/s on a Spark, and 4.6 once
+128K tokens are in the chat. With drafts on, the page also shows the speed-up the card's runs measured.
+
+- These are **estimates** from file sizes, model configs and the bandwidth, and the page labels them
+  so; the speed Spark Swapper measures is the one to trust. Measurements are kept per build, so one
+  taken with UD-Q8_K_XL isn't shown for UD-Q4_K_XL.
+- What a card needs is the start gate Spark Swapper checks: free memory on the Spark and for containers,
+  GPU memory for llama.cpp on a Strix Halo. "Engine and headroom" is what's left of the gate after the
+  known parts.
+- Windows decodes about 7–9% slower than Linux on the same box, hence 195 GB/s on the Windows edition.
+  On a PC that isn't a Strix Halo these are still a Strix Halo's figures, and the page says so. If you
+  know your box's peak, set `"bandwidth_gbs"` in the site config; the rest scales with it.
+- On Windows the footer meter is rough: memory set aside for the GPU (Variable Graphics Memory) counts
+  as available, so a model that sits in it doesn't show as used.
+- Apps get the same numbers: each model in `/api/status` has `memory` (`need_gib`, `gate`, `parts`)
+  and `speed` (`ceiling_tok_s`, `curve`, `drafts`, `measured_tok_s`), and the status has `bandwidth`
+  and `memory_use`.
+
 ### Pictures and the context window
 
 **Options & pictures** on the Models tab shows the serving model's window and settings, and the
@@ -407,19 +514,129 @@ pictures switch. With a Qwen3.8 Flash Next (vLLM) model serving:
 `deploy/pictures/` has that setup: the `qwen-image` command (`--status` says whether a picture can be
 made now, as JSON), its units, and the ComfyUI node that loads a GGUF text encoder for Qwen-Image 2.1.
 
+This is the picture tool Vision Server uses today. The Images tab ([below](#images-and-video-picture-and-video-models))
+runs other picture models, and video models, as servers of their own; it doesn't change this switch.
+
+### Images and Video: picture and video models
+
+The **Images** and **Video** tabs install picture and video models and run them as servers of their
+own, beside the chat model or instead of it. Each tab runs one model at a time, on 127.0.0.1 only:
+pictures at `http://127.0.0.1:8898/v1`, videos at `http://127.0.0.1:8899/v1`. They're never on the
+chat model's port, never behind the HTTPS front and never in the model list, and they check the chat
+model's API key.
+
+| | DGX Spark | Strix Halo (Linux and the Windows edition) |
+|---|---|---|
+| Engine | [vLLM-Omni](https://github.com/vllm-project/vllm-omni) v0.34.0: the `vllm/vllm-omni:v0.34.0` image (14.5 GB, shared by every card), pulled with the first card | [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp)'s `sd-server`, release `master-1204-682da3a`, Vulkan: **Provisioning ▸ stable-diffusion.cpp** installs it, checked against its SHA-256 |
+| Runs as | a container, `swapper-media-images` or `swapper-media-videos`, published on 127.0.0.1 only, `--restart no` | a sandboxed systemd unit of that name on Linux, as llama.cpp runs; a background process on Windows |
+| Weights | a snapshot at a pinned commit, in the Hugging Face cache | GGUF and safetensors files at pinned commits, in the download folder like a llama.cpp card's; all of them in GPU memory |
+| Pictures | Z-Image Turbo, Qwen-Image 2.1 Turbo, FLUX.2 [klein] 4B, Qwen-Image-2512 | Z-Image Turbo, Qwen-Image 2.1 Turbo, FLUX.2 [klein] 4B, FLUX.3 Image Klein |
+| Video | Wan 2.2 TI2V-5B, LTX-2.5 (distilled, with sound), MiniMax H3 (the full model in FP8: about 110 GiB, so instead of the chat model only, and about 36 minutes a clip in vLLM-Omni's own Spark recipe) | Wan 2.2 TI2V-5B, LTX-2.5 (dev, with sound), MiniMax H3 (4-bit), HyperFlow H3 Flash 14B (H3 in 6 steps), HunyuanVideo 1.5 |
+
+On Linux, stable-diffusion.cpp's build is made on Ubuntu 26.04 and needs a C library (glibc) at
+least that new; on an older system the install stops and says so.
+
+**Beside or instead.** Each card says how much memory it needs free to start, what it holds while it
+works and, on a Strix Halo, how much GPU memory. **Start** runs it beside the chat model only when that
+much is free with 4 GiB to spare, and on a Strix Halo only when the GPU memory left beside the serving
+model and the other tab's server covers it. When it doesn't fit, or for a card that only runs instead
+(MiniMax H3 on the Spark), **Run instead of the chat model** stops the chat model, the NVIDIA voice and
+the other tab's server, waits for the memory and starts it: a job with steps, a log and **Cancel**,
+like a switch, and a failed or cancelled start brings the chat model back. Switching back
+(**Switch back to …** on the tab, or **Switch to this** on the Models tab) is an ordinary switch,
+which stops the picture or video server first.
+
+- A model switch, or a restart with new options, pauses a server that runs beside the chat model
+  before the new model loads, and starts it again afterwards, after the voice, if it still fits. A
+  picture or video problem never fails or holds up a switch.
+- After a reboot, the server that ran beside starts again once the chat model is up, if there's room.
+  One that ran instead isn't started again, and the chat model comes back.
+
+**Licenses.** Each card shows its license. Where one asks to be accepted, **Install** shows it first,
+the install goes ahead only once an admin accepts it, and Spark Swapper keeps who accepted it and when.
+That's a record, not a check: whether a license lets you use the model where you are is for you to
+judge.
+
+| Cards | License | In short |
+|---|---|---|
+| Z-Image Turbo, FLUX.2 [klein] 4B, Qwen-Image-2512, Wan 2.2 TI2V-5B | Apache-2.0 | free to use, commercially too |
+| Qwen-Image 2.1 Turbo | Qwen Research License | research and evaluation only, no commercial use |
+| FLUX.3 Image Klein | FLUX Kommunity License | free for non-commercial use, and commercially under US$5M annual revenue; accepted at install |
+| LTX-2.5 | LTX-2 Community License | free under US$10M annual revenue; its files are **gated** on Hugging Face |
+| MiniMax H3, HyperFlow H3 Flash 14B | MiniMax H3 Community License | not licensed in the USA, the EU, the UK or South Korea without a separate license from MiniMax; accepted at install |
+| HunyuanVideo 1.5 | Tencent Hunyuan Community License | not licensed in the EU, the UK or South Korea; accepted at install |
+
+*Gated* means Hugging Face hands out the files only after you accept the terms on huggingface.co while
+signed in: do that, and save a read token on **Settings ▸ Hugging Face**. Without a token the install
+stops and says so.
+
+**Try it.** The running model's card has a **Try it** panel. For pictures: a prompt, the size, steps
+and seed, and the picture comes back with the time it took and a download link. For video: a prompt and
+the length, then the job's progress and a player. App connections can do the same:
+
+- `GET /api/media`: both tabs' cards, what runs, and the memory.
+- `POST /api/media/start {"section": "images" | "videos", "key": …}` and
+  `POST /api/media/stop {"section": …}`.
+- `POST /api/media/instead {"section": …, "key": …}`: a job, like a switch. To switch back,
+  `POST /api/swap`.
+- `POST /api/media/generate {"section": "images", "prompt": …}` (and `size`, `steps`, `seed`,
+  `negative_prompt`) answers with the picture as a `data:image/png;base64,…` URL. It can take up to
+  15 minutes.
+- `POST /api/media/generate {"section": "videos", "prompt": …}` (and `seconds`, `size`, and `image`
+  for a first frame) answers 202 with a job `id`. `GET /api/media/jobs/<id>` says how it's going, and
+  `GET /api/media/jobs/<id>/content` is the video. The last 20 are kept.
+- Installing and removing are for admins signed in to the page; app tokens are refused:
+  `POST /api/media/install {"section": …, "key": …, "accept_license": true}` and
+  `POST /api/media/remove {"section": …, "key": …}`.
+
+**For Vision Server.** `/api/status` has a `media` block, shaped like `voice`:
+
+```json
+"media": {
+  "image": {"key": "z-image-turbo", "title": "Z-Image Turbo", "kind": "openai-images",
+            "url": "http://127.0.0.1:8898/v1", "model": "z-image-turbo", "ready": true, "state": "running",
+            "detail": "…", "api_key": true, "defaults": {"size": "1024x1024", "steps": 9, "cfg_scale": 0.0},
+            "sizes": ["1024x1024", "512x1024"], "tasks": ["text-to-image"], "instead": false},
+  "video": null
+}
+```
+
+`kind` is `openai-images` (`POST /v1/images/generations`), `vllm-omni-videos` (`POST /v1/videos`, then
+`GET /v1/videos/{id}` and its `/content`) or `sdcpp-videos` (sd-server's `POST /sdcpp/v1/vid_gen` and
+`GET /sdcpp/v1/jobs/{id}`). `api_key: true` means the chat model's key goes in `Authorization: Bearer`.
+sd-server lists its model as `sd-cpp-local`, whatever `model` says. Vision Server doesn't read this
+block yet: its picture tool still runs Qwen-Image through the Pictures switch above, and it has no video
+tool.
+
+**Not tested yet.** None of these models has run on a DGX Spark or a Strix Halo with Spark Swapper,
+and every card says so (`"tested": false`). Their files and flags follow the engines' own guides and
+recipes; a card marked *experimental* goes beyond them (the engine has no recipe for that model on that
+kind of GPU, or the file isn't the one its guide links) or has failed on such hardware before. Most
+memory figures are estimates, the timings are other people's runs or estimates (the Strix Halo's video
+cards have none yet), and each card's notes say which. **Storage** counts these downloads as the tabs',
+and removing a model keeps an image or file another one still uses.
+
+The catalog's `"images"` and `"videos"` sections hold the cards: `kind` `docker` (with `image` and
+`docker_run`, whose `{{PORT}}`, `{{SERVED_ID}}` and `{{API_KEY}}` are filled in at start) or `sdcpp`
+(with `files` and `args`, where `{{FILE:n}}` is the local path of `files[n]`), `mode` (`beside`,
+`instead` or `either`), `need_gib`, `peak_gib`, `gpu_gib`, `license` (`commercial`, `gated`, `ack`,
+`notice`), `perf`, `defaults`, `sizes`, `tested` and `experimental`.
+
 ### Voice: what Vision Server speaks and hears with
 
 Vision Server (Sparkia's assistant, behind the Vision apps and Vision for Android) talks with two speech
 models: one turns its replies into speech, one turns what you say into text. Out of the box both run on the
 CPU inside Vision Server — **Kokoro v1.0** (53 voices, 9 languages) and **NVIDIA Parakeet TDT 0.6B v2**
-(English). The **Voice** tab adds NVIDIA's bigger ones and switches between them:
+(English). The **Voice** tab adds bigger and more multilingual ones and switches between them:
 
 | Role | Model | Where it runs | Memory | Install |
 |---|---|---|---|---|
 | Speaks | Kokoro v1.0 | inside Vision Server, CPU | small | built in |
 | Speaks | **NVIDIA Magpie TTS Multilingual** (DGX Spark) — more natural, 12 languages, voices with emotions | NVIDIA's speech NIM, GPU, `swapper-voice-magpie` on 127.0.0.1:8897 | ~18 GiB while on | ~30 GB, 20–45 min, needs an NGC API key |
+| Speaks | **NVIDIA Magpie TTS Zeroshot** (DGX Spark) — a woman's and a man's voice, English only here; NVIDIA approves access on request | the same NIM image, `swapper-voice-magpie-zeroshot` on 127.0.0.1:8896 | ~18 GiB while on | ~30 GB (only its model if Magpie Multilingual is installed), 20–45 min, needs an NGC API key |
 | Hears | NVIDIA Parakeet TDT 0.6B v2 (English) | inside Vision Server, CPU | small | built in |
-| Hears | **NVIDIA Parakeet TDT 0.6B v3** — 25 European languages, found by itself | inside Vision Server, CPU (sherpa-onnx int8, from the Hugging Face cache) | small | ~1 GB, a minute |
+| Hears | **NVIDIA Parakeet TDT 0.6B v3** — 25 European languages, found by itself | inside Vision Server, CPU (sherpa-onnx int8) | small | ~1 GB, a minute |
+| Hears | **Parakeet TDT 0.6B Ultra** (Moondream) — the same 25 languages, better than v3 at German, French and Spanish | inside Vision Server, CPU (sherpa-onnx int8) | small | ~1 GB, a minute or two |
 
 - **Magpie** needs a free NGC API key (org.ngc.nvidia.com/setup/api-keys, with *NGC Catalog* access) on the
   Settings tab. The install signs in to nvcr.io with a throwaway docker config, pulls the container, starts it
@@ -430,8 +647,30 @@ CPU inside Vision Server — **Kokoro v1.0** (53 voices, 9 languages) and **NVID
   otherwise it stays paused (*Start it* on its card tries again) and Vision speaks with Kokoro meanwhile.
   After a reboot the Swapper starts it again once the model is up (docker doesn't revive it by itself, so the
   two never load at once). Choosing Kokoro stops it, so its memory goes back to the model. NVIDIA watermarks every clip it makes (Perth).
-- **Parakeet v3** is downloaded into the box user's Hugging Face cache (pinned commit), and Vision Server loads
-  it from there, between conversations, when it's chosen.
+- **Magpie TTS Zeroshot** runs from the same container image as Multilingual, with its own container, port
+  (8896), profile (`name=magpie-tts-zeroshot,batch_size=8`) and model cache (`~/.cache/nim/magpie-tts-zeroshot`),
+  so with one of them installed the other downloads only its model. NVIDIA grants access to the Zeroshot model
+  on request: *Apply for access* on its NGC page, with the account behind your NGC API key. Until that's
+  approved its first start fails (the container can't download the model) and Vision keeps speaking with
+  Kokoro. It holds about 18 GiB (NVIDIA's figures for this profile: 4.0 GB host + 13.1 GB GPU) and pauses
+  around model switches as Multilingual does. Its voices are `Magpie-ZeroShot-Multilingual.Female` and `.Male`;
+  Vision Server works out a voice's language from names like `Magpie-Multilingual.EN-US.Aria`, so it's English
+  only for now. The model can also copy a voice from a short clip, but Vision Server doesn't send one.
+- **One NVIDIA voice runs at a time.** Choosing one while the other runs stops the running one first (two
+  loading at once could run the box out of memory), counts the memory it gives back, and starts it again if
+  the new one won't start. Removing one keeps the container image while the other is installed or running; the
+  last one removed takes it.
+- **Parakeet v3** and **Parakeet Ultra** are downloaded at a pinned commit: on Linux into the box user's Hugging
+  Face cache, on the Windows edition as four plain files in `%LOCALAPPDATA%\Spark Swapper\runtime\models\<owner>\<name>`
+  (the cache links its files, and Windows allows links only with Developer Mode on). Vision Server loads the
+  chosen one from there, between conversations.
+- **Parakeet Ultra** is Moondream's further training of v3 (CC-BY-4.0), in sherpa-onnx's int8 export. On FLEURS
+  it has lower word error rates than v3 in German (5.20 % against 6.84 %), French (7.48 % against 8.69 %) and
+  Spanish (3.81 % against 4.55 %). For English, v2 is still the better ear: 6.48 %, against 8.51 % for Ultra and
+  11.16 % for v3. This export predates sherpa-onnx's int8 fix
+  ([k2-fsa/sherpa-onnx#4179](https://github.com/k2-fsa/sherpa-onnx/pull/4179)), worth about 2 points of English
+  word error rate in that fix's own test; no fixed int8 package is published yet.
+- Neither Zeroshot nor Ultra has run yet: Zeroshot not on a Spark, Ultra not in Vision Server.
 - Vision Server follows the choice once it's connected to this Spark Swapper (Vision Server's Models page, with
   a connection code). Whatever isn't ready — not installed, starting, paused — it replaces with its built-in
   model, so a conversation never goes silent. Vision for Android needs nothing: it plays the 24 kHz audio and
@@ -452,12 +691,16 @@ CPU inside Vision Server — **Kokoro v1.0** (53 voices, 9 languages) and **NVID
 
 `kind` is `builtin` (use your own), `riva-tts` (NVIDIA's speech NIM HTTP API at `url`) or `sherpa-transducer`
 (the encoder/decoder/joiner/tokens files in `folder`); `state` is `ready`, `starting`, `paused`, `stopped` or
-`not_installed`. Anything but a `ready` NVIDIA model means "use your own".
+`not_installed`. A `riva-tts` or `sherpa-transducer` model that isn't `ready` means "use your own" too. On the
+Windows edition `folder` is the plain folder, such as
+`C:\Users\<you>\AppData\Local\Spark Swapper\runtime\models\csukuangfj\sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8`.
 
 The models are the catalog's `"voices"` section: each entry has a `role` (`speak` or `hear`), a `kind`
 (`builtin`, `nim` with its `image`, `profile`, `container`, `port`, `cache` and `need_gib`, or `hf-transducer`
-with its `repo_id`, pinned `revision` and `include` files), `platforms`, and the card's `title`, `engine`,
-`tagline`, `languages`, `notes` and `install` (`size_gb`, `time`, `requires`).
+with its `repo_id`, pinned `revision` and `include` files: the Hugging Face cache on Linux, plain files in the
+download folder on Windows), `platforms`, and the card's `title`, `engine`, `tagline`, `languages`, `notes` and
+`install` (`size_gb`, `time`, `requires`). NIMs are Linux-only (DGX Spark), and two that name the same `image`
+share it.
 
 ---
 
@@ -497,8 +740,10 @@ and the GPU memory limit), then install a model on the Models tab.
 
 The same app for a **Strix Halo PC that runs Windows 11** (Ryzen AI Max+ 395, 128 GB), packaged as
 an MSI. It shows the models this hardware can run — the Strix Halo's llama.cpp cards (Qwen4
-35B-A3B with its quantizations, windows and MTP drafts, Qwen3.8 27B, Qwen3.8 Flash Next) and GGUFs
-added from Hugging Face — installs and runs them, and keeps itself up to date.
+35B-A3B with its quantizations, windows and MTP drafts, Ripple 65B Preview, Qwen3.8 27B, Qwen3.8
+Flash Next) and GGUFs added from Hugging Face, the Images and Video tabs' stable-diffusion.cpp
+models, and the Parakeet v3 and Ultra recognizers on the Voice tab — installs and runs them, and
+keeps itself up to date.
 
 **Install**
 
@@ -515,6 +760,9 @@ added from Hugging Face — installs and runs them, and keeps itself up to date.
    the GPU may use. Raise it in *AMD Software* ▸ *Performance* ▸ *Tuning* ▸ **Variable Graphics
    Memory** and restart Windows. **64 GB** holds every Qwen4 quantization and window but
    UD-Q8_K_XL at 1M; **96 GB** holds all of them and Qwen3.8 Flash Next, and leaves Windows 32 GB.
+   Ripple 65B needs 52 GiB with AD-Q4_K_M at 128K and up to 77 GiB with AD-Q6_K at 256K, so give it
+   96 GB. For the Images and Video tabs, **stable-diffusion.cpp** installs `sd-server.exe` (the
+   release's Vulkan build for Windows, checked against its SHA-256).
 4. **Models:** on **Qwen4 35B-A3B**, open **Options…**, pick the quantization, window and MTP
    drafts, press **Install**, then **Switch to this**.
 
@@ -525,32 +773,46 @@ added from Hugging Face — installs and runs them, and keeps itself up to date.
 | UD-Q6_K | 52 GB | 38 GiB | 38–54 tok/s |
 | UD-Q8_K_XL | 63 GB | 49 GiB | 30–42 tok/s: as close to the original as a GGUF gets |
 
-The speeds are estimates from the memory bandwidth, not measurements; Spark Swapper measures
-the real one after the first load. Start with UD-Q5_K_M, MTP drafts on and 128K or 256K.
+The speeds are estimates from the memory bandwidth, not measurements: the Windows edition hasn't
+run Qwen4 on a Strix Halo yet. Spark Swapper measures the real one after the first load. Start with
+UD-Q5_K_M, MTP drafts on and 128K or 256K.
 
 **How it differs from Linux**
 
 - Everything stays on this PC: the page is plain HTTP on 127.0.0.1:8999 (no certificate needed),
   and the model is an OpenAI-compatible API at **http://127.0.0.1:8888/v1** with its own key
   (`sk-local-…`, on the Connect tab, where the snippets are written for PowerShell). No nginx,
-  no OpenClaw, no Docker cards (vLLM, SGLang, NIM voices); the built-in voices only.
+  no OpenClaw, no Docker cards (vLLM, SGLang, vLLM-Omni, NVIDIA's speech NIMs). The Voice tab has
+  the built-in voices and the Parakeet v3 and Ultra recognizers.
 - `llama-server.exe` runs in the background, not as a service. The dashboard's **Stop it** stops
   the model; **Settings ▸ Quit Spark Swapper** closes the page and leaves the model serving.
   Spark Swapper starts at sign-in (turn that off in Task Manager ▸ *Startup apps*); the Start
   menu's *Spark Swapper* starts it and opens the page.
+- **Pictures and video:** `sd-server.exe` runs in the background the same way, on 127.0.0.1:8898
+  (pictures) and 127.0.0.1:8899 (videos), with the chat model's key. Its models sit in GPU memory
+  beside the chat model's, so a card starts beside the chat model only when the GPU memory left
+  covers it; otherwise **Run instead of the chat model** stops the chat model first. None of the
+  picture or video models has run on Windows yet.
+- **Recognizers:** Parakeet v3 and Ultra download as four plain files into
+  `runtime\models\<owner>\<name>` under `%LOCALAPPDATA%\Spark Swapper`, not into a Hugging Face
+  cache (its links need Developer Mode on Windows), and Vision Server is given that folder.
 - **Updates:** the same weekly check. The Windows edition downloads the release's MSI, checks it
   against `SHA256SUMS` (and a signature, as on Linux, once the copy ships `release-signers`)
   and installs it quietly; the page is back in a few seconds and models keep serving.
 - **Where things are:** the program in `%LOCALAPPDATA%\Programs\Spark Swapper`; settings,
-  logins, llama.cpp builds and models in `%LOCALAPPDATA%\Spark Swapper` (point the user
-  environment variable `SWAPPER_HOME` elsewhere, e.g. a bigger drive, and restart Spark Swapper to
-  move it). Logs: `state\logs\spark-swapper.log` and `state\logs\<model>.log` there.
+  logins, llama.cpp and sd-server builds, models and recognizers in `%LOCALAPPDATA%\Spark Swapper`
+  (point the user environment variable `SWAPPER_HOME` elsewhere, e.g. a bigger drive, and restart
+  Spark Swapper to move it). Logs: `state\logs\spark-swapper.log`,
+  `state\logs\swapper-llama-<model>.log` and `state\logs\swapper-media-images.log` (or `-videos`)
+  there.
 - **Uninstall:** *Settings* ▸ *Apps* ▸ *Installed apps* ▸ *Spark Swapper* ▸ *Uninstall*. It stops
-  the models it started and removes the program; delete `%LOCALAPPDATA%\Spark Swapper` to remove
-  the models and settings too.
-- It also runs on other Windows PCs with an AMD Radeon GPU (it was tested on a Radeon RX 6800 XT);
-  on one that isn't a Strix Halo it says so and still shows the models, though the big ones won't
-  fit.
+  the models and picture and video servers it started and removes the program; delete
+  `%LOCALAPPDATA%\Spark Swapper` to remove the models and settings too. *Installed apps* shows the
+  version as 26.12.800 for 2026.12.8 (see [Publishing a release](#updates)).
+- It also runs on other Windows PCs with an AMD Radeon GPU (it was tested on a Radeon RX 6800 XT).
+  On one that isn't a Strix Halo it's named after its graphics card (*AMD Radeon RX 6800 XT*, or
+  *Windows PC* without an AMD one) and still shows the Strix Halo's models, though the big ones won't
+  fit, and its bandwidth and speed figures stay a Strix Halo's.
 
 **Building the MSI** (PowerShell, from the repository; needs the .NET SDK 6 or newer):
 
@@ -636,7 +898,7 @@ The code is `SSC1:` + base64url (no padding) of JSON:
 
 ```json
 {"v": 1, "name": "DGX Spark (spark-3f2a)", "hostname": "spark-3f2a", "platform": "nvidia-gb10",
- "version": "2.0.0", "swapper_url": "https://192.168.1.42:8999",
+ "version": "2026.12.8", "swapper_url": "https://192.168.1.42:8999",
  "api_base": "https://192.168.1.42:11443/v1", "api_key": "…", "model": "Qwen3.8-27B",
  "context": 262144, "fingerprint": "3A:9F:…", "token": "sst_…", "user": "pat"}
 ```
@@ -655,9 +917,16 @@ and `GET /api/activity`. Each model in `/api/status` lists its `contexts`, `swit
 ([Voice](#voice-what-vision-server-speaks-and-hears-with)); `GET /api/voice` has the Voice tab's cards,
 `POST /api/voice {"role": "speak"|"hear", "key": …}` chooses one and `POST /api/voice/install {"key": …}`
 installs one.
+`GET /api/media` has the Images and Video tabs' cards, and `POST /api/media/start`, `/stop`, `/instead` and
+`/generate` work as on the page ([Images and Video](#images-and-video-picture-and-video-models)); the status's
+`media` block says which picture and video servers run. `/api/status` also has `bandwidth`, `memory_use` and
+each model's `memory` and `speed` ([Memory and speed](#memory-and-speed)). `GET /api/session` has `version`
+(exactly `swapper/VERSION`) and `released`, the day it came out (`"2026-12-08"`, or null for a version that
+isn't a date).
 Everything about storage (`/api/storage`), deleting models, adding one from Hugging Face, removing a voice
-model (`POST /api/voice/remove`) and the Hugging Face and NGC keys needs a signed-in browser session — app
-tokens are refused, and the changes are admin-only.
+model (`POST /api/voice/remove`), installing or removing a picture or video model (`POST /api/media/install`,
+`/api/media/remove`) and the Hugging Face and NGC keys needs a signed-in browser session — app tokens are
+refused, and the changes are admin-only.
 
 **Anything OpenAI-compatible:** base URL `https://<box>:11443/v1`, the API key, and the
 model ID — the Connect tab has copy-paste setups for common tools.
@@ -744,14 +1013,19 @@ check its fingerprint against the one the Connect tab shows
   install gets its own random key. Models whose servers have no key of their own
   (TensorFold 27B, Nemotron) won't start while `:11443` is served by a front that doesn't
   check the current key — run *Provisioning ▸ HTTPS front* first.
-- llama.cpp servers (Strix Halo) run as a throwaway unprivileged user (`DynamicUser`)
+- llama.cpp servers and `sd-server` (Strix Halo) run as a throwaway unprivileged user (`DynamicUser`)
   with a read-only system; the weights and builds live in `/var/lib/spark-swapper-runtime`.
+- The picture and video servers listen on 127.0.0.1 only and check the API key. Their containers are
+  published on loopback only (a `docker_run` that publishes anything else, or uses the host's network, is
+  refused) with `--restart no`; finished videos reach the page from its own origin. Installing and removing
+  them is admin-only and refused to app connections, and an accepted license is kept with who accepted it
+  and when.
 - Recipe scripts run as the box's user (via `setpriv`), with secrets passed in the
   environment rather than on the command line.
 - `sudo spark-swapper-front` sets up the HTTPS front from a shell (Vision's Spark guide uses it);
   an update replaces a front written by the Windows app's own Spark guide with one that
   checks the key.
-- Downloads (weights, llama.cpp, updates) are verified against published SHA-256s
+- Downloads (weights, llama.cpp, sd-server, updates) are verified against published SHA-256s
   before use; archives are unpacked with path checks. Hugging Face file names that would
   leave their folder are refused, and the Hugging Face token is not carried to the CDN
   that serves the files.
@@ -771,34 +1045,41 @@ check its fingerprint against the one the Connect tab shows
 
 ## Configuration & layout
 
-- `swapper/catalog.json` — the models: platforms, install steps, start/stop, speeds.
+- `swapper/catalog.json` — the models, voices and picture and video models: platforms, install
+  steps, start/stop, speeds, memory and speed figures.
 - `swapper/models.json` — the site template (ports, API key, OpenClaw paths, per-box
   overrides). Rendered once to `/etc/spark-swapper/models.json`.
-- `swapper/VERSION` — this release's version.
+- `swapper/VERSION` — this release's version: the day it shipped, `YYYY.M.D` (`2026.12.8`), with
+  `.N` for another release that day ([Publishing a release](#updates)).
 - `swapper/app.py` — the HTTPS server, auth, app tokens and routing.
 - `swapper/engine.py` — the swap engine (stop/start/verify/measure models, repoint
   OpenClaw, boot reconcile).
 - `swapper/installer.py` — provisioning: presence detection, infrastructure installs,
   model installs (and the delete jobs).
 - `swapper/storage.py` — disk usage, what each model takes, safe deletion.
-- `swapper/voice.py` — the Voice tab: the speech models Vision Server uses, the NVIDIA NIM container,
-  pausing it around model switches, and the `voice` block of `/api/status`.
+- `swapper/voice.py` — the Voice tab: the speech models Vision Server uses, the NVIDIA NIM containers,
+  pausing them around model switches, and the `voice` block of `/api/status`.
+- `swapper/media.py` — the Images and Video tabs: the picture and video servers (vLLM-Omni containers,
+  `sd-server`), running them beside or instead of the chat model, and the `media` block of `/api/status`.
+- `swapper/memplan.py` — what a model holds in memory and the speed the memory bandwidth allows
+  (estimates for the page).
 - `swapper/hfmodels.py` — Add from Hugging Face: inspect a repo, build a model entry from a profile.
 - `swapper/updater.py` — the weekly update check and self-install.
-- `swapper/hardware.py`, `config.py`, `fetch.py`, `tokens.py` — platform detection,
-  config merging, verified downloads, app tokens.
+- `swapper/hardware.py`, `config.py`, `fetch.py`, `tokens.py` — platform detection (with the
+  machine's name and memory bandwidth), config merging, verified downloads, app tokens.
 - `swapper/web/` — the static frontend (index.html, app.js, app.css).
 - `deploy/install.sh`, `deploy/update.sh`, `deploy/spark-swapper.service` — host
   install, self-update with rollback, systemd unit.
 - `install-swapper.sh` — the one-click bootstrap (installs git, clones, runs install).
 - `pull-docker.sh` — pull the container from GitHub Artifacts and run it.
 - `swapper/winplat.py`, `procs.py` — the Windows edition: its folders, the GPU and driver from the
-  registry, and the background `llama-server.exe` processes (`processes.json`).
+  registry, and the background `llama-server.exe` and `sd-server.exe` processes (`processes.json`).
 - `packaging/windows/` — the Windows edition's MSI: `SparkSwapper.wxs` (WiX 5), `build-msi.ps1`,
   `smoke-test.ps1`, `make-icon.py`.
 - `tests/` — unit tests: `python3 -m unittest discover -s tests`.
 - `.github/workflows/` — `test.yml` (tests, and the MSI built and smoke-tested on Windows),
-  `release.yml` (releases on a VERSION bump), `docker.yml` (container artifact).
+  `release.yml` (releases on a VERSION bump: checks the date version, builds and smoke-tests both
+  packages, publishes), `docker.yml` (container artifact).
 
 Local UI preview with sample data (no root needed):
 
@@ -808,14 +1089,21 @@ SWAPPER_DEMO=1 SWAPPER_DEMO_HTTP=1 SWAPPER_BIND=127.0.0.1 SWAPPER_PORT=18999 \
 # http://127.0.0.1:18999 — sign in as admin / admin. SWAPPER_DEMO_PLATFORM=amd-strix-halo for the Strix Halo view.
 ```
 
+The Windows edition's demo shows the Strix Halo's catalog unless `SWAPPER_DEMO_PLATFORM` says otherwise. In
+the demo a picture model runs and makes placeholder pictures; videos aren't made.
+
 ## Logs
 
 - Host: `journalctl -u spark-swapper -f`
 - llama.cpp models (Strix Halo): `journalctl -u swapper-llama-<model> -f`
 - Updates: `/var/lib/spark-swapper/update.log`
-- What changed (switches, context changes, pictures on/off): `/var/lib/spark-swapper/activity.log`
-- Pictures: `journalctl --user -u qwen-image -f` (as the box user)
-- Magpie TTS (the Voice tab's NVIDIA voice): `docker logs -f swapper-voice-magpie`
+- What changed (switches, context changes, pictures on/off, the Images and Video tabs):
+  `/var/lib/spark-swapper/activity.log`
+- Pictures (the Pictures switch's Qwen-Image): `journalctl --user -u qwen-image -f` (as the box user)
+- The Images and Video tabs' servers: `docker logs -f swapper-media-images` (or `swapper-media-videos`) on the
+  DGX Spark, `journalctl -u swapper-media-images -f` (or `-videos`) on a Strix Halo
+- Magpie TTS (the Voice tab's NVIDIA voices): `docker logs -f swapper-voice-magpie` and
+  `docker logs -f swapper-voice-magpie-zeroshot`
 - Docker: `docker logs -f spark-swapper`
 - Each recipe launch log is kept under the state dir (`/var/lib/spark-swapper/` or
   the `/state` volume).

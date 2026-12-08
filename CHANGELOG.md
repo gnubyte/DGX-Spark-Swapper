@@ -1,5 +1,150 @@
 # Changelog
 
+## 2026.12.8
+
+- **Images and Video: two new tabs that make pictures and videos with models on the box, beside the chat model or
+  instead of it.** Each tab runs one model at a time as a server of its own, on 127.0.0.1 only: pictures on port 8898,
+  videos on 8899, never on the chat model's port or behind the HTTPS front. They check the chat model's API key.
+  - **Engines:** on the DGX Spark, vLLM-Omni v0.34.0 in a container (`swapper-media-images`, `swapper-media-videos`),
+    with the weights in the Hugging Face cache; its 14.5 GB image is shared by every card. On the Strix Halo, Linux
+    and the Windows edition, stable-diffusion.cpp's `sd-server` (release `master-1204-682da3a`, Vulkan), which the
+    Provisioning tab installs and checks against its SHA-256. It runs as a sandboxed systemd unit on Linux, as
+    llama.cpp does, and as a background process on Windows. Its Linux build is made on Ubuntu 26.04 and needs a C
+    library that new; the install says so when that's what stops it.
+  - **Pictures:** Z-Image Turbo (Apache-2.0, the fast one), Qwen-Image 2.1 Turbo (Qwen's newest: makes and edits
+    images, but its license allows research and evaluation only) and FLUX.2 [klein] 4B (Apache-2.0) on both boxes;
+    FLUX.3 Image Klein (free under US$5M revenue) on the Strix Halo; Qwen-Image-2512 (Apache-2.0) on the Spark.
+  - **Video:** Wan 2.2 TI2V-5B (Apache-2.0, the safe choice), LTX-2.5 with its soundtrack (free under US$10M revenue)
+    and MiniMax H3 with stereo audio on both boxes; HyperFlow H3 Flash 14B (H3 in 6 steps) and HunyuanVideo 1.5 on the
+    Strix Halo. On the Spark, H3 is the full model in FP8: it needs about 110 GiB, so it only runs instead of the chat
+    model, and a clip took about 36 minutes in vLLM-Omni's own Spark recipe (on older versions). The Strix Halo gets
+    its 4-bit GGUF.
+  - **Beside or instead:** a model starts beside the chat model when the memory it needs is free with 4 GiB to spare,
+    and on a Strix Halo when the GPU memory left covers it. A model switch pauses it and starts it again afterwards if
+    it still fits; a picture or video problem never fails or holds up a switch. **Run instead of the chat model** stops
+    the chat model, the NVIDIA voice and the other tab's server first, as a job with steps, a log and **Cancel**, and a
+    failed or cancelled start brings the chat model back. Switching back is an ordinary switch. After a reboot, a model
+    that ran beside starts again if there's room; one that ran instead doesn't, and the chat model comes back.
+  - **Licenses:** MiniMax H3, HyperFlow H3 Flash, HunyuanVideo 1.5 and FLUX.3 ask an admin to accept their license at
+    install, and Spark Swapper keeps who did and when. H3 and HyperFlow aren't licensed in the USA, the EU, the UK or
+    South Korea without a separate license from MiniMax, HunyuanVideo not in the EU, the UK or South Korea. LTX-2.5's
+    files are gated on Hugging Face: accept its terms there and save a token in Settings first.
+  - **Try it:** the running model's card takes a prompt and shows the picture with the time it took, or makes the clip
+    as a job and plays it. Installing and removing are for admins on the page; app connections can start, stop, run
+    instead and generate.
+  - **For Vision Server:** `/api/status` has a `media` block (`image` and `video`, shaped like `voice`) with each
+    server's address, model and readiness. Vision Server doesn't read it yet: its picture tool still uses the Pictures
+    switch (Qwen-Image through ComfyUI), which hasn't changed. The Storage tab counts these downloads as the tabs', and
+    removing a model keeps an image or file another one still uses.
+  - **None of these models has run on a DGX Spark or a Strix Halo yet.** Every card is marked untested. Files and
+    flags follow the engines' own guides and recipes, most memory figures are estimates, and the timings are other
+    people's runs or estimates; the Strix Halo's video cards have none yet.
+- **Ripple 65B Preview on the DGX Spark and the Strix Halo** (*experimental*): Ricursive Intelligence's dense 65B model
+  for coding and agents (Apache-2.0, released 4 November 2026), text only, with tool calls, in AtomicChat's imatrix
+  GGUFs at a pinned commit.
+  - **On the Spark** it runs on the llama.cpp b12973 CUDA image the Qwen4 card builds. **Options…** picks AD-Q4_K_M
+    (the default), AD-Q6_K or Q8_0 and a window of 32K, 128K (the default) or 256K, one chat at a time. A start needs
+    58, 74 or 84 GiB free at 128K; 32K takes 6 GiB off and 256K adds 9.
+  - **On the Strix Halo**, Linux and the Windows edition, it needs Unsloth's llama.cpp b12966 or newer, as Qwen4 does,
+    and offers AD-Q4_K_M, AD-Q5_K_M or AD-Q6_K with the same windows. It all sits in GPU memory: 52, 59 or 68 GiB at
+    128K.
+  - **DFlash2 drafts**, off by default and experimental: Beinsezii's DFlash2 drafter proposes up to 16 tokens a step
+    on the Spark and 8 on the Strix Halo, and llama.cpp checks them, so the answers stay the same. The memory figures
+    above count its 4 GiB either way.
+  - **What speed to expect:** slow, because a dense model reads all of its weights for every token. About 5 tok/s at
+    4-bit and 3 at 8-bit, less as a chat fills the window, and the Strix Halo reads prompts at about 140 tok/s, so a
+    full 128K prompt takes about 16 minutes before the first word. These are estimates from other people's runs on
+    other builds. Drafts reached 16.9 tok/s on a Spark and 9.6 on a Strix Halo, but in greedy runs; at Ricursive's
+    recommended temperature 1.0, which the cards use, they help much less.
+  - Both cards pass `--jinja` and Ricursive's sampling (temperature 1.0, top-p 0.95, no top-k). Ripple decides for
+    itself whether to think, and llama.cpp's `--reasoning off` doesn't stop it, so the cards don't pass it.
+    Ricursive's own Spark launcher (SGLang `spark.py`: NVFP4 and DFlash2, about 19.5 tok/s, up to 131K) is faster,
+    but it runs outside Docker and isn't packaged here.
+  - Not yet run on either box with Spark Swapper.
+- **What a model holds, and how fast it can go.** Every chat card now carries figures for its weights, KV cache per
+  token, per-chat state, vision projector and drafter, and for how many bytes a token reads.
+  - **On the Models tab:** a strip on each card shows what the model needs against the box's memory, part by part,
+    with the numbers in Details, and **Options…** shows what each window or build adds. The footer's memory meter is
+    stacked: the chat model, the voice, pictures, the Images and Video servers, everything else, and what's free.
+  - **Speed, in Details:** the box's memory bandwidth (DGX Spark 273 GB/s peak, about 220 in practice; Strix Halo 256
+    and about 210), the fastest the model can decode with it, how that falls as a chat fills the window, what drafts
+    add, and what Spark Swapper measured. The Windows edition counts 195 GB/s, because Windows decodes about 7–9%
+    slower on the same box; on a PC that isn't a Strix Halo the figures are still a Strix Halo's, and it says so.
+    `"bandwidth_gbs"` in the site config sets your box's peak.
+  - It's all estimates, worked out from file sizes, model configs and the bandwidth, and labelled so; the measured
+    speed is the one to trust. On Windows the meter is rough: memory set aside for the GPU (Variable Graphics Memory)
+    counts as available.
+  - Measured speeds are kept per build now, so a figure measured with one quantization isn't shown for another.
+    Figures measured before this update still show.
+- **Two new voices on the Voice tab, and downloaded recognizers on Windows.**
+  - **NVIDIA Magpie TTS Zeroshot** (DGX Spark): NVIDIA's zero-shot Magpie model with its two built-in voices, a
+    woman's and a man's. It runs from Magpie Multilingual's container image (`swapper-voice-magpie-zeroshot` on
+    127.0.0.1:8896, with its own model cache), so with one installed the other downloads only its model, and it holds
+    about 18 GiB. NVIDIA grants access to the model on request (*Apply for access* on its NGC page); until then its
+    first start fails and Vision keeps speaking with Kokoro. English only for now: Vision Server tells a voice's
+    language from its name, and these names carry none.
+  - **Parakeet TDT 0.6B Ultra** (both platforms): Moondream's further training of Parakeet v3, in sherpa-onnx's int8
+    export. It hears the same 25 languages and does better than v3 at German, French and Spanish on FLEURS. For
+    English, v2 stays the better ear (6.48% word error rate against 8.51%), and this export predates sherpa-onnx's
+    int8 fix (k2-fsa/sherpa-onnx#4179), which was worth about 2 points.
+  - **One NVIDIA voice at a time:** choosing Zeroshot while Magpie Multilingual runs, or the other way round, stops the
+    running one first (two loading at once could run the box out of memory), counts the memory it gives back, and
+    starts it again if the new one won't start. Removing one of the two keeps the container image while the other
+    still uses it.
+  - **The Windows edition offers Parakeet v3 and Ultra.** Their four files are downloaded at the pinned commit as plain
+    files into `%LOCALAPPDATA%\Spark Swapper\runtime\models\<owner>\<name>`, because the Hugging Face cache links its
+    files and Windows refuses links without Developer Mode, and Vision Server is given that folder. Linux keeps the
+    Hugging Face cache, and NVIDIA's speech NIMs stay Linux-only.
+  - Neither new voice has run yet: not Zeroshot on a Spark, not Ultra in Vision Server.
+- **A fresh look, "Evergreen".** New colours throughout, with every text colour readable to WCAG AA in light and dark
+  mode, and the brand mark recoloured to match, the Windows edition's icon included. The header fits all nine tabs
+  (Models, Images, Video, Voice, Storage, Connect, Provisioning, Users, Settings) on a 1280-pixel screen and still
+  works on a phone. The Connect tab's Vision guide no longer stops with "v is not defined", and a few small page
+  defects are fixed.
+- **A light Christmas touch from 1 December to 6 January:** a little snow behind the cards, a sprig of holly on the
+  logo and a thin ribbon. **Snow** turns it off and is remembered per browser. The snow is also off when the system
+  asks for reduced motion, in forced-colours mode and in print, and the festive colours never stand for a status.
+- **The page says which version it runs and when it came out:** "Version 2026.12.8 · Released 8 December 2026" in the
+  footer, on the Settings tab and on the sign-in screen.
+- **Releases are named by the day they ship.** This one is 2026.12.8; a second release the same day would be
+  2026.12.8.1. Copies on 2.8.0 or older see it as newer and update as usual.
+  - Windows Installer versions stop at 255.255.65535, so the MSI's own version is 26.12.800, which is what *Installed
+    apps* shows; the file name keeps 2026.12.8. It replaces the 2.8.0 MSI like any update.
+  - The release workflow checks that the version is a real date and newer than the latest release, smoke-tests the
+    MSI fresh and as an update over the latest release's, and marks the release as the latest.
+- **Windows edition fixes from its first run on a PC:**
+  - A switch no longer has an OpenClaw step that only said OpenClaw isn't installed: there's no OpenClaw on Windows.
+  - A PC that isn't a Strix Halo is named after its AMD graphics card ("AMD Radeon RX 6800 XT"), or "Windows PC"
+    without one, on the page, in the connection code and in the log. The platform stays `amd-strix-halo`, which picks
+    the catalog.
+  - The check after a switch asks llama-server itself (http://127.0.0.1:8888/v1) instead of an nginx front that
+    isn't there, so switches no longer end with a warning.
+  - The page's files go out with fixed types instead of ones the Windows registry can change: a wrong type for the
+    page's script, together with `nosniff`, left the page blank.
+- **llama.cpp's real window.** The page, the Connect tab and connection codes now show the window llama-server
+  serves (its `n_ctx`, never the model's training length) instead of the card's setting, on every box. Choosing a
+  window restarts a llama.cpp model that still serves another (on Windows llama-server outlives an update), and a
+  restart checks the window it came back with. vLLM, SGLang and TabbyAPI are read as before.
+- **Qwen3.8 Flash Next installs on the Strix Halo again.** Unsloth re-sharded its GGUF repo on 4 November, so the
+  card's files were gone from `main` and a fresh install stopped with "has no file … any more". The card now pins
+  commit `766911a6`, which still has them; boxes that have the files keep them.
+- **Drafts only where llama.cpp has them.** On the Strix Halo, Linux and Windows, a card's drafts are passed only
+  when `llama-server --help` lists the kind the card uses (`draft-dflash2` for Ripple, `draft-mtp` for the others);
+  otherwise the model runs without them and the log names what's missing. Updating llama.cpp asks again.
+- **The demo** (`SWAPPER_DEMO=1`) of the Windows edition shows the Strix Halo's catalog, the only one that edition
+  runs, instead of an empty Spark list; `SWAPPER_DEMO_PLATFORM` still picks either. Both Ripple cards show as not
+  downloaded, and a picture model runs and makes placeholder pictures.
+- **For apps:** `/api/status` adds `media`, `bandwidth` and `memory_use`, and each model `memory` and `speed`;
+  `/api/session` adds `released` (`"2026-12-08"`, or null for a version that isn't a date) and `platform_short`, and
+  `/api/updates` adds `released`. New routes: `GET /api/media`, `POST /api/media/start`, `/stop`, `/instead` and
+  `/generate`, `GET /api/media/jobs/<id>` and its `/content`, and, admin only, `POST /api/media/install` and `/remove`.
+  Nothing was removed or renamed.
+- **Not yet run on real hardware:** every picture and video model, on a Spark or a Strix Halo; Ripple 65B on either
+  box; Magpie TTS Zeroshot; Parakeet Ultra in Vision Server; and Qwen4 35B-A3B on the Windows edition (the edition
+  itself has so far run only on a Radeon RX 6800 XT, not on a Strix Halo). Speeds are estimates unless a card names a
+  measurement: all of Ripple's, Qwen4's on the Windows edition, most picture and video timings, and every ceiling and
+  curve in the new speed view.
+
 ## 2.8.0
 
 - **Spark Swapper for Windows: an MSI for AMD Strix Halo PCs.** `SparkSwapper-2.8.0-win-x64.msi` installs the
