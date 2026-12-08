@@ -1640,7 +1640,10 @@ class ApiTests(unittest.TestCase):
         code, s, _ = self.call("/api/session")
         self.assertEqual(code, 200)
         self.assertEqual(s["version"], (ROOT / "swapper" / "VERSION").read_text().strip())
-        self.assertEqual(s["platform"], "nvidia-gb10")
+        # the demo is a Spark, except in the Windows edition, which only ever runs the Strix Halo catalog
+        import winplat
+        self.assertEqual(s["platform"], "amd-strix-halo" if winplat.IS_WINDOWS else "nvidia-gb10")
+        self.assertEqual(s["released"], updater.release_date(s["version"]))
 
     def test_tokens_end_to_end(self):
         cookie = self.login()

@@ -315,7 +315,9 @@ class Engine:
         # llama.cpp cards run as systemd units on Linux; as detached processes on Windows (procs.py)
         self.procs = procs_mod.ProcessRunner(self.state_dir)
         if DEMO:
-            self.platform = os.environ.get("SWAPPER_DEMO_PLATFORM", hardware.NVIDIA_GB10)
+            # the Windows edition is always the Strix Halo catalog, so its demo is too unless another is asked for
+            self.platform = os.environ.get("SWAPPER_DEMO_PLATFORM") or (
+                hardware.AMD_STRIX_HALO if winplat.IS_WINDOWS else hardware.NVIDIA_GB10)
             self.platform_evidence = "demo"
             self.platform_label, self.platform_short = hardware.label(self.platform), hardware.short(self.platform)
         else:
@@ -1036,13 +1038,24 @@ class Engine:
         hit = re.match(r"b(\d+)", tag)
         return int(hit.group(1)) if hit else None
 
-    def mtp_supported(self, exe: Path) -> bool:
-        k = str(exe)
+    def mtp_supported(self, exe: Path, spec_type: str = "draft-mtp") -> bool:
+        """Whether this llama-server knows the draft type a card asks for (--spec-type): MTP heads by default, or
+        another, such as Ripple's DFlash2 drafter (draft-dflash2), which older builds don't have."""
+        k = str(exe) if spec_type == "draft-mtp" else str(exe) + "|" + spec_type
         if k not in self._mtp_cache:
             rc, out = sh([str(exe), "--help"], timeout=30,
                          env={**os.environ, "LD_LIBRARY_PATH": str(exe.parent)})
-            self._mtp_cache[k] = "draft-mtp" in out
+            self._mtp_cache[k] = spec_type in out
         return self._mtp_cache[k]
+
+    @staticmethod
+    def spec_type(m: dict) -> str:
+        """The draft type a card's drafts use: the value after --spec-type in its spec args, else draft-mtp."""
+        a = [str(x) for x in (m.get("spec_args") or [])]
+        for i, x in enumerate(a[:-1]):
+            if x == "--spec-type":
+                return a[i + 1]
+        return "draft-mtp"
 
     def _ready(self, m: dict, check: dict) -> tuple[bool, str]:
         if "file" in check:
@@ -1079,7 +1092,8 @@ class Engine:
         m = self.models[key]
         if DEMO:
             demo_missing = {"nemotron", "halo27b-q8", "haloflash", "flash", "bolt", "laguna", "ornith",
-                            "vllmfp4", "qwen4", "qwen4nvfp4", "qwen4vllm", "haloqwen4"} | self._demo_removed \
+                            "vllmfp4", "qwen4", "qwen4nvfp4", "qwen4vllm", "haloqwen4",
+                            "ripple", "haloripple"} | self._demo_removed \
                 | {k for k, x in self.models.items() if x.get("source") == "custom"}
             st = {"installed": key not in demo_missing, "detail": "" if key not in demo_missing else "not downloaded"}
         elif m["kind"] == "flash-vllm":
@@ -1709,7 +1723,7 @@ class Engine:
             # the vision projector: the card reads images
             argv += ["--mmproj", str(self.local_file(*self.split_ref(m["mmproj_file"])))]
         argv += llama_load_args(m.get("args") or [])
-        if m.get("spec_args") and self.mtp_supported(exe):
+        if m.get("spec_args") and self.mtp_supported(exe, self.spec_type(m)):
             if m.get("draft_file"):
                 argv += ["-md", str(self.local_file(*self.split_ref(m["draft_file"])))]
             argv += list(m["spec_args"])
@@ -1777,9 +1791,11 @@ class Engine:
         elif kind == "llamacpp":
             argv = self.llama_argv(key)
             exe = Path(argv[0])
-            if not self.mtp_supported(exe) and m.get("spec_args"):
-                job.say("This llama.cpp build has no MTP drafts (--spec-type draft-mtp), so the model runs "
-                        "without them — about half the speed. Update llama.cpp on the Provisioning tab.")
+            spec = self.spec_type(m)
+            if m.get("spec_args") and not self.mtp_supported(exe, spec):
+                name = {"draft-mtp": "MTP", "draft-dflash2": "DFlash2"}.get(spec, spec)
+                job.say(f"This llama.cpp build has no {name} drafts (--spec-type {spec}), so the model runs "
+                        "without them, more slowly. Update llama.cpp on the Provisioning tab.")
             unit = m["unit"]
             if self.llama_runner == "process":
                 shown = ["•••" if a == self.key else a for a in argv[1:]]

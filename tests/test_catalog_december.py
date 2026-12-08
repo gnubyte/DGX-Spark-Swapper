@@ -324,6 +324,17 @@ class RippleOnTheStrixHaloTests(Box):
         self.assertEqual(argv[0], str(old))
         self.assertFalse(DRAFT_FLAGS & set(argv))
         self.assertIn("--jinja", argv)
+        # one that has MTP drafts but not DFlash2 runs Ripple without drafts, and still gives Qwen4 its MTP head
+        mtp_only = self.llama(eng, "b12966-mtp-only")
+        help_mtp = "usage: llama-server [options]\n--spec-type TYPE  (none, draft, eagle3, draft-mtp)\n"
+        with self.answers_help({str(mtp_only): help_mtp}):
+            eng.models["haloripple"] = eng.preview("haloripple", 131072, {"dflash2": True})
+            argv = eng.llama_argv("haloripple")
+            self.assertEqual(eng.spec_type(eng.models["haloripple"]), "draft-dflash2")
+            self.assertFalse(DRAFT_FLAGS & set(argv))
+            if "haloqwen4" in eng.models:
+                qwen = eng.llama_argv("haloqwen4")
+                self.assertEqual(qwen[qwen.index("--spec-type") + 1], "draft-mtp")
 
     def test_each_quantization_window_and_drafts_choice_on_linux(self):
         self.runs_each_choice(self.make("amd-strix-halo"))

@@ -880,7 +880,7 @@ class Installer:
         if rc != 0:
             raise InstallFailed("llama-server won't start" + (" — install the AMD GPU drivers (Vulkan) first."
                                                               if "vulkan" in out.lower() else "."))
-        self.engine._mtp_cache.pop(str(exe), None)
+        self.engine._mtp_cache.clear()   # a new build: what its --help lists is asked again (MTP, DFlash2, ...)
         mtp = self.engine.mtp_supported(exe)
         job.say("MTP drafts: supported." if mtp else
                 "Warning: this build has no MTP drafts (--spec-type draft-mtp); models will run at about half speed.")
