@@ -44,6 +44,8 @@
       <div class="brand"><span class="mark small" aria-hidden="true"></span>Spark Swapper<span class="plat" id="plat"></span></div>
       <nav class="tabs" aria-label="Sections">
         <button class="tab" data-tab="models" id="tab-models">Models</button>
+        <button class="tab" data-tab="images" id="tab-images">Images</button>
+        <button class="tab" data-tab="video" id="tab-video">Video</button>
         <button class="tab" data-tab="voice" id="tab-voice">Voice</button>
         <button class="tab" data-tab="storage" id="tab-storage">Storage</button>
         <button class="tab" data-tab="connect" id="tab-connect">Connect</button>
@@ -62,6 +64,7 @@
       <!-- ── Models tab ── -->
       <div id="pane-models">
         <p class="note slim" id="upd-note" hidden></p>
+        <div class="media-banner" id="models-instead" hidden></div>
 
         <div class="now" id="now">
           <span class="pulse" id="now-dot"></span>
@@ -158,10 +161,11 @@
 
         <footer class="foot">
           <div class="meters">
-            <div class="meter" title="Unified memory in use">
+            <div class="meter mem-meter" title="Unified memory in use">
               <span>Memory</span>
-              <div class="bar"><i id="mem-bar"></i></div>
+              <div class="bar mem-stack" id="mem-stack"><i id="mem-bar"></i></div>
               <span id="mem-text" class="muted"></span>
+              <span class="mem-legend" id="mem-legend" aria-hidden="true" hidden></span>
             </div>
             <a class="meter" id="disk-meter" href="#storage" data-goto="storage" title="Disk space — open the Storage tab" hidden>
               <span>Disk</span>
@@ -177,6 +181,90 @@
             <span id="h-oc" class="muted linux-only"></span>
           </div>
         </footer>
+      </div>
+
+      <!-- ── Images tab: picture models (media.py) ── -->
+      <div id="pane-images" hidden>
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Picture models</h2>
+            <span class="muted small" id="images-mem"></span>
+          </div>
+          <p class="muted small">A picture model runs as its own server on this box (<span id="images-where">127.0.0.1:8898</span>), beside the chat model when there's room for it, or instead of it. Vision Server can make pictures with the one that runs here, and you can try it on this tab. One runs at a time: starting another stops it.</p>
+          <p class="note slim" id="images-note" hidden></p>
+        </section>
+        <div class="media-banner" id="images-instead" hidden></div>
+        <section class="panel" id="images-run" hidden>
+          <div class="panel-head">
+            <h2 id="images-run-title">Starting</h2>
+            <span class="row">
+              <span class="muted small" id="images-run-time"></span>
+              <button class="btn ghost small danger" id="images-run-cancel" type="button" hidden>Cancel</button>
+            </span>
+          </div>
+          <ol class="steps" id="images-run-steps"></ol>
+          <p class="note" id="images-run-note" hidden></p>
+          <details id="images-run-log-wrap">
+            <summary>Details</summary>
+            <pre id="images-run-log" class="log"></pre>
+          </details>
+        </section>
+        <section class="panel" id="images-job" hidden>
+          <div class="panel-head">
+            <h2 id="images-job-title">Installing</h2>
+            <span class="muted small" id="images-job-time"></span>
+          </div>
+          <ol class="steps" id="images-job-steps"></ol>
+          <p class="note" id="images-job-note" hidden></p>
+          <details id="images-job-log-wrap">
+            <summary>Details</summary>
+            <pre id="images-job-log" class="log"></pre>
+          </details>
+        </section>
+        <section class="panel" id="images-try" hidden></section>
+        <div id="images-cards"></div>
+      </div>
+
+      <!-- ── Video tab: video models (media.py) ── -->
+      <div id="pane-video" hidden>
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Video models</h2>
+            <span class="muted small" id="video-mem"></span>
+          </div>
+          <p class="muted small">A video model runs as its own server on this box (<span id="video-where">127.0.0.1:8899</span>). The small ones fit beside the chat model; the big ones run instead of it, and a clip takes minutes. One runs at a time: starting another stops it.</p>
+          <p class="note slim" id="video-note" hidden></p>
+        </section>
+        <div class="media-banner" id="video-instead" hidden></div>
+        <section class="panel" id="video-run" hidden>
+          <div class="panel-head">
+            <h2 id="video-run-title">Starting</h2>
+            <span class="row">
+              <span class="muted small" id="video-run-time"></span>
+              <button class="btn ghost small danger" id="video-run-cancel" type="button" hidden>Cancel</button>
+            </span>
+          </div>
+          <ol class="steps" id="video-run-steps"></ol>
+          <p class="note" id="video-run-note" hidden></p>
+          <details id="video-run-log-wrap">
+            <summary>Details</summary>
+            <pre id="video-run-log" class="log"></pre>
+          </details>
+        </section>
+        <section class="panel" id="video-job" hidden>
+          <div class="panel-head">
+            <h2 id="video-job-title">Installing</h2>
+            <span class="muted small" id="video-job-time"></span>
+          </div>
+          <ol class="steps" id="video-job-steps"></ol>
+          <p class="note" id="video-job-note" hidden></p>
+          <details id="video-job-log-wrap">
+            <summary>Details</summary>
+            <pre id="video-job-log" class="log"></pre>
+          </details>
+        </section>
+        <section class="panel" id="video-try" hidden></section>
+        <div id="video-cards"></div>
       </div>
 
       <!-- ── Voice tab ── -->
@@ -495,6 +583,21 @@
       <div class="row end">
         <button class="btn ghost" value="cancel" formnovalidate>Cancel</button>
         <button class="btn primary" id="rp-ok" value="ok">Reset</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="media-license" class="wide" aria-labelledby="ml-title">
+    <form method="dialog">
+      <h3 id="ml-title">Install</h3>
+      <p id="ml-name"></p>
+      <p class="note slim warn" id="ml-notice" hidden></p>
+      <p class="muted small" id="ml-what"></p>
+      <p class="muted small" id="ml-before" hidden></p>
+      <label class="check"><input type="checkbox" id="ml-accept"><span id="ml-accept-text">I have read the license and accept it for this box.</span></label>
+      <div class="row end">
+        <button class="btn ghost" value="cancel" formnovalidate>Cancel</button>
+        <button class="btn primary" id="ml-ok" value="ok" disabled>Accept and install</button>
       </div>
     </form>
   </dialog>

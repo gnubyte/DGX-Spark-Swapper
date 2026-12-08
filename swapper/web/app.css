@@ -538,3 +538,148 @@ label.check.opt .tag { font-size: 11px; padding: 1px 7px; border-radius: 999px; 
 /* the Windows edition (body.win) and the Linux one show their own wording */
 body.win .linux-only, body:not(.win) .win-only { display: none !important; }
 .now .now-stop { margin-left: auto; align-self: center; }
+
+/* ── December: the Images and Video tabs, and the memory and bandwidth views ──
+   Every color comes from the palette above, or is mixed from it, so it follows light and dark (and a new palette).
+   The charts never rely on color alone: their numbers are in their labels and tables, their parts keep one order,
+   and striped or hollow marks tell the rest apart. */
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
+  clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+/* a chat model's memory, part by part (memplan.memory_plan), in the card's strip and its Details table: what the
+   model is solid, what it brings along lighter, its KV cache warm, what the engine keeps grey */
+.mp-weights, .mp-total { --c: var(--accent); }
+.mp-mmproj, .mp-draft { --c: color-mix(in srgb, var(--accent) 60%, transparent); }
+.mp-kv { --c: var(--warm); }
+.mp-state, .mp-engine { --c: color-mix(in srgb, var(--muted) 50%, transparent); }
+.mp-offload { --c: repeating-linear-gradient(135deg, color-mix(in srgb, var(--muted) 70%, transparent) 0 3px, transparent 3px 6px); }
+/* a picture or video model's memory: what's in use already, then what it needs */
+.ms-used { --c: color-mix(in srgb, var(--muted) 45%, transparent); }
+.ms-need { --c: var(--accent); }
+.ms-need.tight { --c: var(--warm); }
+.ms-need.big, .ms-gpu.big { --c: var(--bad); }
+.ms-gpu { --c: color-mix(in srgb, var(--accent) 60%, transparent); }
+
+.mstrip { display: flex; flex-direction: column; gap: 3px; }
+.mstrip:empty { display: none; }
+.mstrip-bar { display: flex; height: 10px; border-radius: 5px; background: var(--line); overflow: hidden; }
+.mstrip-bar.thin { height: 6px; border-radius: 3px; margin-top: 3px; }
+.mstrip-bar i { display: block; flex: none; height: 100%; background: var(--c); }
+.mstrip-bar i + i { box-shadow: inset 1px 0 0 var(--card); }   /* a hairline between parts of the same color */
+.mstrip.over .mstrip-bar { box-shadow: 0 0 0 1px var(--bad); }
+.mstrip-cap { display: flex; justify-content: space-between; gap: 2px 10px; flex-wrap: wrap; font-size: 12px;
+  color: var(--muted); font-variant-numeric: tabular-nums; }
+.mstrip-cap .x { color: var(--bad); font-weight: 600; }
+
+/* Details: the parts in GiB (with the strip's colors as its legend), then speed against the bandwidth */
+.card details h4.dsub { font-size: 12.5px; font-weight: 600; margin: 14px 0 4px; color: var(--ink); }
+.mtable { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.mtable th { text-align: left; font-weight: 400; color: var(--muted); padding: 2px 8px 2px 0; }
+.mtable td { text-align: right; padding: 2px 0; white-space: nowrap; }
+.mtable tfoot th, .mtable tfoot td { border-top: 1px solid var(--line); color: var(--ink); font-weight: 600; padding-top: 4px; }
+.sw { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 7px; vertical-align: -1px; background: var(--c); }
+.card details p.mwarn { color: var(--warm); }
+
+/* the bandwidth bullet chart: the track is the peak, the band what a decode reaches in practice; ◇ the card's
+   ceiling (hollow: an estimate), ● the speed measured on this box */
+.bw { margin: 8px 0 2px; }
+.bw-track { position: relative; height: 14px; border-radius: 4px; border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--line) 45%, transparent); }
+.bw-band { position: absolute; inset: 0 auto 0 0; border-radius: 3px 0 0 3px;
+  background: color-mix(in srgb, var(--accent) 30%, transparent); box-shadow: inset -2px 0 0 var(--accent); }
+.bw-mark { position: absolute; top: 50%; width: 10px; height: 10px; margin: -5px 0 0 -5px; }
+.bw-mark.ceil { transform: rotate(45deg); background: var(--ink); border: 2px solid var(--ink); }
+.bw-mark.ceil.est { background: var(--card); }
+.bw-mark.meas { border-radius: 50%; background: var(--warm); border: 2px solid var(--ink); }
+.bw-scale { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--muted); margin-top: 2px;
+  font-variant-numeric: tabular-nums; }
+.bw-key { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 12px;
+  color: var(--muted); }
+.bw-key li::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 6px; vertical-align: -1px; }
+.bw-key .k-band::before { width: 14px; border-radius: 2px; background: color-mix(in srgb, var(--accent) 30%, transparent);
+  box-shadow: inset -2px 0 0 var(--accent); }
+.bw-key .k-ceil::before { transform: rotate(45deg) scale(.85); background: var(--ink); border: 2px solid var(--ink); box-sizing: border-box; }
+.bw-key .k-ceil.est::before { background: var(--card); }
+.bw-key .k-meas::before { border-radius: 50%; background: var(--warm); border: 2px solid var(--ink); box-sizing: border-box; }
+
+/* speed as the chat grows (inline SVG) */
+.spark { display: block; width: 100%; max-width: 360px; height: auto; margin: 2px 0 4px; overflow: visible; }
+.spark .area { fill: color-mix(in srgb, var(--accent) 14%, transparent); }
+.spark .base { stroke: var(--line); stroke-width: 1; }
+.spark .ln { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.spark .pt { fill: var(--card); stroke: var(--accent); stroke-width: 1.5; }
+.spark text { fill: var(--muted); font-size: 10px; font-family: inherit; font-variant-numeric: tabular-nums; }
+.spark text.v { fill: var(--ink); font-weight: 600; }
+
+/* the footer's memory meter: what holds the memory now, then what's free (the track) */
+.mu-chat { --c: var(--accent); }
+.mu-voice { --c: color-mix(in srgb, var(--accent) 50%, var(--ink)); }
+.mu-pictures { --c: repeating-linear-gradient(135deg, var(--warm) 0 3px, color-mix(in srgb, var(--warm) 40%, transparent) 3px 6px); }
+.mu-image { --c: var(--warm); }
+.mu-video { --c: color-mix(in oklch longer hue, var(--bad) 55%, var(--accent)); }
+.mu-other { --c: color-mix(in srgb, var(--muted) 50%, transparent); }
+.mu-free { --c: var(--line); }
+.meter.mem-meter { flex-wrap: wrap; row-gap: 3px; }
+.bar.mem-stack { display: flex; }
+.bar.mem-stack i.mu { flex: none; background: var(--c); }
+.bar.mem-stack i.mu + i.mu { box-shadow: inset 1px 0 0 var(--bg); }
+.mem-legend { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 0 10px; font-size: 11.5px; color: var(--muted);
+  font-variant-numeric: tabular-nums; }
+.mem-legend .mul::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 4px;
+  background: var(--c); vertical-align: 0; }
+.mem-legend .mu-free::before { box-shadow: inset 0 0 0 1px var(--muted); }
+
+/* Options…: what each window or build needs */
+.opt-need { display: block; font-size: 12.5px; color: var(--muted); margin-top: 3px; font-variant-numeric: tabular-nums; }
+.opt-need.more { color: var(--ink); }
+
+/* the Images and Video tabs */
+.media-banner { display: flex; justify-content: space-between; align-items: center; gap: 10px 16px; flex-wrap: wrap;
+  padding: 12px 16px; margin: 0 0 20px; border-radius: 12px; font-size: 14px; background: var(--warm-soft);
+  border: 1px solid color-mix(in srgb, var(--warm) 45%, transparent); }
+.mcard h3 .mver { font-size: 13px; font-weight: 500; letter-spacing: 0; color: var(--muted); white-space: nowrap; }
+.chip.bad { background: var(--bad-soft); color: var(--bad); border-color: transparent; font-weight: 600; }
+.chip.lic { background: var(--card); color: var(--ink); }
+.chip.lic.warn { background: var(--warm-soft); color: var(--warm); border-color: transparent; font-weight: 600; }
+.chip.untested { border-style: dashed; border-color: color-mix(in srgb, var(--warm) 60%, var(--line)); color: var(--ink); }
+.mfam > .vgroup h3 { margin: 0; }
+.mfam > .cards { margin-bottom: 20px; }
+#images-cards .cards, #video-cards .cards { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }   /* one width in every group */
+
+/* Try it */
+.try-form { display: grid; gap: 12px; }
+.try-form label { margin: 0; }
+.try-form textarea { font: inherit; font-size: 14px; line-height: 1.45; word-break: normal; }
+.try-form textarea:focus, .try-form select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.try-row { display: grid; grid-template-columns: minmax(130px, 2fr) repeat(2, minmax(80px, 1fr)) auto; gap: 12px; align-items: end; }
+.try-row .try-file { grid-column: span 2; }
+.try-row .try-file input { padding: 7px 10px; }
+.try-row .btn { white-space: nowrap; }
+.try-msg { margin: 12px 0 0; min-height: 1.2em; }
+.try-msg.note { margin-top: 12px; }
+.try-out { margin-top: 12px; }
+.try-out:empty { display: none; }
+.try-pic { margin: 0; }
+.try-pic img, .try-pic video { display: block; max-width: 100%; height: auto; border-radius: 12px; border: 1px solid var(--line);
+  background: var(--bg-2); }
+.try-pic img { width: auto; max-height: 70vh; }   /* its own size, scaled down to fit and never stretched */
+.try-pic video { width: 100%; max-height: 70vh; }
+.try-pic figcaption { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 8px; font-size: 13px; color: var(--muted); }
+.try-pic figcaption .btn { padding: 4px 10px; text-decoration: none; }
+.try-hist { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.try-hist > button:not(.btn) { padding: 0; border: 2px solid transparent; border-radius: 9px; background: none; cursor: pointer; line-height: 0; }
+.try-hist > button.on:not(.btn) { border-color: var(--accent); }
+.try-hist > button:not(.btn):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.try-hist img { width: 64px; height: 64px; object-fit: cover; border-radius: 7px; }
+.try-hist.list .btn.on { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.vprog { height: 8px; margin-top: 10px; border-radius: 4px; background: var(--line); overflow: hidden; }
+.vprog i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .5s ease; }
+.vprog.indet i { width: 30%; animation: vprog-slide 1.4s ease-in-out infinite; }
+@keyframes vprog-slide { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+@media (prefers-reduced-motion: reduce) { .vprog.indet i { animation: none; width: 100%; opacity: .45; } }
+
+@media (max-width: 600px) {
+  .try-row { grid-template-columns: 1fr 1fr; }
+  .try-row > :first-child, .try-row .try-file, .try-row .btn { grid-column: 1 / -1; }
+  .media-banner .btn { width: 100%; }
+}

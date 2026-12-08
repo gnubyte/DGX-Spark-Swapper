@@ -332,6 +332,8 @@ class Engine:
         self._status_cache: tuple[float, dict] | None = None
         self._install_cache: dict[str, tuple[float, dict]] = {}
         self._mtp_cache: dict[str, bool] = {}
+        self._need_memo: dict[tuple, dict] = {}       # _row_needs, until the config is loaded again
+        self._need_base: dict | None = None
         self.disk_sizes: dict[str, int] = {}   # bytes each installed model takes, filled in by storage.Storage
         self.deleting: str | None = None       # the model being deleted: it can't be switched to meanwhile
         self.measuring: str | None = None      # the model whose speed is being measured again
@@ -729,6 +731,7 @@ class Engine:
         for k in [k for k in self.cfg if k not in new]:
             del self.cfg[k]
         self.cfg.update(new)
+        self._need_memo, self._need_base = {}, None
         self.forget_install_cache()
 
     def reload_models(self):
@@ -1136,6 +1139,7 @@ class Engine:
         inst = self.install_state(key)
         install = m.get("install") or {}
         mine = self.measured_for(measured, key, m.get("build"))
+        needs = self._row_needs(key, m)
         return {
             "key": key, "title": m["title"], "tagline": m.get("tagline", ""),
             "engine": m.get("engine", ""), "context": m["context"],
@@ -1166,11 +1170,12 @@ class Engine:
             "notes": m.get("notes") or [],
             # what the page can change: the build (quantization) it runs, the windows it can be served at, and its
             # on/off settings
-            "builds": [self._build_summary(key, m, name, info, inst["installed"])
+            "builds": [self._build_summary(key, m, name, info, inst["installed"], needs.get(("build", name)))
                        for name, info in self.builds_by_size(m)] or None,
             "build": m.get("build"),
             "builds_label": m.get("builds_label") or "Build",
-            "contexts": [self._context_summary(key, m, c, inst["installed"]) for c in self.contexts_of(m)] or None,
+            "contexts": [self._context_summary(key, m, c, inst["installed"], needs.get(("window", c["tokens"])))
+                         for c in self.contexts_of(m)] or None,
             "variant": m.get("variant"),
             "switches": [self._switch_summary(m, s) for s in self.switches_of(m)] or None,
             # what it takes as input besides text ("images", "video", "PDFs"); None: images and video if "vision"
@@ -1257,10 +1262,13 @@ class Engine:
                     out[field] = gpu[k]
         return out
 
-    def _context_summary(self, key: str, m: dict, c: dict, installed: bool) -> dict:
-        """One window of a card for the page; a window that runs another build says which, and whether it's installed."""
+    def _context_summary(self, key: str, m: dict, c: dict, installed: bool, need: float | None = None) -> dict:
+        """One window of a card for the page; a window that runs another build says which, and whether it's installed.
+        "need_gib" is what the card needs to start at that window (_row_needs), when that's known."""
         out = {"tokens": c["tokens"], "label": c.get("label") or self.context_label(c["tokens"]),
                "detail": c.get("detail", ""), "pictures": bool(c.get("pictures")), "variant": c.get("variant")}
+        if need is not None:
+            out["need_gib"] = need
         v = c.get("variant")
         if v and v in self.variants_of(m):
             info = self.variants_of(m)[v]
@@ -1271,12 +1279,50 @@ class Engine:
             out["installed"] = installed if not m.get("variant") else self._default_build_installed(key)
         return out
 
-    def _build_summary(self, key: str, m: dict, name: str, info: dict, installed: bool) -> dict:
-        """One build of a card for the page (a quantization): whether it is the one chosen, and whether it's installed."""
+    def _build_summary(self, key: str, m: dict, name: str, info: dict, installed: bool,
+                       need: float | None = None) -> dict:
+        """One build of a card for the page (a quantization): whether it is the one chosen, and whether it's installed.
+        "need_gib" is what the card needs to start with that build (_row_needs), when that's known."""
         chosen = name == m.get("build")
-        return {"name": name, "label": info.get("label", name), "detail": info.get("detail", ""), "chosen": chosen,
-                "installed": installed if chosen else self.variant_installed(key, name),
-                "install": {"size_gb": info.get("size_gb"), "time": info.get("time")}}
+        out = {"name": name, "label": info.get("label", name), "detail": info.get("detail", ""), "chosen": chosen,
+               "installed": installed if chosen else self.variant_installed(key, name),
+               "install": {"size_gb": info.get("size_gb"), "time": info.get("time")}}
+        if need is not None:
+            out["need_gib"] = need
+        return out
+
+    def _row_needs(self, key: str, m: dict) -> dict:
+        """What card `key` needs to start (memplan.gate, in GiB) at each of its windows and with each of its builds,
+        its other choices staying as `m` has them: {("window", tokens) or ("build", name): GiB}, for the Options
+        dialog's "+N GiB". Each one is a copy of the catalog card with that choice put in (_apply_choices), so they are
+        kept until the config is loaded again. {} when they can't be worked out: they are estimates, never a reason
+        for the status poll to fail."""
+        if not (self.contexts_of(m) or self.builds_of(m)):
+            return {}
+        try:
+            switches = m.get("switches_on") if isinstance(m.get("switches_on"), dict) else {}
+            memo_key = (key, m.get("build"), m.get("context"), tuple(sorted(switches.items())))
+            if memo_key in self._need_memo:
+                return self._need_memo[memo_key]
+            if self._need_base is None:       # the catalog's cards before any choice: one merge for every card
+                self._need_base = config_mod.merge(self._site, config_mod.load_json(self.catalog_path, {}) or {},
+                                                   self.platform, self.load_custom())["models"]
+            base = self._need_base.get(key)
+            if not isinstance(base, dict):
+                return {}
+
+            def need(tokens, build) -> float:
+                # rounded as memplan.memory_plan rounds the chosen one, so the chosen row matches the strip
+                return round(memplan.gate(self._apply_choices(base, tokens, switches, build), self.platform)[1]
+                             * 10) / 10
+            out = {("window", c["tokens"]): need(c["tokens"], m.get("build")) for c in self.contexts_of(m)}
+            out.update({("build", name): need(m.get("context"), name) for name in self.builds_of(m)})
+            if len(self._need_memo) > 256:
+                self._need_memo.clear()
+            self._need_memo[memo_key] = out
+            return out
+        except Exception:  # noqa: BLE001 — see above
+            return {}
 
     def _default_build_installed(self, key: str) -> bool:
         """Whether the card's own build (not a variant) is installed, while a variant's window is chosen."""

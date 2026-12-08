@@ -2451,3 +2451,63 @@ class PageTypesAndSessionTests(unittest.TestCase):
         self.assertEqual(use["parts"][0]["key"], st["active"])
         self.assertEqual(use["parts"][-1]["kind"], "other")
         self.assertTrue(all("memory" in m and "speed" in m for m in st["models"].values()))
+
+
+class OptionsRowNeedsTests(LinuxEdition):
+    """Each window and build the Options dialog lists says what the card needs to start with it ("need_gib"), its
+    other choices staying as they are, so the dialog can show what each one adds to the memory it needs now."""
+
+    def test_each_window_and_build_has_its_own_need(self):
+        eng = self.make(catalog=memcatalog())
+        s = eng.model_summary("memtest", eng.models["memtest"], False, False, None, {})
+        self.assertEqual({c["label"]: c["need_gib"] for c in s["contexts"]}, {"128K": 36.0, "256K": 39.0, "1M": 55.0})
+        self.assertEqual({b["name"]: b["need_gib"] for b in s["builds"]}, {"q5": 36.0, "q8": 49.0})
+        self.assertEqual(s["memory"]["need_gib"], 36.0, "the chosen window and build need what the strip shows")
+        # with the 8-bit build at 1M, the other rows are worked out from those choices
+        m = eng.preview("memtest", 1048576, {"mtp": True}, build="q8")
+        s = eng.model_summary("memtest", m, False, False, None, {})
+        self.assertEqual({c["label"]: c["need_gib"] for c in s["contexts"]}, {"128K": 49.0, "256K": 52.0, "1M": 68.0})
+        self.assertEqual({b["name"]: b["need_gib"] for b in s["builds"]}, {"q5": 55.0, "q8": 68.0})
+        self.assertEqual(s["memory"]["need_gib"], 68.0)
+
+    def test_on_a_spark_the_free_memory_gate_counts(self):
+        eng = self.make("nvidia-gb10", catalog=memcatalog())
+        s = eng.model_summary("memtest", eng.models["memtest"], False, False, None, {})
+        self.assertEqual([c["need_gib"] for c in s["contexts"]], [50.0, 53.0, 69.0])
+        self.assertEqual({b["name"]: b["need_gib"] for b in s["builds"]}, {"q5": 50.0, "q8": 66.0})
+
+    def test_the_needs_follow_the_choices_saved(self):
+        eng = self.make(catalog=memcatalog())
+        eng.model_summary("memtest", eng.models["memtest"], False, False, None, {})
+        eng._choose("memtest", tokens=262144, build="q8")
+        s = eng.model_summary("memtest", eng.models["memtest"], False, False, None, {})
+        self.assertEqual({c["label"]: c["need_gib"] for c in s["contexts"]}, {"128K": 49.0, "256K": 52.0, "1M": 68.0})
+        self.assertEqual(s["memory"]["need_gib"], 52.0)
+
+    def test_a_card_without_choices_is_unchanged(self):
+        eng = self.make(catalog=memcatalog())
+        p = eng.model_summary("plaintest", eng.models["plaintest"], False, False, None, {})
+        self.assertEqual((p["contexts"], p["builds"]), (None, None))
+
+    def test_a_need_that_cant_be_worked_out_is_left_out(self):
+        eng = self.make(catalog=memcatalog())
+        with mock.patch.object(memplan, "gate", side_effect=ValueError("broken")):
+            s = eng.model_summary("memtest", eng.models["memtest"], False, False, None, {})
+        self.assertTrue(s["contexts"] and s["builds"])
+        self.assertFalse([r for r in s["contexts"] + s["builds"] if "need_gib" in r])
+        s = eng.model_summary("memtest", eng.models["memtest"], False, False, None, {})
+        self.assertEqual([c["need_gib"] for c in s["contexts"]], [36.0, 39.0, 55.0], "and it's tried again")
+
+    def test_every_catalog_card_has_a_need_for_each_row(self):
+        for platform in ("amd-strix-halo", "nvidia-gb10"):
+            eng = self.make(platform)
+            with self.quiet(eng):
+                models = eng.status(fresh=True)["models"]
+            rows = 0
+            for key, s in models.items():
+                for row in (s["contexts"] or []) + (s["builds"] or []):
+                    rows += 1
+                    self.assertIsInstance(row.get("need_gib"), float, msg=(platform, key, row))
+                    if row.get("chosen") or row.get("tokens") == s["context"]:     # the choice made now
+                        self.assertEqual(row["need_gib"], s["memory"]["need_gib"], msg=(platform, key, row))
+            self.assertGreater(rows, 0, platform)
