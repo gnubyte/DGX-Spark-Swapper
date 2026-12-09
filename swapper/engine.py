@@ -1115,7 +1115,7 @@ class Engine:
         if DEMO:
             demo_missing = {"nemotron", "halo27b-q8", "haloflash", "flash", "bolt", "laguna", "ornith",
                             "vllmfp4", "qwen4", "qwen4nvfp4", "qwen4vllm", "haloqwen4",
-                            "ripple", "haloripple", "deepseek"} | self._demo_removed \
+                            "ripple", "haloripple", "deepseek", "glm53"} | self._demo_removed \
                 | {k for k, x in self.models.items() if x.get("source") == "custom"}
             st = {"installed": key not in demo_missing, "detail": "" if key not in demo_missing else "not downloaded"}
         elif m["kind"] == "flash-vllm":

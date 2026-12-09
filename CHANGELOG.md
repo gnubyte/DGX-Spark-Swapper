@@ -1,5 +1,36 @@
 # Changelog
 
+## 2026.12.9.1
+
+- **GLM-5.3-Flash on the DGX Spark** (*experimental*): Z.AI's GLM-5.3-Flash mixture of experts from Mia's
+  AI Lab's EXL3 quantization (2.5 bpw routed experts, native 5/6-bit dense/attention/output weights), on
+  TensorFold's native Zig/CUDA server — the engine the recipe
+  [MiaAI-Lab/GLM-5.3-Flash-Single-DGX-Spark](https://github.com/MiaAI-Lab/GLM-5.3-Flash-Single-DGX-Spark)
+  pins (commit `81de26f6` plus its 58 engine patches, built on the box for the GB10). Images and video in,
+  tool calls, thinking on request.
+  - **Install** builds the engine image (~40 GiB, about an hour) and downloads the ~95 GiB checkpoint and
+    the ~2 GiB DFlash2 drafter with Spark Swapper's own resumable, checksum-verified downloader — then
+    hard-links them into the recipe's cache with the `.revision` stamp the recipe checks, so the recipe
+    never needs the host's `hf` CLI (which a Spark may not have). About 2–4 hours, ~150 GB of free disk.
+  - **One Spark, one rank (TP=1).** The recipe's two-Spark and four-Spark modes, its
+    block-FP8 and 4bpw checkpoints and its gated abliterated weights need more than this box or a gated
+    download, so they aren't offered. The window is the recipe's single-Spark maximum.
+  - **Options…** picks a window of 768K (the default), 256K or 128K, and two switches: **Thinking by
+    default** (off; a request asks for thinking with a top-level `thinking` field or `reasoning_effort`)
+    and **DFlash2 drafts** (on — incoai's drafter, **CC BY-NC-ND 4.0, non-commercial**; off serves without
+    it, slower, and keeps no non-commercial weights on the box). The 2.5bpw checkpoint has no MTP layer,
+    so DRAFTER=mtp isn't an option.
+  - **Memory:** ~100 GiB of weights in memory, one shared FP8 page pool for the KV cache (6.80 KiB a
+    token), ~510 MiB of fixed state a stream, the drafter's ~2 GiB. The start waits for 110 GiB free; the
+    recipe itself refuses to start with under 100 GiB available and a memory guard stops the server if
+    available memory stays under 2.5 GiB. No container memory limit applies — the recipe runs its own
+    ranks.
+  - **What to expect:** the recipe's own sparkDash figures on one Spark: 43.7 tok/s decode alone and 74.5
+    across four on prose, 1,297 prefill at 32K. Spark Swapper measures it on your box after the first
+    load. The server checks the API key (`TENSORFOLD_API_KEY`, which Spark Swapper sets) and binds to
+    127.0.0.1; other machines reach it through the HTTPS front.
+  - The demo shows the card as not downloaded, like the other large models.
+
 ## 2026.12.9
 
 - **DeepSeek V4.1 Flash 1017 on the DGX Spark** (*experimental*): DeepSeek's October 17 update of
