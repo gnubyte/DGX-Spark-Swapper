@@ -2058,6 +2058,225 @@
         "-c",
         "exec /opt/ds4/ds4-server --cuda -m /models/DeepSeek-V4.1-Flash-vq8sh14-q4k-mtpnative.gguf --engram-dir /models/deepseek-engram --vision-gguf /models/DeepSeek-V4.1-Flash.vision.gguf --mem-budget-mb ${MEM_BUDGET_MB} --mtp-mode ${MTP} --model-id ${SERVED_NAME} --host ${HOST} --port ${PORT} --no-update-check"
       ]
+    },
+
+    "glm53": {
+      "order": 16,
+      "platforms": [
+        "nvidia-gb10"
+      ],
+      "family": "glm-5.3-flash",
+      "title": "GLM-5.3-Flash",
+      "tagline": "Z.AI's GLM-5.3-Flash mixture of experts in Mia's AI Lab's EXL3 quantization (2.5 bpw routed experts, native 5/6-bit dense), on TensorFold's native Zig/CUDA server: images and video in, tool calls, thinking on request, the DFlash2 drafter, and a 768K window on one Spark.",
+      "engine": "TensorFold native (Zig) 81de26f6 + 58 patches · EXL3 2.5bpw · DFlash2 drafts",
+      "experimental": true,
+      "kind": "recipe-script",
+      "dir": "{{HOME}}/GLM-5.3-Flash-Single-DGX-Spark",
+      "start": [
+        "bash",
+        "./start.sh"
+      ],
+      "stop": [
+        "bash",
+        "./stop.sh"
+      ],
+      "run_as": "user",
+      "env": {
+        "HOST": "127.0.0.1",
+        "WAIT_TIMEOUT": "2700",
+        "TENSORFOLD_API_KEY": "{{API_KEY}}",
+        "DATA_DIR": "{{HOME}}/.cache/glm53-single-spark",
+        "MEMORY_RESERVE_GIB": "4.5",
+        "PARALLEL": "4",
+        "VISION": "1",
+        "DRAFTER": "dflash2",
+        "THINKING": "0"
+      },
+      "own_key": true,
+      "container": "glm53-spark",
+      "served_id": "GLM-5.3-Flash",
+      "context": 786432,
+      "contexts": [
+        {
+          "tokens": 786432,
+          "label": "768K",
+          "pictures": false,
+          "detail": "the recipe's tuned maximum for one Spark beside the DFlash2 drafter and vision — four chats share one FP8 page pool",
+          "env": {
+            "CONTEXT": "786432"
+          }
+        },
+        {
+          "tokens": 262144,
+          "label": "256K",
+          "pictures": false,
+          "detail": "a 256K window: roomier for the prompt cache and whatever else the Spark runs",
+          "env": {
+            "CONTEXT": "262144"
+          }
+        },
+        {
+          "tokens": 131072,
+          "label": "128K",
+          "pictures": false,
+          "detail": "a 128K window: the lightest — the page pool and prompt cache have the most room",
+          "env": {
+            "CONTEXT": "131072"
+          }
+        }
+      ],
+      "vision": true,
+      "inputs": [
+        "images",
+        "video"
+      ],
+      "switches": [
+        {
+          "name": "thinking",
+          "label": "Thinking by default",
+          "off_label": "Quick answers by default",
+          "default": false,
+          "detail": "GLM-5.3 reasons before it answers when a request asks (a top-level thinking field or reasoning_effort); the server default is off, so replies are quick unless asked. On: thinking on by default (the recipe's REASONING_EFFORT stays xhigh).",
+          "on": {
+            "THINKING": "1"
+          },
+          "off": {
+            "THINKING": "0"
+          }
+        },
+        {
+          "name": "dflash2",
+          "label": "DFlash2 drafts",
+          "off_label": "No drafts",
+          "default": true,
+          "experimental": true,
+          "detail": "incoai's DFlash2 drafter (~2 GiB, CC BY-NC-ND 4.0 — non-commercial) drafts tokens the engine checks, so decoding is faster without changing the answers. Off: plain decoding, no drafter, slower — and no non-commercial weights on the box.",
+          "on": {
+            "DRAFTER": "dflash2"
+          },
+          "off": {
+            "DRAFTER": "none"
+          },
+          "memory": {
+            "draft_gib": 2.0
+          },
+          "speed_model": {
+            "drafts": {
+              "label": "DFlash2 drafts",
+              "chat": 1.5,
+              "code": 1.7
+            }
+          }
+        }
+      ],
+      "template_kwargs": false,
+      "min_free_gib": 110,
+      "start_timeout_s": 2700,
+      "eta": "a few minutes once the image is built (it loads ~100 GiB of weights; the first start also warms the engine's digest cache)",
+      "openclaw_provider": "glm53",
+      "openclaw_model_name": "GLM-5.3-Flash (TensorFold, EXL3 2.5bpw, DFlash2, 768K ctx)",
+      "openclaw_context": 786432,
+      "perf": {
+        "decode": 43.7,
+        "decode_concurrent": 74.5,
+        "concurrency": 4,
+        "prefill": 1297.0,
+        "source": "the recipe's own sparkDash figures on one DGX Spark (GB10, TP=1, KV=fp8 paged, DFlash2 4-bit drafter, L2PF, PARALLEL=4, thinking on, temp 0.7): 43.7 tok/s alone and 74.5 across four on prose, prefill 1,297 tok/s at 32K (1,343 at 4K). Spark Swapper measures it after the first load",
+        "estimate": false
+      },
+      "memory": {
+        "weights_gib": 100.17,
+        "kv_bytes_per_token": 6963,
+        "kv_dtype": "fp8",
+        "state_mib": 510,
+        "streams": 1,
+        "kv_basis": "one chat",
+        "source": "the recipe's figure for the 2.5bpw EXL3 checkpoint: 94.76 GiB on disk, ~100.17 GiB in memory. The KV cache is one shared pool of 512-row FP8 pages (3.40 MiB a page, 6.80 KiB a token) that the engine sizes from the memory it has; this counts one full 768K chat at 6.80 KiB a token, the rest of the pool being the engine's. Each stream carries ~510 MiB of fixed state (KDA, rings); the recipe runs four by default. The DFlash2 drafter adds ~2 GiB. The recipe measures the whole server at ~108 GiB with a 768K window"
+      },
+      "speed_model": {
+        "read_gb_per_token": 2.0,
+        "efficiency": 0.5
+      },
+      "repo": "https://github.com/MiaAI-Lab/GLM-5.3-Flash-Single-DGX-Spark",
+      "notes": [
+        "Experimental, and the recipe's own engine is young (TensorFold 81de26f6 with 58 patches, built on the box): the install builds it (~40 GiB of image, about an hour). The checkpoint is Mia's AI Lab's EXL3 2.5bpw quantization of zai-org/GLM-5.3-Flash (~95 GiB, ~100 GiB in memory).",
+        "The DFlash2 drafter (incoai/GLM-5.3-Flash-DFlash2) is CC BY-NC-ND 4.0 — non-commercial. The card downloads and uses it by default; turn the DFlash2 drafts switch off (or set DRAFTER=none) to serve without it. The 2.5bpw checkpoint has no MTP layer, so DRAFTER=mtp is not an option here.",
+        "One Spark, one rank (TP=1). The recipe's two-Spark (TP=2) and four-Spark (TP=4) modes, its block-FP8 and 4bpw checkpoints, and its abliterated weights need more than this box or a gated download, so they aren't offered here. The window is the recipe's single-Spark maximum (768K); the model's native 1M needs the four-Spark build.",
+        "The server checks the API key (TENSORFOLD_API_KEY, which Spark Swapper sets). It binds to 127.0.0.1; other machines reach it through the HTTPS front. Thinking is off by default — a request asks for it with a top-level thinking field or reasoning_effort. Images go in as image_url parts and video as video_url parts (the image is built with FFmpeg).",
+        "The recipe guards its own memory: it refuses to start with under 100 GiB available (MIN_AVAIL_GIB) and a memory guard stops the server if available memory stays under 2.5 GiB. The card's start waits for 110 GiB free first."
+      ],
+      "install": {
+        "requires": [
+          "git",
+          "docker"
+        ],
+        "size_gb": 150,
+        "time": "2–4 hours: builds the TensorFold engine image (Zig + 58 CUDA patches, ~1 hour) and downloads ~99 GiB of weights (~1–2 hours)",
+        "note": "Needs about 150 GB of free disk. The engine build needs free memory: if a large model is serving and memory is tight, switch to a smaller one first, then install.",
+        "steps": [
+          {
+            "do": "git",
+            "url": "https://github.com/MiaAI-Lab/GLM-5.3-Flash-Single-DGX-Spark.git",
+            "dir": "{{HOME}}/GLM-5.3-Flash-Single-DGX-Spark"
+          },
+          {
+            "do": "hf_snapshot",
+            "repo": "Mia-AiLab/GLM-5.3-Flash-EXL3-2.5bpw",
+            "revision": "f286c77acef9b5bfe7db601b137a4c496afd6bd8"
+          },
+          {
+            "do": "hf_snapshot",
+            "repo": "incoai/GLM-5.3-Flash-DFlash2",
+            "revision": "bf582e4eacc1810f76656d1811693ff6c6737d2a"
+          },
+          {
+            "do": "run",
+            "as": "user",
+            "timeout": 600,
+            "note": "links the downloaded checkpoint and drafter into the recipe's cache as real files, so the recipe never needs the host's hf CLI",
+            "cmd": [
+              "bash",
+              "-c",
+              "set -euo pipefail\nlink_repo() {\n  snap=\"$1\"; dest=\"$2\"; rev=\"$3\"\n  [ -d \"$snap\" ] || { echo \"GLM-5.3-Flash: the Hugging Face cache has no snapshot at $snap\" >&2; return 1; }\n  mkdir -p \"$dest\"\n  find \"$snap\" -maxdepth 1 -mindepth 1 \\( -type f -o -type l \\) -print0 |\n  while IFS= read -r -d '' f; do\n    ln -f \"$(readlink -f \"$f\")\" \"$dest/${f##*/}\"\n  done\n  printf '%s\\n' \"$rev\" > \"$dest/.revision\"\n}\nlink_repo \"$HOME/.cache/huggingface/hub/models--Mia-AiLab--GLM-5.3-Flash-EXL3-2.5bpw/snapshots/f286c77acef9b5bfe7db601b137a4c496afd6bd8\" \\\n          \"$HOME/.cache/glm53-single-spark/model\" f286c77acef9b5bfe7db601b137a4c496afd6bd8\nlink_repo \"$HOME/.cache/huggingface/hub/models--incoai--GLM-5.3-Flash-DFlash2/snapshots/bf582e4eacc1810f76656d1811693ff6c6737d2a\" \\\n          \"$HOME/.cache/glm53-single-spark/dflash2\" bf582e4eacc1810f76656d1811693ff6c6737d2a\n"
+            ]
+          },
+          {
+            "do": "run",
+            "cmd": [
+              "bash",
+              "scripts/prepare.sh"
+            ],
+            "cwd": "{{HOME}}/GLM-5.3-Flash-Single-DGX-Spark",
+            "as": "user",
+            "timeout": 21600,
+            "model_env": true
+          }
+        ],
+        "ready": [
+          {
+            "file": "{{HOME}}/GLM-5.3-Flash-Single-DGX-Spark/start.sh"
+          },
+          {
+            "file": "{{HOME}}/.cache/glm53-single-spark/model/config.json"
+          },
+          {
+            "file": "{{HOME}}/.cache/glm53-single-spark/dflash2/config.json"
+          }
+        ]
+      },
+      "footprint": {
+        "dirs": [
+          "{{HOME}}/GLM-5.3-Flash-Single-DGX-Spark",
+          "{{HOME}}/.cache/glm53-single-spark"
+        ],
+        "hf": [
+          "Mia-AiLab/GLM-5.3-Flash-EXL3-2.5bpw",
+          "incoai/GLM-5.3-Flash-DFlash2"
+        ],
+        "images": [
+          "tensorfold-glm53-spark"
+        ]
+      }
     }
   },
 

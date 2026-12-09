@@ -124,6 +124,7 @@ also shows what it holds in memory and the fastest the box's memory bandwidth le
 | **Qwen4 35B-A3B NVFP4** (SGLang Qwen4 branch, DFlash2 drafts) — takes images · *experimental* | [RadixArk/Qwen4-35B-A3B-NVFP4](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) + [RadixArk/Qwen4-35B-A3B-Dflash2](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2) · [SGLang cookbook](https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen4-35B-A3B) | 262,144 (131,072 or 524,288) | 49.1 prose · 115.6 across 4 ([tonyd2wild's Spark runs](https://github.com/tonyd2wild/Qwen4-35B-A3B-DGX-Spark)); SGLang's 104.1 is at the drafter card's acceptance (4.35 a step, against 2.09 on prose) · 46.9 GB of weights |
 | **Ripple 65B Preview** AD-Q4_K_M, AD-Q6_K or Q8_0 (llama.cpp b12973 CUDA, DFlash2 drafts optional) — text only · *experimental* | [AtomicChat/Ripple-65B-Preview-GGUF](https://huggingface.co/AtomicChat/Ripple-65B-Preview-GGUF) + [Beinsezii/Ripple-65B-Preview-DFlash2-GGUF](https://huggingface.co/Beinsezii/Ripple-65B-Preview-DFlash2-GGUF) · [Ricursive's model card](https://huggingface.co/ricursiveAI/Ripple-65B-Preview) | 32,768 to 262,144 (131,072 by default) | ≈5.4 AD-Q4_K_M, ≈3.6 AD-Q6_K, ≈3.0 Q8_0, all estimates from Myric's Spark runs on another build; 16.9 with DFlash2 drafts in greedy runs, much less at the card's temperature 1.0; measured on your box · 40–69 GB of weights + a 4.3 GB drafter |
 | **DeepSeek V4.1 Flash 1017** (ds4-dfm-rs, VQ-GGUF ~1.6-bit experts, MTP) — images, tool calls · *experimental* | [dedene/DeepSeek-V4.1-Flash-1017-DGX-Spark](https://github.com/dedene/DeepSeek-V4.1-Flash-1017-DGX-Spark) · [Baekpica/DeepSeek-V4.1-Flash-1017-VQ-GGUF](https://huggingface.co/Baekpica/DeepSeek-V4.1-Flash-1017-VQ-GGUF) | 1,048,576 (the model's own; the engine refuses --ctx) | 39.4 decode · 1,145 prefill at ~32K (dedene's Spark agent benchmark, io_uring on); measured on your box · 105.8 GiB of weights in memory + 189 GiB of Engram tables read from the SSD |
+| **GLM-5.3-Flash** (TensorFold native Zig engine, EXL3 2.5bpw, DFlash2) — images and video, tool calls · *experimental* | [MiaAI-Lab/GLM-5.3-Flash-Single-DGX-Spark](https://github.com/MiaAI-Lab/GLM-5.3-Flash-Single-DGX-Spark) · [Mia-AiLab/GLM-5.3-Flash-EXL3-2.5bpw](https://huggingface.co/Mia-AiLab/GLM-5.3-Flash-EXL3-2.5bpw) | 786,432 (262,144 or 131,072; the recipe's single-Spark maximum) | 43.7 decode · 74.5 across 4 · 1,297 prefill at 32K (the recipe's sparkDash figures); measured on your box · ~100 GiB of weights in memory + a ~2 GiB DFlash2 drafter |
 | **Nemotron 3.5 Bolt** 74B-A9B (TensorFold Zig engine, IQ2_XXS + NVFP4, LiLiCorr drafts) | [MiaAI-Lab/Nemotron-3.5-Bolt-TensorFold-DGX-Spark](https://github.com/MiaAI-Lab/Nemotron-3.5-Bolt-TensorFold-DGX-Spark) | 262,144 | 73.7 prose · 137.3 code · 240.3 across 8 · 16 streams, 23 GB of weights |
 | **Nemotron 3.5 Lightning** 30B-A3B (SGLang, DSpark) | [MiaAI-Lab/Nemotron3.5-Lightning-DGX-Spark-RTX-5090-6000-PRO](https://github.com/MiaAI-Lab/Nemotron3.5-Lightning-DGX-Spark-RTX-5090-6000-PRO) | 1,048,576 | ≈124 · ≈355 across 8 (community measurement with vLLM; the recipe publishes none) |
 | **Laguna S 2.1** 118B (vLLM 0.25.1, NVFP4, DFlash) | [MiaAI-Lab/Laguna-S-2.1-DGX-Spark-RTX-6000-PRO](https://github.com/MiaAI-Lab/Laguna-S-2.1-DGX-Spark-RTX-6000-PRO) | 262,144 | 76.7 · 139.6 across 4 (the recipe's chart) |
@@ -260,6 +261,24 @@ time) measured 39.4 tok/s decode weighted over code, prose and tool calls, 1,145
 and 12.1 agent-loop steps per minute; its prompt-injection resistance was the best of the five
 models compared there. The Engram tables must be the 1017 shards this card downloads: the V4.1
 ones load without an error and quietly run a mismatched model.
+
+**GLM-5.3-Flash** (Z.AI's mixture of experts, MIT) runs from Mia's AI Lab's EXL3 quantization — routed
+experts at 2.5 bpw, the dense, attention and output weights at their native 5/6-bit EXL3 — on TensorFold's
+native Zig/CUDA server (commit `81de26f6` with the recipe's 58 engine patches, built on the box for the
+GB10). One Spark, one rank (TP=1): about 100 GiB of weights in memory, images and video in, tool calls,
+thinking on request, and the recipe's tuned 768K window (the model's native 1M needs its four-Spark
+build). **Options…** picks a window of 768K (the default), 256K or 128K, and two switches: **Thinking by
+default** (off — a request asks for thinking with a top-level `thinking` field or `reasoning_effort`) and
+**DFlash2 drafts** (on — incoai's drafter, ~2 GiB, **CC BY-NC-ND 4.0, non-commercial**; off serves without
+it, slower, and keeps no non-commercial weights on the box). The install downloads the ~95 GiB checkpoint
+and the drafter with Spark Swapper's own resumable, checksum-verified downloader and hard-links them into
+the recipe's cache, so the recipe never needs the host's `hf` CLI; it then builds the engine image (~40 GiB,
+about an hour). The recipe guards its own memory: it refuses to start with under 100 GiB available and a
+memory guard stops the server if available memory stays under 2.5 GiB. The card's start waits for 110 GiB
+free first. The server checks the API key (`TENSORFOLD_API_KEY`, which Spark Swapper sets) and binds to
+127.0.0.1; other machines reach it through the HTTPS front. The recipe's two-Spark and four-Spark modes,
+its block-FP8 and 4bpw checkpoints and its gated abliterated weights need more than this box or a gated
+download, so they aren't offered here.
 
 Weights live in the shared Hugging Face cache (`~/.cache/huggingface/hub`), so two models
 that use the same checkpoint — the Flash Next recipe and the vLLM FP4 card — take the disk
