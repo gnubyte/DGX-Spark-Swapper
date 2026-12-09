@@ -1902,6 +1902,162 @@
         "steps": [ { "do": "hf_files" } ],
         "ready": [ { "hf_files": true } ]
       }
+    },
+
+    "deepseek": {
+      "order": 15,
+      "platforms": [
+        "nvidia-gb10"
+      ],
+      "family": "deepseek-v4.1-flash",
+      "title": "DeepSeek V4.1 Flash 1017",
+      "tagline": "DeepSeek's 1017-token mixture of experts squeezed onto one Spark by Baekpica: routed experts at about 1.6 bits a weight (q4_K elsewhere), the 203 GB Engram tables read from the SSD as they are needed, and the built-in MTP head drafting. Images in, tool calls, the full 1M window — one request at a time.",
+      "engine": "ds4-dfm-rs v0.1.3 · VQ-GGUF (VQ ~1.6-bit experts, q4_K) · MTP drafts",
+      "experimental": true,
+      "kind": "docker",
+      "container": "swapper-deepseek-v41-flash-1017",
+      "served_id": "deepseek-v4.1-flash-1017",
+      "context": 1048576,
+      "vision": true,
+      "inputs": [
+        "images"
+      ],
+      "template_kwargs": false,
+      "own_key": false,
+      "min_free_gib": 115,
+      "start_timeout_s": 2700,
+      "eta": "about 2–3 minutes once the files are downloaded (it copies ~106 GiB of weights into its device cache)",
+      "openclaw_provider": "deepseek",
+      "openclaw_model_name": "DeepSeek V4.1 Flash 1017 (ds4-dfm-rs, VQ-GGUF, 1M ctx)",
+      "openclaw_context": 1048576,
+      "perf": {
+        "decode": 39.4,
+        "prefill": 1145.0,
+        "streams": 1,
+        "source": "dedene's Spark agent benchmark (2026-10-18, thinking off, temperature 0, one request at a time, io_uring enabled): 39.4 tok/s decode weighted over code, prose and tool calls (31.5 on Dutch prose), 1,145 prefill at ~32K, 12.1 agent-loop steps per minute; the recipe's own note: decode 23.1 and prefill 147 tok/s without the io_uring seccomp profile. Spark Swapper measures it after the first load",
+        "estimate": false
+      },
+      "memory": {
+        "weights_gib": 105.76,
+        "kv_bytes_per_token": 900,
+        "kv_dtype": "engine-managed",
+        "state_mib": 0,
+        "streams": 1,
+        "kv_basis": "one chat",
+        "source": "file sizes at f81ee2e: the joined base GGUF 113,556,639,424 B (105.76 GiB), which the engine maps into memory; the 1017 Engram tables 203,073,077,576 B (189.1 GiB), read from the SSD a row at a time through the page cache, which the start gate counts and are in the remainder here. ds4-server sets the context (1,048,576) and the single sequence itself and refuses --ctx and --max-seqs, so the KV cache is its own: one full 1M chat, YoungAi's measured 0.89 GB for this architecture, ~900 B a token here. The recipe measures 111–113 GB used once loaded, also at a 110K-token prompt"
+      },
+      "speed_model": {
+        "read_gb_per_token": 3.2,
+        "efficiency": 0.8
+      },
+      "repo": "https://github.com/dedene/DeepSeek-V4.1-Flash-1017-DGX-Spark",
+      "notes": [
+        "Experimental, and the largest download in the catalog: about 318 GB (the 113.6 GB base joined from 40 parts, the 189 GiB Engram tables and the 0.9 GB vision sidecar) in about 2.5 hours on a Spark. The first install also builds the ds4-dfm-rs engine image (about an hour, ~40 GB of free disk).",
+        "The quantization is lossy on purpose: the recipe's card says it picks the same next token as the full model 69–79% of the time. The engine (v0.1.3) serves one request at a time; concurrent requests queue. Stop every other model server first: the server takes about 110 GB of the Spark's 121.",
+        "The Engram tables must be the 1017 shards this card downloads. The V4.1 ones load without an error and quietly run a mismatched model; the recipe's download.sh fetches only the 1017 ones.",
+        "No container memory limit: the base is memory-mapped and a cgroup cap evicts exactly those pages. The container runs Docker's default seccomp profile with io_uring allowed (the engine reads Engram rows with it; without it prefill drops from ~1,100 to ~147 tok/s).",
+        "Thinking is off unless the request asks for it: a top-level \"thinking\": {\"type\": \"enabled\"} (or reasoning_effort); the answer comes back in message.content and the reasoning in message.reasoning_content. DeepSeek recommends temperature 1.0 and top_p 1.0."
+      ],
+      "install": {
+        "requires": [
+          "docker"
+        ],
+        "size_gb": 380,
+        "time": "3–5 hours: builds the ds4-dfm-rs image (~1 hour) and downloads ~318 GB (~2.5 hours)",
+        "note": "Needs about 360 GB of free disk. The download joins the base's 40 parts in place, so the disk never holds two copies; it is resumable, and a no-op once the files are there.",
+        "steps": [
+          {
+            "do": "mkdirs",
+            "paths": [
+              "{{HOME}}/.cache/deepseek-v41-flash-1017"
+            ]
+          },
+          {
+            "do": "docker_build",
+            "build": "ds4-dfm-rs"
+          },
+          {
+            "do": "run",
+            "as": "root",
+            "timeout": 21600,
+            "note": "About 318 GB from Hugging Face, in four parallel streams, each file checked against the pinned SHA256SUMS; resumable, and a no-op once the stamps match",
+            "cmd": [
+              "bash",
+              "-c",
+              "docker run --rm -v \"{{HOME}}/.cache/deepseek-v41-flash-1017:/models\" -e MODEL_ID=Baekpica/DeepSeek-V4.1-Flash-1017-VQ-GGUF -e MODEL_REVISION=f81ee2e9801fcc58fd51ae75dd827467ffc0b9e5 -e VISION=on -e DOWNLOAD_JOBS=4 --entrypoint bash swapper/ds4-dfm-rs:f6404dd /download.sh"
+            ]
+          },
+          {
+            "do": "run",
+            "as": "root",
+            "timeout": 60,
+            "note": "writes the io_uring seccomp profile the serving container runs with",
+            "cmd": [
+              "bash",
+              "-c",
+              "mkdir -p \"{{HOME}}/.cache/deepseek-v41-flash-1017/seccomp\" && cat > \"{{HOME}}/.cache/deepseek-v41-flash-1017/seccomp/seccomp.json\" <<'SWAPPER-SECCOMP'\n{\n\t\"defaultAction\": \"SCMP_ACT_ERRNO\",\n\t\"defaultErrnoRet\": 1,\n\t\"archMap\": [\n\t\t{\n\t\t\t\"architecture\": \"SCMP_ARCH_X86_64\",\n\t\t\t\"subArchitectures\": [\n\t\t\t\t\"SCMP_ARCH_X86\",\n\t\t\t\t\"SCMP_ARCH_X32\"\n\t\t\t]\n\t\t},\n\t\t{\n\t\t\t\"architecture\": \"SCMP_ARCH_AARCH64\",\n\t\t\t\"subArchitectures\": [\n\t\t\t\t\"SCMP_ARCH_ARM\"\n\t\t\t]\n\t\t},\n\t\t{\n\t\t\t\"architecture\": \"SCMP_ARCH_MIPS64\",\n\t\t\t\"subArchitectures\": [\n\t\t\t\t\"SCMP_ARCH_MIPS\",\n\t\t\t\t\"SCMP_ARCH_MIPS64N32\"\n\t\t\t]\n\t\t},\n\t\t{\n\t\t\t\"architecture\": \"SCMP_ARCH_MIPS64N32\",\n\t\t\t\"subArchitectures\": [\n\t\t\t\t\"SCMP_ARCH_MIPS\",\n\t\t\t\t\"SCMP_ARCH_MIPS64\"\n\t\t\t]\n\t\t},\n\t\t{\n\t\t\t\"architecture\": \"SCMP_ARCH_MIPSEL64\",\n\t\t\t\"subArchitectures\": [\n\t\t\t\t\"SCMP_ARCH_MIPSEL\",\n\t\t\t\t\"SCMP_ARCH_MIPSEL64N32\"\n\t\t\t]\n\t\t},\n\t\t{\n\t\t\t\"architecture\": \"SCMP_ARCH_MIPSEL64N32\",\n\t\t\t\"subArchitectures\": [\n\t\t\t\t\"SCMP_ARCH_MIPSEL\",\n\t\t\t\t\"SCMP_ARCH_MIPSEL64\"\n\t\t\t]\n\t\t},\n\t\t{\n\t\t\t\"architecture\": \"SCMP_ARCH_S390X\",\n\t\t\t\"subArchitectures\": [\n\t\t\t\t\"SCMP_ARCH_S390\"\n\t\t\t]\n\t\t},\n\t\t{\n\t\t\t\"architecture\": \"SCMP_ARCH_RISCV64\",\n\t\t\t\"subArchitectures\": null\n\t\t},\n\t\t{\n\t\t\t\"architecture\": \"SCMP_ARCH_LOONGARCH64\",\n\t\t\t\"subArchitectures\": null\n\t\t}\n\t],\n\t\"syscalls\": [\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"accept\",\n\t\t\t\t\"accept4\",\n\t\t\t\t\"access\",\n\t\t\t\t\"adjtimex\",\n\t\t\t\t\"alarm\",\n\t\t\t\t\"bind\",\n\t\t\t\t\"brk\",\n\t\t\t\t\"cachestat\",\n\t\t\t\t\"capget\",\n\t\t\t\t\"capset\",\n\t\t\t\t\"chdir\",\n\t\t\t\t\"chmod\",\n\t\t\t\t\"chown\",\n\t\t\t\t\"chown32\",\n\t\t\t\t\"clock_adjtime\",\n\t\t\t\t\"clock_adjtime64\",\n\t\t\t\t\"clock_getres\",\n\t\t\t\t\"clock_getres_time64\",\n\t\t\t\t\"clock_gettime\",\n\t\t\t\t\"clock_gettime64\",\n\t\t\t\t\"clock_nanosleep\",\n\t\t\t\t\"clock_nanosleep_time64\",\n\t\t\t\t\"close\",\n\t\t\t\t\"close_range\",\n\t\t\t\t\"connect\",\n\t\t\t\t\"copy_file_range\",\n\t\t\t\t\"creat\",\n\t\t\t\t\"dup\",\n\t\t\t\t\"dup2\",\n\t\t\t\t\"dup3\",\n\t\t\t\t\"epoll_create\",\n\t\t\t\t\"epoll_create1\",\n\t\t\t\t\"epoll_ctl\",\n\t\t\t\t\"epoll_ctl_old\",\n\t\t\t\t\"epoll_pwait\",\n\t\t\t\t\"epoll_pwait2\",\n\t\t\t\t\"epoll_wait\",\n\t\t\t\t\"epoll_wait_old\",\n\t\t\t\t\"eventfd\",\n\t\t\t\t\"eventfd2\",\n\t\t\t\t\"execve\",\n\t\t\t\t\"execveat\",\n\t\t\t\t\"exit\",\n\t\t\t\t\"exit_group\",\n\t\t\t\t\"faccessat\",\n\t\t\t\t\"faccessat2\",\n\t\t\t\t\"fadvise64\",\n\t\t\t\t\"fadvise64_64\",\n\t\t\t\t\"fallocate\",\n\t\t\t\t\"fanotify_mark\",\n\t\t\t\t\"fchdir\",\n\t\t\t\t\"fchmod\",\n\t\t\t\t\"fchmodat\",\n\t\t\t\t\"fchmodat2\",\n\t\t\t\t\"fchown\",\n\t\t\t\t\"fchown32\",\n\t\t\t\t\"fchownat\",\n\t\t\t\t\"fcntl\",\n\t\t\t\t\"fcntl64\",\n\t\t\t\t\"fdatasync\",\n\t\t\t\t\"fgetxattr\",\n\t\t\t\t\"flistxattr\",\n\t\t\t\t\"flock\",\n\t\t\t\t\"fork\",\n\t\t\t\t\"fremovexattr\",\n\t\t\t\t\"fsetxattr\",\n\t\t\t\t\"fstat\",\n\t\t\t\t\"fstat64\",\n\t\t\t\t\"fstatat64\",\n\t\t\t\t\"fstatfs\",\n\t\t\t\t\"fstatfs64\",\n\t\t\t\t\"fsync\",\n\t\t\t\t\"ftruncate\",\n\t\t\t\t\"ftruncate64\",\n\t\t\t\t\"futex\",\n\t\t\t\t\"futex_requeue\",\n\t\t\t\t\"futex_time64\",\n\t\t\t\t\"futex_wait\",\n\t\t\t\t\"futex_waitv\",\n\t\t\t\t\"futex_wake\",\n\t\t\t\t\"futimesat\",\n\t\t\t\t\"getcpu\",\n\t\t\t\t\"getcwd\",\n\t\t\t\t\"getdents\",\n\t\t\t\t\"getdents64\",\n\t\t\t\t\"getegid\",\n\t\t\t\t\"getegid32\",\n\t\t\t\t\"geteuid\",\n\t\t\t\t\"geteuid32\",\n\t\t\t\t\"getgid\",\n\t\t\t\t\"getgid32\",\n\t\t\t\t\"getgroups\",\n\t\t\t\t\"getgroups32\",\n\t\t\t\t\"getitimer\",\n\t\t\t\t\"getpeername\",\n\t\t\t\t\"getpgid\",\n\t\t\t\t\"getpgrp\",\n\t\t\t\t\"getpid\",\n\t\t\t\t\"getppid\",\n\t\t\t\t\"getpriority\",\n\t\t\t\t\"getrandom\",\n\t\t\t\t\"getresgid\",\n\t\t\t\t\"getresgid32\",\n\t\t\t\t\"getresuid\",\n\t\t\t\t\"getresuid32\",\n\t\t\t\t\"getrlimit\",\n\t\t\t\t\"get_robust_list\",\n\t\t\t\t\"getrusage\",\n\t\t\t\t\"getsid\",\n\t\t\t\t\"getsockname\",\n\t\t\t\t\"getsockopt\",\n\t\t\t\t\"get_thread_area\",\n\t\t\t\t\"gettid\",\n\t\t\t\t\"gettimeofday\",\n\t\t\t\t\"getuid\",\n\t\t\t\t\"getuid32\",\n\t\t\t\t\"getxattr\",\n\t\t\t\t\"getxattrat\",\n\t\t\t\t\"inotify_add_watch\",\n\t\t\t\t\"inotify_init\",\n\t\t\t\t\"inotify_init1\",\n\t\t\t\t\"inotify_rm_watch\",\n\t\t\t\t\"io_cancel\",\n\t\t\t\t\"ioctl\",\n\t\t\t\t\"io_destroy\",\n\t\t\t\t\"io_getevents\",\n\t\t\t\t\"io_pgetevents\",\n\t\t\t\t\"io_pgetevents_time64\",\n\t\t\t\t\"ioprio_get\",\n\t\t\t\t\"ioprio_set\",\n\t\t\t\t\"io_setup\",\n\t\t\t\t\"io_submit\",\n\t\t\t\t\"ipc\",\n\t\t\t\t\"kill\",\n\t\t\t\t\"landlock_add_rule\",\n\t\t\t\t\"landlock_create_ruleset\",\n\t\t\t\t\"landlock_restrict_self\",\n\t\t\t\t\"lchown\",\n\t\t\t\t\"lchown32\",\n\t\t\t\t\"lgetxattr\",\n\t\t\t\t\"link\",\n\t\t\t\t\"linkat\",\n\t\t\t\t\"listen\",\n\t\t\t\t\"listmount\",\n\t\t\t\t\"listxattr\",\n\t\t\t\t\"listxattrat\",\n\t\t\t\t\"llistxattr\",\n\t\t\t\t\"_llseek\",\n\t\t\t\t\"lremovexattr\",\n\t\t\t\t\"lseek\",\n\t\t\t\t\"lsetxattr\",\n\t\t\t\t\"lstat\",\n\t\t\t\t\"lstat64\",\n\t\t\t\t\"madvise\",\n\t\t\t\t\"map_shadow_stack\",\n\t\t\t\t\"membarrier\",\n\t\t\t\t\"memfd_create\",\n\t\t\t\t\"memfd_secret\",\n\t\t\t\t\"mincore\",\n\t\t\t\t\"mkdir\",\n\t\t\t\t\"mkdirat\",\n\t\t\t\t\"mknod\",\n\t\t\t\t\"mknodat\",\n\t\t\t\t\"mlock\",\n\t\t\t\t\"mlock2\",\n\t\t\t\t\"mlockall\",\n\t\t\t\t\"mmap\",\n\t\t\t\t\"mmap2\",\n\t\t\t\t\"mprotect\",\n\t\t\t\t\"mq_getsetattr\",\n\t\t\t\t\"mq_notify\",\n\t\t\t\t\"mq_open\",\n\t\t\t\t\"mq_timedreceive\",\n\t\t\t\t\"mq_timedreceive_time64\",\n\t\t\t\t\"mq_timedsend\",\n\t\t\t\t\"mq_timedsend_time64\",\n\t\t\t\t\"mq_unlink\",\n\t\t\t\t\"mremap\",\n\t\t\t\t\"mseal\",\n\t\t\t\t\"msgctl\",\n\t\t\t\t\"msgget\",\n\t\t\t\t\"msgrcv\",\n\t\t\t\t\"msgsnd\",\n\t\t\t\t\"msync\",\n\t\t\t\t\"munlock\",\n\t\t\t\t\"munlockall\",\n\t\t\t\t\"munmap\",\n\t\t\t\t\"name_to_handle_at\",\n\t\t\t\t\"nanosleep\",\n\t\t\t\t\"newfstatat\",\n\t\t\t\t\"_newselect\",\n\t\t\t\t\"open\",\n\t\t\t\t\"openat\",\n\t\t\t\t\"openat2\",\n\t\t\t\t\"pause\",\n\t\t\t\t\"pidfd_open\",\n\t\t\t\t\"pidfd_send_signal\",\n\t\t\t\t\"pipe\",\n\t\t\t\t\"pipe2\",\n\t\t\t\t\"pkey_alloc\",\n\t\t\t\t\"pkey_free\",\n\t\t\t\t\"pkey_mprotect\",\n\t\t\t\t\"poll\",\n\t\t\t\t\"ppoll\",\n\t\t\t\t\"ppoll_time64\",\n\t\t\t\t\"prctl\",\n\t\t\t\t\"pread64\",\n\t\t\t\t\"preadv\",\n\t\t\t\t\"preadv2\",\n\t\t\t\t\"prlimit64\",\n\t\t\t\t\"process_mrelease\",\n\t\t\t\t\"pselect6\",\n\t\t\t\t\"pselect6_time64\",\n\t\t\t\t\"pwrite64\",\n\t\t\t\t\"pwritev\",\n\t\t\t\t\"pwritev2\",\n\t\t\t\t\"read\",\n\t\t\t\t\"readahead\",\n\t\t\t\t\"readlink\",\n\t\t\t\t\"readlinkat\",\n\t\t\t\t\"readv\",\n\t\t\t\t\"recv\",\n\t\t\t\t\"recvfrom\",\n\t\t\t\t\"recvmmsg\",\n\t\t\t\t\"recvmmsg_time64\",\n\t\t\t\t\"recvmsg\",\n\t\t\t\t\"remap_file_pages\",\n\t\t\t\t\"removexattr\",\n\t\t\t\t\"removexattrat\",\n\t\t\t\t\"rename\",\n\t\t\t\t\"renameat\",\n\t\t\t\t\"renameat2\",\n\t\t\t\t\"restart_syscall\",\n\t\t\t\t\"riscv_hwprobe\",\n\t\t\t\t\"rmdir\",\n\t\t\t\t\"rseq\",\n\t\t\t\t\"rt_sigaction\",\n\t\t\t\t\"rt_sigpending\",\n\t\t\t\t\"rt_sigprocmask\",\n\t\t\t\t\"rt_sigqueueinfo\",\n\t\t\t\t\"rt_sigreturn\",\n\t\t\t\t\"rt_sigsuspend\",\n\t\t\t\t\"rt_sigtimedwait\",\n\t\t\t\t\"rt_sigtimedwait_time64\",\n\t\t\t\t\"rt_tgsigqueueinfo\",\n\t\t\t\t\"sched_getaffinity\",\n\t\t\t\t\"sched_getattr\",\n\t\t\t\t\"sched_getparam\",\n\t\t\t\t\"sched_get_priority_max\",\n\t\t\t\t\"sched_get_priority_min\",\n\t\t\t\t\"sched_getscheduler\",\n\t\t\t\t\"sched_rr_get_interval\",\n\t\t\t\t\"sched_rr_get_interval_time64\",\n\t\t\t\t\"sched_setaffinity\",\n\t\t\t\t\"sched_setattr\",\n\t\t\t\t\"sched_setparam\",\n\t\t\t\t\"sched_setscheduler\",\n\t\t\t\t\"sched_yield\",\n\t\t\t\t\"seccomp\",\n\t\t\t\t\"select\",\n\t\t\t\t\"semctl\",\n\t\t\t\t\"semget\",\n\t\t\t\t\"semop\",\n\t\t\t\t\"semtimedop\",\n\t\t\t\t\"semtimedop_time64\",\n\t\t\t\t\"send\",\n\t\t\t\t\"sendfile\",\n\t\t\t\t\"sendfile64\",\n\t\t\t\t\"sendmmsg\",\n\t\t\t\t\"sendmsg\",\n\t\t\t\t\"sendto\",\n\t\t\t\t\"setfsgid\",\n\t\t\t\t\"setfsgid32\",\n\t\t\t\t\"setfsuid\",\n\t\t\t\t\"setfsuid32\",\n\t\t\t\t\"setgid\",\n\t\t\t\t\"setgid32\",\n\t\t\t\t\"setgroups\",\n\t\t\t\t\"setgroups32\",\n\t\t\t\t\"setitimer\",\n\t\t\t\t\"setpgid\",\n\t\t\t\t\"setpriority\",\n\t\t\t\t\"setregid\",\n\t\t\t\t\"setregid32\",\n\t\t\t\t\"setresgid\",\n\t\t\t\t\"setresgid32\",\n\t\t\t\t\"setresuid\",\n\t\t\t\t\"setresuid32\",\n\t\t\t\t\"setreuid\",\n\t\t\t\t\"setreuid32\",\n\t\t\t\t\"setrlimit\",\n\t\t\t\t\"set_robust_list\",\n\t\t\t\t\"setsid\",\n\t\t\t\t\"setsockopt\",\n\t\t\t\t\"set_thread_area\",\n\t\t\t\t\"set_tid_address\",\n\t\t\t\t\"setuid\",\n\t\t\t\t\"setuid32\",\n\t\t\t\t\"setxattr\",\n\t\t\t\t\"setxattrat\",\n\t\t\t\t\"shmat\",\n\t\t\t\t\"shmctl\",\n\t\t\t\t\"shmdt\",\n\t\t\t\t\"shmget\",\n\t\t\t\t\"shutdown\",\n\t\t\t\t\"sigaltstack\",\n\t\t\t\t\"signalfd\",\n\t\t\t\t\"signalfd4\",\n\t\t\t\t\"sigprocmask\",\n\t\t\t\t\"sigreturn\",\n\t\t\t\t\"socketcall\",\n\t\t\t\t\"socketpair\",\n\t\t\t\t\"splice\",\n\t\t\t\t\"stat\",\n\t\t\t\t\"stat64\",\n\t\t\t\t\"statfs\",\n\t\t\t\t\"statfs64\",\n\t\t\t\t\"statmount\",\n\t\t\t\t\"statx\",\n\t\t\t\t\"symlink\",\n\t\t\t\t\"symlinkat\",\n\t\t\t\t\"sync\",\n\t\t\t\t\"sync_file_range\",\n\t\t\t\t\"syncfs\",\n\t\t\t\t\"sysinfo\",\n\t\t\t\t\"tee\",\n\t\t\t\t\"tgkill\",\n\t\t\t\t\"time\",\n\t\t\t\t\"timer_create\",\n\t\t\t\t\"timer_delete\",\n\t\t\t\t\"timer_getoverrun\",\n\t\t\t\t\"timer_gettime\",\n\t\t\t\t\"timer_gettime64\",\n\t\t\t\t\"timer_settime\",\n\t\t\t\t\"timer_settime64\",\n\t\t\t\t\"timerfd_create\",\n\t\t\t\t\"timerfd_gettime\",\n\t\t\t\t\"timerfd_gettime64\",\n\t\t\t\t\"timerfd_settime\",\n\t\t\t\t\"timerfd_settime64\",\n\t\t\t\t\"times\",\n\t\t\t\t\"tkill\",\n\t\t\t\t\"truncate\",\n\t\t\t\t\"truncate64\",\n\t\t\t\t\"ugetrlimit\",\n\t\t\t\t\"umask\",\n\t\t\t\t\"uname\",\n\t\t\t\t\"unlink\",\n\t\t\t\t\"unlinkat\",\n\t\t\t\t\"uretprobe\",\n\t\t\t\t\"utime\",\n\t\t\t\t\"utimensat\",\n\t\t\t\t\"utimensat_time64\",\n\t\t\t\t\"utimes\",\n\t\t\t\t\"vfork\",\n\t\t\t\t\"vmsplice\",\n\t\t\t\t\"wait4\",\n\t\t\t\t\"waitid\",\n\t\t\t\t\"waitpid\",\n\t\t\t\t\"write\",\n\t\t\t\t\"writev\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\"\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"process_vm_readv\",\n\t\t\t\t\"process_vm_writev\",\n\t\t\t\t\"ptrace\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"includes\": {\n\t\t\t\t\"minKernel\": \"4.8\"\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"socket\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"args\": [\n\t\t\t\t{\n\t\t\t\t\t\"index\": 0,\n\t\t\t\t\t\"value\": 38,\n\t\t\t\t\t\"op\": \"SCMP_CMP_LT\"\n\t\t\t\t}\n\t\t\t]\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"socket\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"args\": [\n\t\t\t\t{\n\t\t\t\t\t\"index\": 0,\n\t\t\t\t\t\"value\": 39,\n\t\t\t\t\t\"op\": \"SCMP_CMP_EQ\"\n\t\t\t\t}\n\t\t\t]\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"socket\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"args\": [\n\t\t\t\t{\n\t\t\t\t\t\"index\": 0,\n\t\t\t\t\t\"value\": 40,\n\t\t\t\t\t\"op\": \"SCMP_CMP_GT\"\n\t\t\t\t}\n\t\t\t]\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"personality\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"args\": [\n\t\t\t\t{\n\t\t\t\t\t\"index\": 0,\n\t\t\t\t\t\"value\": 0,\n\t\t\t\t\t\"op\": \"SCMP_CMP_EQ\"\n\t\t\t\t}\n\t\t\t]\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"personality\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"args\": [\n\t\t\t\t{\n\t\t\t\t\t\"index\": 0,\n\t\t\t\t\t\"value\": 8,\n\t\t\t\t\t\"op\": \"SCMP_CMP_EQ\"\n\t\t\t\t}\n\t\t\t]\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"personality\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"args\": [\n\t\t\t\t{\n\t\t\t\t\t\"index\": 0,\n\t\t\t\t\t\"value\": 131072,\n\t\t\t\t\t\"op\": \"SCMP_CMP_EQ\"\n\t\t\t\t}\n\t\t\t]\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"personality\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"args\": [\n\t\t\t\t{\n\t\t\t\t\t\"index\": 0,\n\t\t\t\t\t\"value\": 131080,\n\t\t\t\t\t\"op\": \"SCMP_CMP_EQ\"\n\t\t\t\t}\n\t\t\t]\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"personality\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"args\": [\n\t\t\t\t{\n\t\t\t\t\t\"index\": 0,\n\t\t\t\t\t\"value\": 4294967295,\n\t\t\t\t\t\"op\": \"SCMP_CMP_EQ\"\n\t\t\t\t}\n\t\t\t]\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"sync_file_range2\",\n\t\t\t\t\"swapcontext\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"includes\": {\n\t\t\t\t\"arches\": [\n\t\t\t\t\t\"ppc64le\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"arm_fadvise64_64\",\n\t\t\t\t\"arm_sync_file_range\",\n\t\t\t\t\"sync_file_range2\",\n\t\t\t\t\"breakpoint\",\n\t\t\t\t\"cacheflush\",\n\t\t\t\t\"set_tls\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"includes\": {\n\t\t\t\t\"arches\": [\n\t\t\t\t\t\"arm\",\n\t\t\t\t\t\"arm64\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"arch_prctl\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"includes\": {\n\t\t\t\t\"arches\": [\n\t\t\t\t\t\"amd64\",\n\t\t\t\t\t\"x32\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"modify_ldt\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"includes\": {\n\t\t\t\t\"arches\": [\n\t\t\t\t\t\"amd64\",\n\t\t\t\t\t\"x32\",\n\t\t\t\t\t\"x86\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"s390_pci_mmio_read\",\n\t\t\t\t\"s390_pci_mmio_write\",\n\t\t\t\t\"s390_runtime_instr\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"includes\": {\n\t\t\t\t\"arches\": [\n\t\t\t\t\t\"s390\",\n\t\t\t\t\t\"s390x\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"riscv_flush_icache\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"includes\": {\n\t\t\t\t\"arches\": [\n\t\t\t\t\t\"riscv64\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"open_by_handle_at\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"includes\": {\n\t\t\t\t\"caps\": [\n\t\t\t\t\t\"CAP_DAC_READ_SEARCH\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"bpf\",\n\t\t\t\t\"clone\",\n\t\t\t\t\"clone3\",\n\t\t\t\t\"fanotify_init\",\n\t\t\t\t\"fsconfig\",\n\t\t\t\t\"fsmount\",\n\t\t\t\t\"fsopen\",\n\t\t\t\t\"fspick\",\n\t\t\t\t\"lookup_dcookie\",\n\t\t\t\t\"lsm_get_self_attr\",\n\t\t\t\t\"lsm_list_modules\",\n\t\t\t\t\"lsm_set_self_attr\",\n\t\t\t\t\"mount\",\n\t\t\t\t\"mount_setattr\",\n\t\t\t\t\"move_mount\",\n\t\t\t\t\"open_tree\",\n\t\t\t\t\"perf_event_open\",\n\t\t\t\t\"quotactl\",\n\t\t\t\t\"quotactl_fd\",\n\t\t\t\t\"setdomainname\",\n\t\t\t\t\"sethostname\",\n\t\t\t\t\"setns\",\n\t\t\t\t\"syslog\",\n\t\t\t\t\"umount\",\n\t\t\t\t\"umount2\",\n\t\t\t\t\"unshare\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"includes\": {\n\t\t\t\t\"caps\": [\n\t\t\t\t\t\"CAP_SYS_ADMIN\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"clone\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"args\": [\n\t\t\t\t{\n\t\t\t\t\t\"index\": 0,\n\t\t\t\t\t\"value\": 2114060288,\n\t\t\t\t\t\"op\": \"SCMP_CMP_MASKED_EQ\"\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"excludes\": {\n\t\t\t\t\"caps\": [\n\t\t\t\t\t\"CAP_SYS_ADMIN\"\n\t\t\t\t],\n\t\t\t\t\"arches\": [\n\t\t\t\t\t\"s390\",\n\t\t\t\t\t\"s390x\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"clone\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"args\": [\n\t\t\t\t{\n\t\t\t\t\t\"index\": 1,\n\t\t\t\t\t\"value\": 2114060288,\n\t\t\t\t\t\"op\": \"SCMP_CMP_MASKED_EQ\"\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"comment\": \"s390 parameter ordering for clone is different\",\n\t\t\t\"includes\": {\n\t\t\t\t\"arches\": [\n\t\t\t\t\t\"s390\",\n\t\t\t\t\t\"s390x\"\n\t\t\t\t]\n\t\t\t},\n\t\t\t\"excludes\": {\n\t\t\t\t\"caps\": [\n\t\t\t\t\t\"CAP_SYS_ADMIN\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"clone3\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ERRNO\",\n\t\t\t\"errnoRet\": 38,\n\t\t\t\"excludes\": {\n\t\t\t\t\"caps\": [\n\t\t\t\t\t\"CAP_SYS_ADMIN\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"reboot\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"includes\": {\n\t\t\t\t\"caps\": [\n\t\t\t\t\t\"CAP_SYS_BOOT\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"chroot\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"includes\": {\n\t\t\t\t\"caps\": [\n\t\t\t\t\t\"CAP_SYS_CHROOT\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"delete_module\",\n\t\t\t\t\"init_module\",\n\t\t\t\t\"finit_module\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"includes\": {\n\t\t\t\t\"caps\": [\n\t\t\t\t\t\"CAP_SYS_MODULE\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"acct\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"includes\": {\n\t\t\t\t\"caps\": [\n\t\t\t\t\t\"CAP_SYS_PACCT\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"kcmp\",\n\t\t\t\t\"pidfd_getfd\",\n\t\t\t\t\"process_madvise\",\n\t\t\t\t\"process_vm_readv\",\n\t\t\t\t\"process_vm_writev\",\n\t\t\t\t\"ptrace\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"includes\": {\n\t\t\t\t\"caps\": [\n\t\t\t\t\t\"CAP_SYS_PTRACE\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"iopl\",\n\t\t\t\t\"ioperm\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"includes\": {\n\t\t\t\t\"caps\": [\n\t\t\t\t\t\"CAP_SYS_RAWIO\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"settimeofday\",\n\t\t\t\t\"stime\",\n\t\t\t\t\"clock_settime\",\n\t\t\t\t\"clock_settime64\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"includes\": {\n\t\t\t\t\"caps\": [\n\t\t\t\t\t\"CAP_SYS_TIME\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"vhangup\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"includes\": {\n\t\t\t\t\"caps\": [\n\t\t\t\t\t\"CAP_SYS_TTY_CONFIG\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"get_mempolicy\",\n\t\t\t\t\"mbind\",\n\t\t\t\t\"set_mempolicy\",\n\t\t\t\t\"set_mempolicy_home_node\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"includes\": {\n\t\t\t\t\"caps\": [\n\t\t\t\t\t\"CAP_SYS_NICE\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"syslog\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"includes\": {\n\t\t\t\t\"caps\": [\n\t\t\t\t\t\"CAP_SYSLOG\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"bpf\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"includes\": {\n\t\t\t\t\"caps\": [\n\t\t\t\t\t\"CAP_BPF\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"perf_event_open\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"includes\": {\n\t\t\t\t\"caps\": [\n\t\t\t\t\t\"CAP_PERFMON\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"io_uring_enter\",\n\t\t\t\t\"io_uring_register\",\n\t\t\t\t\"io_uring_setup\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\"\n\t\t}\n\t]\n}\nSWAPPER-SECCOMP\n"
+            ]
+          }
+        ],
+        "ready": [
+          {
+            "docker_image_or_container": "swapper/ds4-dfm-rs:f6404dd",
+            "container": "swapper-deepseek-v41-flash-1017"
+          },
+          {
+            "file": "{{HOME}}/.cache/deepseek-v41-flash-1017/DeepSeek-V4.1-Flash-vq8sh14-q4k-mtpnative.gguf"
+          },
+          {
+            "file": "{{HOME}}/.cache/deepseek-v41-flash-1017/deepseek-engram/model-00047-of-00048.safetensors"
+          },
+          {
+            "file": "{{HOME}}/.cache/deepseek-v41-flash-1017/deepseek-engram/model-00048-of-00048.safetensors"
+          },
+          {
+            "file": "{{HOME}}/.cache/deepseek-v41-flash-1017/DeepSeek-V4.1-Flash.vision.gguf"
+          }
+        ]
+      },
+      "footprint": {
+        "dirs": [
+          "{{HOME}}/.cache/deepseek-v41-flash-1017"
+        ]
+      },
+      "docker_run": [
+        "--network",
+        "host",
+        "--ipc",
+        "host",
+        "--gpus",
+        "all",
+        "--ulimit",
+        "memlock=-1",
+        "--ulimit",
+        "stack=67108864",
+        "--security-opt",
+        "seccomp={{HOME}}/.cache/deepseek-v41-flash-1017/seccomp/seccomp.json",
+        "--restart",
+        "unless-stopped",
+        "-e",
+        "VISION=on",
+        "-e",
+        "MTP=auto",
+        "-e",
+        "MEM_BUDGET_MB=110000",
+        "-e",
+        "SERVED_NAME=deepseek-v4.1-flash-1017",
+        "-e",
+        "HOST=127.0.0.1",
+        "-e",
+        "PORT={{API_PORT}}",
+        "-v",
+        "{{HOME}}/.cache/deepseek-v41-flash-1017:/models:ro",
+        "--entrypoint",
+        "bash",
+        "swapper/ds4-dfm-rs:f6404dd",
+        "-c",
+        "exec /opt/ds4/ds4-server --cuda -m /models/DeepSeek-V4.1-Flash-vq8sh14-q4k-mtpnative.gguf --engram-dir /models/deepseek-engram --vision-gguf /models/DeepSeek-V4.1-Flash.vision.gguf --mem-budget-mb ${MEM_BUDGET_MB} --mtp-mode ${MTP} --model-id ${SERVED_NAME} --host ${HOST} --port ${PORT} --no-update-check"
+      ]
     }
   },
 
@@ -2181,6 +2337,28 @@
       "timeout": 7200,
       "dockerfile": [
         "FROM vllm/vllm-openai@sha256:63a160daa7b2c7eac713d2097c6d84d52d4ccf9a935788acdd610a563d39d286"
+      ]
+    },
+
+    "ds4-dfm-rs": {
+      "_comment": "Baekpica's ds4-dfm-rs engine for DeepSeek V4.1 (the engine the DeepSeek-V4.1-Flash-1017-DGX-Spark recipe pins), built with its own `make cuda-spark` for the GB10 (sm_121a) on nvidia/cuda:13.0.0-devel, pinned by digest; the Rust toolchain comes from the engine repo's own rust-toolchain.toml (1.98.0). One image for serving and for the one-shot download.",
+      "image": "swapper/ds4-dfm-rs:f6404dd",
+      "free_gb": 40,
+      "mem_gb": 16,
+      "timeout": 14400,
+      "args": {
+        "DS4_COMMIT": "f6404ddbdbe917d9f1c0ceb65fc5e69380183a10"
+      },
+      "dockerfile": [
+        "FROM nvidia/cuda:13.0.0-devel-ubuntu24.04@sha256:1e8ac7a54c184a1af8ef2167f28fa98281892a835c981ebcddb1fad04bdd452d",
+        "ARG DS4_REPO=https://github.com/Baekpica/ds4-dfm-rs.git",
+        "ARG DS4_COMMIT",
+        "RUN apt-get update && apt-get install -y --no-install-recommends build-essential ca-certificates curl git pkg-config && rm -rf /var/lib/apt/lists/*",
+        "ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH",
+        "RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none --no-modify-path",
+        "WORKDIR /opt/ds4",
+        "RUN git init -q . && git remote add origin \"$DS4_REPO\" && git fetch -q --depth 1 origin \"$DS4_COMMIT\" && git checkout -q FETCH_HEAD && rustup toolchain install",
+        "RUN make -j\"$(nproc)\" cuda-spark && test -x ./ds4-server"
       ]
     }
   },

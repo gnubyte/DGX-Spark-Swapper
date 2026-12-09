@@ -1,5 +1,38 @@
 # Changelog
 
+## 2026.12.9
+
+- **DeepSeek V4.1 Flash 1017 on the DGX Spark** (*experimental*): DeepSeek's October 17 update of
+  V4.1 Flash in Baekpica's vector-quantized GGUF, sized for one 128 GB Spark, on ds4-dfm-rs v0.1.3
+  — the engine the recipe [dedene/DeepSeek-V4.1-Flash-1017-DGX-Spark](https://github.com/dedene/DeepSeek-V4.1-Flash-1017-DGX-Spark)
+  was built for. Images in, tool calls, the model's own 1,048,576-token window.
+  - **Install** builds the engine from its pinned commit (`make cuda-spark`, sm_121a, on
+    nvidia/cuda:13.0.0-devel pinned by digest) and downloads about 318 GB: the 113.6 GB base joined
+    from 40 parts in place, the two 1017 Engram shards (189 GiB) and the 0.9 GB vision sidecar, each
+    file checked against the recipe's pinned SHA256SUMS by the recipe's own download.sh, run inside
+    the engine image. Resumable, and a no-op once the files are there. About 3–5 hours on a Spark.
+  - **The window is the model's own**: ds4-server reads 1,048,576 tokens from the model and refuses
+    `--ctx`, and serves one request at a time (concurrent requests queue), so the card offers no
+    windows to choose. The start gate waits for 115 GiB free: the recipe measures 111–113 GB used
+    once loaded, also at a 110K-token prompt. The base is memory-mapped with no container memory
+    limit (a cgroup cap would evict exactly those pages).
+  - **io_uring**: the container runs Docker's default seccomp profile with the three io_uring
+    syscalls allowed, written to the box at install. The engine reads Engram rows with io_uring;
+    without it the engine silently falls back to serial preads (prefill 147 instead of ~1,100
+    tok/s). The boot log says which path runs.
+  - **What to expect**: the quantization is lossy on purpose — the recipe's card says it picks the
+    same next token as the full model 69–79% of the time — and the engine is young (v0.1.3).
+    dedene's Spark agent benchmark (thinking off, temperature 0, one request at a time) measured
+    39.4 tok/s decode weighted over code, prose and tool calls, 1,145 prefill at ~32K and 12.1
+    agent-loop steps per minute; its prompt-injection resistance was the best of the five models
+    compared there. Spark Swapper measures it on your box after the first load.
+  - Thinking is off unless the request asks for it (a top-level `"thinking": {"type": "enabled"}`
+    or `reasoning_effort`); the reasoning comes back in `message.reasoning_content`. DeepSeek
+    recommends temperature 1.0 and top_p 1.0. The server has no API key of its own, so the HTTPS
+    front enforces it, as with the TensorFold 27B and Nemotron cards.
+  - The Engram tables must be the 1017 shards this card downloads: the V4.1 ones load without an
+    error and quietly run a mismatched model. The download fetches only the 1017 ones.
+
 ## 2026.12.8
 
 - **Images and Video: two new tabs that make pictures and videos with models on the box, beside the chat model or
