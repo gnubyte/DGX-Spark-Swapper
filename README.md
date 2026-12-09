@@ -123,6 +123,7 @@ also shows what it holds in memory and the fastest the box's memory bandwidth le
 | **Qwen4 35B-A3B NVFP4** (vLLM Qwen4 image, MTP drafts) — takes images · *experimental* | [RadixArk/Qwen4-35B-A3B-NVFP4](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) · [tonyd2wild/Qwen4-35B-A3B-DGX-Spark](https://github.com/tonyd2wild/Qwen4-35B-A3B-DGX-Spark) | 262,144 (131,072 or 524,288) | 48.1 prose · 140.9 across 4, a ~9.6K-token prompt in 1.79 s (tonyd2wild's Spark runs) · 46.9 GB of weights, the SGLang card's download |
 | **Qwen4 35B-A3B NVFP4** (SGLang Qwen4 branch, DFlash2 drafts) — takes images · *experimental* | [RadixArk/Qwen4-35B-A3B-NVFP4](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) + [RadixArk/Qwen4-35B-A3B-Dflash2](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2) · [SGLang cookbook](https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen4-35B-A3B) | 262,144 (131,072 or 524,288) | 49.1 prose · 115.6 across 4 ([tonyd2wild's Spark runs](https://github.com/tonyd2wild/Qwen4-35B-A3B-DGX-Spark)); SGLang's 104.1 is at the drafter card's acceptance (4.35 a step, against 2.09 on prose) · 46.9 GB of weights |
 | **Ripple 65B Preview** AD-Q4_K_M, AD-Q6_K or Q8_0 (llama.cpp b12973 CUDA, DFlash2 drafts optional) — text only · *experimental* | [AtomicChat/Ripple-65B-Preview-GGUF](https://huggingface.co/AtomicChat/Ripple-65B-Preview-GGUF) + [Beinsezii/Ripple-65B-Preview-DFlash2-GGUF](https://huggingface.co/Beinsezii/Ripple-65B-Preview-DFlash2-GGUF) · [Ricursive's model card](https://huggingface.co/ricursiveAI/Ripple-65B-Preview) | 32,768 to 262,144 (131,072 by default) | ≈5.4 AD-Q4_K_M, ≈3.6 AD-Q6_K, ≈3.0 Q8_0, all estimates from Myric's Spark runs on another build; 16.9 with DFlash2 drafts in greedy runs, much less at the card's temperature 1.0; measured on your box · 40–69 GB of weights + a 4.3 GB drafter |
+| **DeepSeek V4.1 Flash 1017** (ds4-dfm-rs, VQ-GGUF ~1.6-bit experts, MTP) — images, tool calls · *experimental* | [dedene/DeepSeek-V4.1-Flash-1017-DGX-Spark](https://github.com/dedene/DeepSeek-V4.1-Flash-1017-DGX-Spark) · [Baekpica/DeepSeek-V4.1-Flash-1017-VQ-GGUF](https://huggingface.co/Baekpica/DeepSeek-V4.1-Flash-1017-VQ-GGUF) | 1,048,576 (the model's own; the engine refuses --ctx) | 39.4 decode · 1,145 prefill at ~32K (dedene's Spark agent benchmark, io_uring on); measured on your box · 105.8 GiB of weights in memory + 189 GiB of Engram tables read from the SSD |
 | **Nemotron 3.5 Bolt** 74B-A9B (TensorFold Zig engine, IQ2_XXS + NVFP4, LiLiCorr drafts) | [MiaAI-Lab/Nemotron-3.5-Bolt-TensorFold-DGX-Spark](https://github.com/MiaAI-Lab/Nemotron-3.5-Bolt-TensorFold-DGX-Spark) | 262,144 | 73.7 prose · 137.3 code · 240.3 across 8 · 16 streams, 23 GB of weights |
 | **Nemotron 3.5 Lightning** 30B-A3B (SGLang, DSpark) | [MiaAI-Lab/Nemotron3.5-Lightning-DGX-Spark-RTX-5090-6000-PRO](https://github.com/MiaAI-Lab/Nemotron3.5-Lightning-DGX-Spark-RTX-5090-6000-PRO) | 1,048,576 | ≈124 · ≈355 across 8 (community measurement with vLLM; the recipe publishes none) |
 | **Laguna S 2.1** 118B (vLLM 0.25.1, NVFP4, DFlash) | [MiaAI-Lab/Laguna-S-2.1-DGX-Spark-RTX-6000-PRO](https://github.com/MiaAI-Lab/Laguna-S-2.1-DGX-Spark-RTX-6000-PRO) | 262,144 | 76.7 · 139.6 across 4 (the recipe's chart) |
@@ -235,6 +236,30 @@ with `<think>`); llama.cpp's `--reasoning off` doesn't stop it, so the card does
 Ricursive's own Spark launcher (`spark.py`: SGLang with the NVFP4 weights and DFlash2 tree drafts,
 about 19.5 tok/s in their figures, at most 131,072 tokens, run outside Docker) is faster but isn't
 packaged here. Not yet run on a Spark with Spark Swapper.
+
+**DeepSeek V4.1 Flash 1017** (DeepSeek's October 17 update of V4.1 Flash, MIT) is Baekpica's
+vector-quantized GGUF sized for one 128 GB Spark: routed experts at about 1.6 bits a weight,
+everything else q4_K, the model's own three-tower MTP drafter embedded in the base, and the
+**1017 Engram tables** (189 GiB) read from the SSD a row at a time as they are needed. It runs
+on **ds4-dfm-rs** v0.1.3, the engine the recipe
+([dedene/DeepSeek-V4.1-Flash-1017-DGX-Spark](https://github.com/dedene/DeepSeek-V4.1-Flash-1017-DGX-Spark))
+was built for; the install builds that engine from its pinned commit (`make cuda-spark`, sm_121a)
+and downloads about 318 GB — the 113.6 GB base joined from 40 parts in place, the two 1017 Engram
+shards and the 0.9 GB vision sidecar — each file checked against the recipe's pinned SHA256SUMS.
+The window is the model's own 1,048,576 tokens: ds4-server reads it from the model and refuses
+`--ctx`, and serves **one request at a time** (concurrent requests queue). The server takes about
+110 GB of the Spark's 121, so stop every other model server first; the card's start waits for 115
+GiB free. The container runs Docker's default seccomp profile with the three io_uring syscalls
+allowed (the engine reads Engram rows with io_uring; without it prefill drops from ~1,100 to
+~147 tok/s). The quantization is lossy on purpose — the recipe's card says it picks the same next
+token as the full model 69–79% of the time — and the engine is young (v0.1.3). Thinking is off
+unless the request asks for it (a top-level `"thinking": {"type": "enabled"}` or
+`reasoning_effort`); the reasoning comes back in `message.reasoning_content`. DeepSeek recommends
+temperature 1.0 and top_p 1.0. dedene's Spark agent benchmark (thinking off, one request at a
+time) measured 39.4 tok/s decode weighted over code, prose and tool calls, 1,145 prefill at ~32K
+and 12.1 agent-loop steps per minute; its prompt-injection resistance was the best of the five
+models compared there. The Engram tables must be the 1017 shards this card downloads: the V4.1
+ones load without an error and quietly run a mismatched model.
 
 Weights live in the shared Hugging Face cache (`~/.cache/huggingface/hub`), so two models
 that use the same checkpoint — the Flash Next recipe and the vLLM FP4 card — take the disk

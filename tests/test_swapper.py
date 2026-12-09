@@ -2571,7 +2571,7 @@ class MemoryHeldTests(LinuxEdition):
     pool for many chats, says so in its memory strip. The demo's memory is what its tenants leave of its box, so its
     bar adds up the same way, and its room checks see what runs."""
 
-    ONE_CHAT = {"tf27b", "tfflash", "bolt", "nemotron", "laguna", "flash"}
+    ONE_CHAT = {"tf27b", "tfflash", "bolt", "nemotron", "laguna", "flash", "deepseek"}
     HELD = ("weights", "kv", "state", "mmproj", "draft")
 
     def status_serving(self, platform: str, key: str, total: float, available: float) -> dict:
