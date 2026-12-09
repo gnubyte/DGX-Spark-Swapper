@@ -464,6 +464,21 @@ class ConfigTests(unittest.TestCase):
     def test_root_user_home(self):
         self.assertEqual(config.site_values({"openclaw": {"user": "root"}})["HOME"], "/root")
 
+    def test_public_host_placeholder_and_allowed_host(self):
+        # the site's public_host becomes {{PUBLIC_HOST}} for catalog entries, so a loopback-bound server that
+        # checks the Host header (TensorFold's) can be told to trust the address clients come through
+        self.assertEqual(config.site_values({"public_host": "192.168.68.69"})["PUBLIC_HOST"], "192.168.68.69")
+        self.assertEqual(config.site_values({})["PUBLIC_HOST"], "127.0.0.1", "the default is loopback")
+        # an IPv6 literal is bracketed: the engine refuses a bare one as --allowed-host
+        self.assertEqual(config.site_values({"public_host": "fe80::1"})["PUBLIC_HOST"], "[fe80::1]")
+        self.assertEqual(config.site_values({"public_host": "[fe80::1]"})["PUBLIC_HOST"], "[fe80::1]")
+        merged = config.merge(site(), CATALOG, hardware.NVIDIA_GB10)["models"]
+        # the three TensorFold recipe cards whose engine has the loopback Host guard
+        self.assertEqual(merged["glm53"]["env"]["SERVE_EXTRA_ARGS"], "--allowed-host 10.0.0.5")
+        for key in ("tfflash", "bolt"):
+            self.assertIn("--allowed-host", merged[key]["start"], key)
+            self.assertEqual(merged[key]["start"][-1], "10.0.0.5", key)
+
 
 # ─────────────────────────────── hardware ───────────────────────────────
 

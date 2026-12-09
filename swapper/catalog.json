@@ -71,7 +71,7 @@
       "recommended": true,
       "kind": "recipe-script",
       "dir": "{{HOME}}/Qwen3.8-Flash-Next-Single-DGX-Spark-TensorFold",
-      "start": ["bash", "./start.sh"],
+      "start": ["bash", "./start.sh", "--allowed-host", "{{PUBLIC_HOST}}"],
       "stop": ["bash", "./stop.sh"],
       "run_as": "user",
       "env": { "HOST": "127.0.0.1", "WAIT_TIMEOUT": "3000", "TENSORFOLD_API_KEY": "{{API_KEY}}" },
@@ -840,7 +840,7 @@
       "engine": "TensorFold Zig engine · IQ2_XXS + NVFP4 · LiLiCorr drafts",
       "kind": "recipe-script",
       "dir": "{{HOME}}/Nemotron-3.5-Bolt-TensorFold-DGX-Spark",
-      "start": ["bash", "./start.sh"],
+      "start": ["bash", "./start.sh", "--allowed-host", "{{PUBLIC_HOST}}"],
       "stop": ["bash", "./stop.sh"],
       "run_as": "user",
       "env": { "HOST": "127.0.0.1", "WAIT_TIMEOUT": "1800", "TENSORFOLD_API_KEY": "{{API_KEY}}" },
@@ -2090,7 +2090,8 @@
         "PARALLEL": "4",
         "VISION": "1",
         "DRAFTER": "dflash2",
-        "THINKING": "0"
+        "THINKING": "0",
+        "SERVE_EXTRA_ARGS": "--allowed-host {{PUBLIC_HOST}}"
       },
       "own_key": true,
       "container": "glm53-spark",
@@ -2202,7 +2203,7 @@
         "Experimental, and the recipe's own engine is young (TensorFold 81de26f6 with 58 patches, built on the box): the install builds it (~40 GiB of image, about an hour). The checkpoint is Mia's AI Lab's EXL3 2.5bpw quantization of zai-org/GLM-5.3-Flash (~95 GiB, ~100 GiB in memory).",
         "The DFlash2 drafter (incoai/GLM-5.3-Flash-DFlash2) is CC BY-NC-ND 4.0 — non-commercial. The card downloads and uses it by default; turn the DFlash2 drafts switch off (or set DRAFTER=none) to serve without it. The 2.5bpw checkpoint has no MTP layer, so DRAFTER=mtp is not an option here.",
         "One Spark, one rank (TP=1). The recipe's two-Spark (TP=2) and four-Spark (TP=4) modes, its block-FP8 and 4bpw checkpoints, and its abliterated weights need more than this box or a gated download, so they aren't offered here. The window is the recipe's single-Spark maximum (768K); the model's native 1M needs the four-Spark build.",
-        "The server checks the API key (TENSORFOLD_API_KEY, which Spark Swapper sets). It binds to 127.0.0.1; other machines reach it through the HTTPS front. Thinking is off by default — a request asks for it with a top-level thinking field or reasoning_effort. Images go in as image_url parts and video as video_url parts (the image is built with FFmpeg).",
+        "The server checks the API key (TENSORFOLD_API_KEY, which Spark Swapper sets). It binds to 127.0.0.1; other machines reach it through the HTTPS front, whose proxied Host is the box's public address — the card passes that address as --allowed-host so the engine's loopback Host guard (a DNS-rebinding check) accepts it instead of answering 403. Thinking is off by default — a request asks for it with a top-level thinking field or reasoning_effort. Images go in as image_url parts and video as video_url parts (the image is built with FFmpeg).",
         "The recipe guards its own memory: it refuses to start with under 100 GiB available (MIN_AVAIL_GIB) and a memory guard stops the server if available memory stays under 2.5 GiB. The card's start waits for 110 GiB free first."
       ],
       "install": {

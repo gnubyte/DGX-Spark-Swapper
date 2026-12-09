@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026.12.9.2
+
+- **The TensorFold servers answer through the HTTPS front again.** The engine refuses a request whose `Host`
+  it doesn't recognise when it is bound to loopback — a DNS-rebinding check — and the HTTPS front proxies a
+  request under the box's public address as its `Host`, so the first request from another machine (the
+  Connect tab's "say hello", a vision request, any chat from a phone or laptop) came back a 403: *"Host header
+  is not allowed on this loopback bind"*. The GLM-5.3-Flash, Qwen3.8 Flash Next and Nemotron 3.5 Bolt cards
+  now pass the box's public address to the server as `--allowed-host` (GLM through the recipe's
+  `SERVE_EXTRA_ARGS`, Flash Next and Bolt as extra `start.sh` arguments), so the front's proxied `Host` is
+  trusted. The site config's `public_host` is now available to catalog entries as `{{PUBLIC_HOST}}`. A box
+  whose IP changes still needs its `public_host` updated (the Connect tab shows it) and the model restarted.
+
 ## 2026.12.9.1
 
 - **GLM-5.3-Flash on the DGX Spark** (*experimental*): Z.AI's GLM-5.3-Flash mixture of experts from Mia's

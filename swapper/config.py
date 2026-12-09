@@ -32,8 +32,15 @@ def site_values(site: dict) -> dict:
     oc = site.get("openclaw") or {}
     user = oc.get("user") or "root"
     home = oc.get("home") or ("/root" if user == "root" else f"/home/{user}")
+    # the address other machines use to reach this box (the Connect tab's). A model server bound to
+    # loopback that checks the Host header (TensorFold's) needs it named as trusted to answer through
+    # the HTTPS front, which forwards the client's Host: {{PUBLIC_HOST}} in a card's serve arguments.
+    # An IPv6 literal must be bracketed or the engine refuses the --allowed-host value outright.
+    public_host = str(site.get("public_host") or "127.0.0.1")
+    if ":" in public_host and not public_host.startswith("["):
+        public_host = f"[{public_host}]"
     return {"USER": user, "HOME": home, "API_KEY": str(site.get("api_key", "vllm-local")),
-            "API_PORT": str(site.get("api_port", 8888))}
+            "API_PORT": str(site.get("api_port", 8888)), "PUBLIC_HOST": public_host}
 
 
 LEGACY_V1 = Path(__file__).resolve().parent / "legacy_v1.json"
