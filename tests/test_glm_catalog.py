@@ -60,6 +60,9 @@ class GlmCardTests(unittest.TestCase):
         self.assertIs(m["own_key"], True)
         self.assertEqual(m["env"]["TENSORFOLD_API_KEY"], "sk-test")
         self.assertEqual(m["env"]["HOST"], "127.0.0.1", "the model server stays off the network")
+        # the loopback bind's Host guard must trust the address clients come through, or the HTTPS front's
+        # proxied Host (the box's public address) is refused with a 403
+        self.assertEqual(m["env"]["SERVE_EXTRA_ARGS"], "--allowed-host 127.0.0.1")
         # the engine's template takes thinking as a top-level field, not chat_template_kwargs
         self.assertIs(m["template_kwargs"], False)
         self.assertEqual(m["repo"], REPO)

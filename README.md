@@ -147,8 +147,11 @@ The TensorFold and Nemotron recipes run as the box's user (who is added to the
 `docker` group), bound to `127.0.0.1`; other machines reach them through the HTTPS
 front, which checks the API key. The TensorFold Flash Next and Bolt servers also check it
 themselves (`TENSORFOLD_API_KEY`); the 27B and Lightning ones have no key of their own.
-The vLLM and TabbyAPI models are containers Spark Swapper creates itself, with
-`--api-key`, bound to `127.0.0.1`.
+The front proxies a request under the box's public address as its `Host`, and the TensorFold
+engine refuses a `Host` it doesn't recognise on a loopback bind (a DNS-rebinding check), so
+the Flash Next, Bolt and GLM cards pass that address as `--allowed-host`; without it the first
+request from another machine comes back a 403. The vLLM and TabbyAPI models are containers
+Spark Swapper creates itself, with `--api-key`, bound to `127.0.0.1`.
 
 Inkling 2 Mini isn't supported by a vLLM release yet, so its card runs vLLM's own
 Inkling build (`vllm/vllm-openai:inkling-2-mini`, the arm64 image pinned to commit
@@ -276,9 +279,11 @@ the recipe's cache, so the recipe never needs the host's `hf` CLI; it then build
 about an hour). The recipe guards its own memory: it refuses to start with under 100 GiB available and a
 memory guard stops the server if available memory stays under 2.5 GiB. The card's start waits for 110 GiB
 free first. The server checks the API key (`TENSORFOLD_API_KEY`, which Spark Swapper sets) and binds to
-127.0.0.1; other machines reach it through the HTTPS front. The recipe's two-Spark and four-Spark modes,
-its block-FP8 and 4bpw checkpoints and its gated abliterated weights need more than this box or a gated
-download, so they aren't offered here.
+127.0.0.1; other machines reach it through the HTTPS front, which proxies the request under the box's public
+address as its `Host`. The engine refuses a `Host` it doesn't recognise on a loopback bind (a DNS-rebinding
+check), so the card passes that address as `--allowed-host` — without it the first request from another
+machine comes back a 403. The recipe's two-Spark and four-Spark modes, its block-FP8 and 4bpw checkpoints
+and its gated abliterated weights need more than this box or a gated download, so they aren't offered here.
 
 Weights live in the shared Hugging Face cache (`~/.cache/huggingface/hub`), so two models
 that use the same checkpoint — the Flash Next recipe and the vLLM FP4 card — take the disk
