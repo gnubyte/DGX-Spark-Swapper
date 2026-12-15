@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import signal
@@ -47,6 +48,8 @@ _PROGRESS = re.compile(r"\d+(\.\d+)?%|\d+(\.\d+)?\s*[KMGT]i?B/s|\bETA\b", re.I)
 INFRA = {
     "git": ("git", "Needed to fetch the model recipes and OpenClaw."),
     "docker": ("Docker + NVIDIA GPU passthrough", "Hosts the model containers."),
+    "amd64": ("x86-64 emulation (QEMU)", "Ubuntu's qemu-user-static, so a container built for x86-64 runs on the Spark's "
+                                        "Arm cores: the 3D tab's Blender step (bpy has no Arm build for Linux). Optional."),
     "sglang_recipe": ("Qwen3.8 27B (SGLang) recipe", "MiaAI-Lab/Qwen3.8-27B-SGLang-DGX-Spark"),
     "flash_recipe": ("Qwen3.8 Flash Next (vLLM) recipe", "MiaAI-Lab/Qwen3.8-Flash-Next-Single-DGX-Spark"),
     "vulkan": ("AMD GPU drivers (Vulkan)", "Mesa's RADV driver, which llama.cpp uses to run models on the Radeon 8060S."),
@@ -57,7 +60,7 @@ INFRA = {
     "ssl": ("HTTPS front for the model API", "nginx on :11443 with this page's certificate. It requires the API key, so models without a key of their own aren't open to the network."),
 }
 
-ORDER = ["git", "docker", "vulkan", "llamacpp", "sdcpp", "gpumem", "sglang_recipe", "flash_recipe", "openclaw", "ssl"]
+ORDER = ["git", "docker", "amd64", "vulkan", "llamacpp", "sdcpp", "gpumem", "sglang_recipe", "flash_recipe", "openclaw", "ssl"]
 
 # The Windows edition: what each of its actions is called on the Provisioning tab
 INFRA_WINDOWS = {
@@ -207,7 +210,7 @@ class Installer:
         if self.platform == hardware.AMD_STRIX_HALO:
             keep = {"git", "vulkan", "llamacpp", "sdcpp", "gpumem", "openclaw", "ssl"}
         else:
-            keep = {"git", "docker", "sglang_recipe", "flash_recipe", "openclaw", "ssl"}
+            keep = {"git", "docker", "amd64", "sglang_recipe", "flash_recipe", "openclaw", "ssl"}
         return [a for a in ORDER if a in keep]
 
     @property
@@ -616,6 +619,38 @@ class Installer:
                           env=env, timeout=1800)
         if rc != 0:
             raise InstallFailed(f"apt-get install {' '.join(packages)} failed (exit {rc}).")
+
+    # ── x86-64 emulation (the 3D tab's Blender step) ──
+    BINFMT = Path("/proc/sys/fs/binfmt_misc/qemu-x86_64")
+
+    def _state_amd64(self) -> dict:
+        """Whether the kernel runs x86-64 programs through QEMU (binfmt_misc), as Docker's --platform linux/amd64 needs
+        on an Arm box."""
+        if platform.machine().lower() in ("x86_64", "amd64"):
+            return {"present": True, "detail": "not needed: this box is x86-64"}
+        try:
+            text = self.BINFMT.read_text()
+        except OSError:
+            return {"present": False, "detail": "not installed (x86-64 containers can't run)"}
+        on = text.splitlines()[0].strip() == "enabled" if text else False
+        return {"present": on, "detail": "qemu-x86_64 registered" if on else "registered but disabled"}
+
+    def _do_amd64(self, job: Job):
+        if self._state_amd64()["present"]:
+            job.say("x86-64 emulation is already set up.")
+            return
+        if _host_apk() != "apt":
+            raise InstallFailed("x86-64 emulation is set up with apt (qemu-user-static); this host has no apt.")
+        self._apt(job, "qemu-user-static", "binfmt-support")
+        # the packages register their binfmt entries; make sure the kernel has them now, not only after a reboot
+        for cmd in (["systemctl", "restart", "systemd-binfmt"], ["update-binfmts", "--enable", "qemu-x86_64"]):
+            rc, out = sh(cmd, timeout=60)
+            if out.strip():
+                job.say(out[-400:])
+        st = self._state_amd64()
+        if not st["present"]:
+            raise InstallFailed(f"x86-64 emulation still isn't registered ({st['detail']}).")
+        job.say("✓ x86-64 containers run now (through QEMU, a few times slower than native).")
 
     # ── infrastructure ──
     def _do_git(self, job: Job):

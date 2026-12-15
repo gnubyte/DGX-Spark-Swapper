@@ -21,7 +21,7 @@ import fetch  # noqa: E402
 import hardware  # noqa: E402
 
 CATALOG = json.loads((ROOT / "swapper" / "catalog.json").read_text(encoding="utf-8"))
-SECTIONS = ("images", "videos")
+SECTIONS = ("images", "videos")   # the Music tab's cards: tests/test_music_catalog.py
 # Each kind runs on one platform: the vLLM-Omni image is for the Spark's GB10, sd-server's Vulkan build for Strix Halo.
 KIND_PLATFORM = {"docker": hardware.NVIDIA_GB10, "sdcpp": hardware.AMD_STRIX_HALO}
 MODES = {"beside", "instead", "either"}
@@ -67,7 +67,7 @@ def is_num(v) -> bool:
 class MediaCatalogTests(unittest.TestCase):
     def test_the_sections_come_last_and_explain_themselves(self):
         # Appended after "profiles", so edits to "models" and "voices" never touch the same lines.
-        self.assertEqual(list(CATALOG)[-2:], ["images", "videos"])
+        self.assertEqual(list(CATALOG)[-4:], ["images", "videos", "music", "threed"])
         for sec in SECTIONS:
             self.assertEqual(next(iter(CATALOG[sec])), "_comment")
             self.assertTrue(CATALOG[sec]["_comment"].strip())

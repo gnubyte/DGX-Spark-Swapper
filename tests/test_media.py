@@ -501,7 +501,8 @@ class MediaBase(TempDir):
 # ─────────────────────────────── the catalog ───────────────────────────────
 
 class MediaCatalogTests(unittest.TestCase):
-    TASKS = {"text-to-image", "image-edit", "text-to-video", "image-to-video"}
+    TASKS = {"text-to-image", "image-edit", "text-to-video", "image-to-video", "text-to-music", "text-to-3d",
+             "image-to-3d"}
 
     def test_the_catalogs_picture_and_video_entries_are_well_formed(self):
         # whatever the catalog has (nothing until the entries are added): SPEC §6 and §6.1
@@ -530,10 +531,17 @@ class MediaCatalogTests(unittest.TestCase):
                     published = [v for f, v in zip(run, run[1:]) if f in ("-p", "--publish")]
                     self.assertTrue(published and all(p.startswith("127.0.0.1:{{PORT}}:") for p in published),
                                     f"{where} publishes on 127.0.0.1:{{{{PORT}}}} only")
-                    self.assertTrue("{{SERVED_ID}}" in run or e["served_id"] in run, where)
+                    self.assertTrue("{{SERVED_ID}}" in " ".join(run) or e["served_id"] in " ".join(run), where)
                     self.assertIn("docker", e["install"]["requires"], where)
-                    self.assertIn(e["image"], [s.get("image") for s in steps if s.get("do") == "docker_pull"], where)
-                    self.assertLessEqual({s.get("do") for s in steps}, {"docker_pull", "hf_snapshot"}, where)
+                    builds = {(CATALOG["builds"].get(s.get("build")) or {}).get("image") for s in steps
+                              if s.get("do") == "docker_build"}
+                    self.assertIn(e["image"], [s.get("image") for s in steps if s.get("do") == "docker_pull"]
+                                  + sorted(b for b in builds if b), where)
+                    self.assertLessEqual({s.get("do") for s in steps}, {"docker_pull", "docker_build", "hf_snapshot"}, where)
+                    if section == "music":
+                        self.assertIn(e.get("api"), media_mod.MUSIC_APIS, where)
+                        self.assertIsInstance(e.get("vocals"), bool, where)
+                        self.assertGreater(e.get("max_seconds") or 0, 0, where)
                     for s in steps:
                         if s.get("do") == "hf_snapshot":
                             fetch.check_repo_id(s["repo"])
@@ -609,11 +617,13 @@ class MediaCatalogTests(unittest.TestCase):
             media_mod.demo_png("x", 1, "1024")
 
     def test_each_tab_has_its_own_port_and_server_name(self):
-        self.assertEqual(media_mod.PORTS, {"images": 8898, "videos": 8899})
+        self.assertEqual(media_mod.PORTS, {"images": 8898, "videos": 8899, "music": 8897, "threed": 8896})
         eng = types.SimpleNamespace(cfg={})
         self.assertEqual([(m.port, m.unit, m.api_url()) for m in (media_mod.Media(eng, s) for s in media_mod.SECTIONS)],
                          [(8898, "swapper-media-images", "http://127.0.0.1:8898/v1"),
-                          (8899, "swapper-media-videos", "http://127.0.0.1:8899/v1")])
+                          (8899, "swapper-media-videos", "http://127.0.0.1:8899/v1"),
+                          (8897, "swapper-media-music", "http://127.0.0.1:8897/v1"),
+                          (8896, "swapper-media-threed", "http://127.0.0.1:8896/v1")])
         with self.assertRaises(ValueError):
             media_mod.Media(eng, "audio")
 
@@ -808,7 +818,7 @@ class MediaServerTests(MediaBase):
                                                     "gib": 27.0, "estimate": True}])
         self.assertEqual(self.vid.memory_parts(), [])
         ov = media_mod.overview(eng)
-        self.assertEqual(set(ov), {"images", "videos", "memory"})
+        self.assertEqual(set(ov), {"images", "videos", "music", "threed", "memory"})
         self.assertEqual((ov["images"]["running"], ov["images"]["section"], ov["videos"]["running"]),
                          ("zimage", "images", None))
         self.assertNotIn("gpu_total_gib", ov["memory"], "a DGX Spark has one memory")
@@ -1273,6 +1283,8 @@ class MediaWindowsTests(MediaBase):
         self.assertEqual(set(eng.cfg["videos"]), {"halo-ltx", "halo-h3"})
         self.assertEqual(eng.llama_runner, "process")
 
+    @unittest.skipIf(not winplat.ON_WINDOWS and not Path("/proc/self/stat").exists(),
+                     "process checks read /proc (Linux) or the Windows API; macOS has neither")
     def test_sd_server_runs_as_a_process_of_its_own(self):
         eng = self.make(platform=hardware.AMD_STRIX_HALO, windows=True)
         e = self.img.entry("halo-zimage")
@@ -1307,6 +1319,8 @@ class MediaWindowsTests(MediaBase):
         self.assertIn("Variable Graphics Memory", job.error)
         self.assertEqual(self.calls, ["voice-resume"])
 
+    @unittest.skipIf(not winplat.ON_WINDOWS and not Path("/proc/self/stat").exists(),
+                     "process checks read /proc (Linux) or the Windows API; macOS has neither")
     def test_the_uninstaller_stops_a_picture_or_video_server_too(self):
         runner = procs.ProcessRunner(self.tmp / "state")
         pid = runner.start("swapper-media-videos", SLEEPER)
@@ -2069,8 +2083,9 @@ class MediaApiTests(unittest.TestCase):
         st = self.call("/api/status", cookie=cookie)[1]
         code, ov, _ = self.call("/api/media", cookie=cookie)
         self.assertEqual(code, 200)
-        self.assertEqual(set(ov), {"images", "videos", "memory"})
-        self.assertEqual((ov["images"]["port"], ov["videos"]["port"]), (8898, 8899))
+        self.assertEqual(set(ov), {"images", "videos", "music", "threed", "memory"})
+        self.assertEqual((ov["images"]["port"], ov["videos"]["port"], ov["music"]["port"], ov["threed"]["port"]),
+                         (8898, 8899, 8897, 8896))
         self.assertEqual((ov["images"]["url"], ov["videos"]["url"]),
                          ("http://127.0.0.1:8898/v1", "http://127.0.0.1:8899/v1"))
         # the memory the tabs count is the status's: what the demo runs leaves of its box, so its bar isn't scaled down
@@ -2078,7 +2093,7 @@ class MediaApiTests(unittest.TestCase):
                          (st["memory_use"]["available_gib"], st["memory_use"]["total_gib"]))
         self.assertFalse(st["memory_use"]["capped"])
         media = st["media"]
-        self.assertEqual(set(media), {"image", "video"})
+        self.assertEqual(set(media), {"image", "video", "music", "threed"})
         for role, v in media.items():
             if v is not None:
                 for f in ("key", "title", "kind", "url", "model", "ready", "state", "detail", "api_key", "defaults"):

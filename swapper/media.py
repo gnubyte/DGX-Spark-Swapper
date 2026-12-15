@@ -1,8 +1,9 @@
-"""The Images and Video tabs: picture and video models the Swapper installs, and starts as their own servers.
+"""The Images, Video and Music tabs: picture, video and music models the Swapper installs, and starts as their own
+servers.
 
 They are sidecars, like the voice NIM: never in the model list, never on the chat model's port (8888) and never behind
-the HTTPS front. Each section runs one server at a time, on 127.0.0.1 only: pictures on port 8898 and videos on 8899,
-so Vision Server's URL never changes. The container or unit is called after the section (swapper-media-images,
+the HTTPS front. Each section runs one server at a time, on 127.0.0.1 only: pictures on port 8898, videos on 8899 and
+music on 8897, so Vision Server's URL never changes. The container or unit is called after the section (swapper-media-images,
 swapper-media-videos): starting another model of the same section stops the one before.
 
 Two kinds of server:
@@ -22,7 +23,11 @@ And three ways to run one (an entry's "mode"):
   pause hook stops it; a failed or cancelled start brings the chat model back.
 - "either": beside when it fits, otherwise the page offers to run it instead.
 
-The servers' state is kept in state.json under "images" and "videos". Nothing here asks docker, systemd or the
+Music (DGX Spark only) is made by vLLM-Omni's audio endpoints (/v1/audio/speech for MiniMax Music 3 and YuE2,
+/v1/audio/generate for Stable Audio) or by ACE-Step 1.5's own API server (/release_task, /query_result, /v1/audio), built
+on the box: an entry's "api" says which. A song is a job, like a video: followed in the background, its file kept.
+
+The servers' state is kept in state.json under "images", "videos" and "music". Nothing here asks docker, systemd or the
 network unless something was started here, so a box with no picture or video model never shells out for them.
 """
 from __future__ import annotations
@@ -33,10 +38,12 @@ import json
 import os
 import random
 import re
+import shutil
 import struct
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 import zlib
@@ -47,11 +54,32 @@ import fetch
 import hardware
 import winplat
 
-SECTIONS = ("images", "videos")
-PORTS = {"images": 8898, "videos": 8899}
-ROLE = {"images": "image", "videos": "video"}           # the /api/status "media" block's names for them
-TAB = {"images": "Images", "videos": "Video"}           # the page's tabs
-NOUN = {"images": "picture model", "videos": "video model"}
+SECTIONS = ("images", "videos", "music", "threed")
+PORTS = {"images": 8898, "videos": 8899, "music": 8897, "threed": 8896}
+ROLE = {"images": "image", "videos": "video", "music": "music", "threed": "threed"}   # /api/status "media" names
+TAB = {"images": "Images", "videos": "Video", "music": "Music", "threed": "3D"}    # the page's tabs
+NOUN = {"images": "picture model", "videos": "video model", "music": "music model", "threed": "3D model"}
+# 3D (DGX Spark): Sandflow's Dust models write a Sand3D program (a vision-language model on vLLM), and the Swapper runs
+# it in a throwaway executor container — Blender's bpy has no Linux Arm build, so that container is x86-64 under QEMU
+DUST_SYSTEM = "You are a Sandflow 3D model."
+DUST_TEMPERATURES = (0.0, 0.2, 0.6)  # the card: greedy first; a program that doesn't run is retried warmer
+DUST_EXEC_TIMEOUT_S = 900           # one program in the executor (Blender under QEMU is a few times slower)
+DUST_DRIVER = (
+    "import json, sys\n"
+    "sys.path.insert(0, '/opt/comfyui-dust')\n"
+    "from execute import execute\n"
+    "req = json.load(open('/work/job.json'))\n"
+    "r = execute(open('/work/program.py').read(), form=req.get('form', 'auto'), timeout=req.get('timeout', 600),\n"
+    "            memory_mb=6144, python=sys.executable)\n"
+    "if r.ok and r.glb:\n"
+    "    open('/work/mesh.glb', 'wb').write(r.glb)\n"
+    "json.dump({'ok': bool(r.ok and r.glb), 'status': r.status, 'error': r.error, 'log': (r.log or '')[-4000:]},\n"
+    "          open('/work/result.json', 'w'))\n")
+MUSIC_APIS = ("vllm-omni-speech", "vllm-omni-generate", "acestep")
+MUSIC_TIMEOUT_S = 3600              # a song: MiniMax Music 3 runs ~5x real time on a Spark, so a 6-minute one ~30 min
+MUSIC_MAX_S = 600                   # the longest song any card makes (ACE-Step 1.5: 10 minutes)
+_AUDIO_EXT = {"audio/wav": "wav", "audio/x-wav": "wav", "audio/mpeg": "mp3", "audio/flac": "flac",
+              "audio/ogg": "ogg", "audio/opus": "opus"}
 KINDS = ("docker", "sdcpp")
 MODES = ("beside", "instead", "either")
 # Kept free beside everything else: the chat model's watchdog stops it below 6 GiB available, and running out of
@@ -104,11 +132,13 @@ class MediaError(engine_mod.SwapFailed):
     no_room (with `instead` when the model can run instead of the chat model), busy, not_installed, not_running,
     starting, license (with the `license` to accept), hf_token, upstream (the server failed the request)."""
 
-    def __init__(self, msg: str, reason: str = "failed", instead: bool = False, license: dict | None = None):
+    def __init__(self, msg: str, reason: str = "failed", instead: bool = False, license: dict | None = None,
+                 offload: list | None = None):
         super().__init__(msg)
         self.reason = reason
         self.instead = instead
         self.license = license
+        self.offload = offload      # no_room: the other tabs' servers whose unloading would make room
 
 
 def _size(text: str) -> tuple[int, int]:
@@ -283,10 +313,15 @@ class Media:
         differ (vLLM-Omni's /v1/videos, sd-server's /sdcpp/v1/vid_gen jobs)."""
         if self.section == "images":
             return "openai-images"
+        if self.section == "music":
+            return e.get("api") if e.get("api") in MUSIC_APIS else "vllm-omni-speech"
+        if self.section == "threed":
+            return "dust-sand3d"
         return "sdcpp-videos" if e.get("kind") == "sdcpp" else "vllm-omni-videos"
 
-    def _other(self):
-        return getattr(self.engine, "videos" if self.section == "images" else "images", None)
+    def _others(self) -> list:
+        """The other sections' servers (their memory counts against this one's room)."""
+        return [m for m in (getattr(self.engine, s, None) for s in SECTIONS if s != self.section) if m is not None]
 
     # ── state.json ──
     def _state(self) -> dict:
@@ -450,7 +485,7 @@ class Media:
         ok = True
         if srv.get("kind") == "docker":
             ok = self._request("GET", e.get("health") or "/health", timeout=3)[0] == 200
-        if ok:
+        if ok and e.get("ready_models") is not False:   # ACE-Step's /v1/models isn't OpenAI's: its /health is enough
             code, raw = self._request("GET", "/v1/models", timeout=3)
             ids = [m.get("id") for m in _json_of(raw).get("data") or [] if isinstance(m, dict)]
             ok = code == 200 and (SD_SERVED if srv.get("kind") == "sdcpp" else self.served_id(e)) in ids
@@ -535,13 +570,14 @@ class Media:
         mem = meminfo(self.engine)
         out = {"available": float(mem.get("available") or 0), "total": float(mem.get("total") or 0),
                "reserve": self._voice_loading(), "gpu_total": None, "gpu_used": 0.0}
-        other = self._other()
-        try:
-            srv = other.server() if other else None
-            if srv and srv["alive"] and not other.ready():
-                out["reserve"] += float((other.entries.get(srv["key"]) or {}).get("need_gib") or 0)
-        except Exception:  # noqa: BLE001
-            pass
+        others = self._others()
+        for other in others:
+            try:
+                srv = other.server()
+                if srv and srv["alive"] and not other.ready():
+                    out["reserve"] += float((other.entries.get(srv["key"]) or {}).get("need_gib") or 0)
+            except Exception:  # noqa: BLE001
+                pass
         if self.engine.platform == hardware.AMD_STRIX_HALO:
             try:
                 gpu = gpu_memory()
@@ -550,7 +586,7 @@ class Media:
             if gpu and gpu.get("total_gib"):
                 serving = self._serving()
                 out["gpu_total"] = float(gpu["total_gib"])
-                out["gpu_used"] = float((serving or {}).get("gpu_gib") or 0) + (other.gpu_held() if other else 0.0)
+                out["gpu_used"] = float((serving or {}).get("gpu_gib") or 0) + sum(o.gpu_held() for o in others)
         return out
 
     def room(self, e: dict, budget: dict | None = None, replacing: dict | None = None) -> tuple[bool, str]:
@@ -579,7 +615,7 @@ class Media:
         return f" next to {m['title']}" if m else ""
 
     def memory_parts(self) -> list[dict]:
-        """What the server here holds, for the memory view: [{"kind": "image"|"video", "key", "label", "gib"}]. That's
+        """What the server here holds, for the memory view: [{"kind": "image"|"video"|"music", "key", "label", "gib"}]. That's
         its catalog peak_gib, what it holds while it works (need_gib where there's none): need_gib is what it needs
         free to start, which keeps some to spare."""
         srv = self.server()
@@ -661,6 +697,9 @@ class Media:
                         "requires": list(inst.get("requires") or [])},
             "running": state == "running", "instead": instead,
             "removable": installed or bool(self._marks().get(key)),
+            **({"vocals": bool(e.get("vocals")), "max_seconds": e.get("max_seconds") or MUSIC_MAX_S,
+                "api": self.contract(e)} if self.section == "music" else {}),
+            **({"max_images": int(e.get("max_images") or 4)} if self.section == "threed" else {}),
         }
 
     def status(self) -> dict:
@@ -696,9 +735,50 @@ class Media:
                 "instead": card["instead"]}
 
     # ── starting and stopping ──
-    def start(self, key: str, by: str = "the page") -> dict:
+    def loaded(self) -> dict | None:
+        """The server this tab runs now, as the Memory tab's "Loaded now" lists it, or None."""
+        srv = self.server()
+        if not srv or not srv["alive"]:
+            return None
+        e = self.entries.get(srv["key"]) or {}
+        return {"section": self.section, "tab": self.tab, "key": srv["key"], "title": e.get("title", srv["key"]),
+                "gib": float(e.get("peak_gib") or e.get("need_gib") or 0),
+                "gpu_gib": float(e.get("gpu_gib") or e.get("need_gib") or 0),
+                "instead": (self._state().get("instead") or {}).get("key") == srv["key"],
+                # a server still loading is in the others' "reserve" (budget) by its need_gib: unloading frees that
+                "reserved_gib": 0.0 if self.ready() else float(e.get("need_gib") or 0)}
+
+    def _make_room_plan(self, e: dict, budget: dict, srv: dict | None) -> list[dict] | None:
+        """The other tabs' servers to unload so `e` fits beside the chat model, largest first, as few as will do —
+        or None when even unloading them all wouldn't make room. One running instead of the chat model is never
+        unloaded here (switching back is a model switch)."""
+        cands = []
+        for other in self._others():
+            try:
+                got = other.loaded()
+            except Exception:  # noqa: BLE001
+                got = None
+            if got and not got["instead"]:
+                cands.append((other, got))
+        cands.sort(key=lambda c: -c[1]["gib"])
+        b = dict(budget)
+        plan = []
+        for other, got in cands:
+            plan.append({**got, "media": other})
+            if got["reserved_gib"]:
+                b["reserve"] = max(0.0, b["reserve"] - got["reserved_gib"])
+            else:
+                b["available"] = b["available"] + got["gib"]
+            if b.get("gpu_total") is not None:
+                b["gpu_used"] = max(0.0, b["gpu_used"] - got["gpu_gib"])
+            if self.room(e, b, srv)[0]:
+                return plan
+        return None
+
+    def start(self, key: str, by: str = "the page", make_room: bool = False) -> dict:
         """Run `key` beside the chat model (the one running here is stopped first). Returns at once: it's ready once
-        it answers, which takes a minute or more."""
+        it answers, which takes a minute or more. Without room, the refusal names the other tabs' servers whose
+        unloading would make it; with `make_room` those are stopped first and this one starts."""
         e = self.entry(key)
         title = e.get("title", key)
         with self._lock:
@@ -725,11 +805,24 @@ class Media:
             if e.get("kind") == "sdcpp" and not self.sd_server():
                 raise MediaError("stable-diffusion.cpp isn't installed. Install it on the Provisioning tab, then "
                                  "start this again.", reason="not_installed")
-            ok, why = self.room(e, self.budget(), srv if srv and srv["alive"] else None)
+            budget = self.budget()
+            here = srv if srv and srv["alive"] else None
+            ok, why = self.room(e, budget, here)
             if not ok:
-                hint = " Or run it instead of the chat model." if mode == "either" else \
-                    " Switch to a smaller model on the Models tab first."
-                raise MediaError(why + hint, reason="no_room", instead=mode == "either")
+                plan = self._make_room_plan(e, budget, here)
+                if plan and make_room:
+                    for c in plan:
+                        c["media"].stop(by=f"{by}, to make room for {title}")
+                        self.engine.activity(f"{self.tab}: unloaded {c['title']} ({c['tab']} tab) to make room for {title}")
+                elif plan:
+                    names = " and ".join(f"{c['title']} ({c['tab']} tab)" for c in plan)
+                    raise MediaError(f"{why} Unloading {names} would make room.", reason="no_room",
+                                     instead=mode == "either",
+                                     offload=[{k: c[k] for k in ("section", "key", "title", "tab", "gib")} for c in plan])
+                else:
+                    hint = " Or run it instead of the chat model." if mode == "either" else \
+                        " Switch to a smaller model on the Models tab first."
+                    raise MediaError(why + hint, reason="no_room", instead=mode == "either")
             if srv:
                 self._halt()
             self._launch(e)
@@ -1166,18 +1259,21 @@ class Media:
         steps = list(inst.get("steps") or [])
         if kind == "docker":
             job.step("pull", "running")
+            builds = [s for s in steps if s.get("do") == "docker_build"]
             pulls = [s for s in steps if s.get("do") == "docker_pull"] or \
-                ([{"do": "docker_pull", "image": e["image"]}] if e.get("image") else [])
-            for step in pulls:
+                ([{"do": "docker_pull", "image": e["image"]}] if e.get("image") and not builds else [])
+            for step in pulls + builds:
                 if engine_mod.DEMO:
                     time.sleep(1)
+                elif step.get("do") == "docker_build":
+                    installer._step_docker_build(job, e, step)      # an engine built on the box (ACE-Step 1.5)
                 else:
                     installer._step_docker_pull(job, e, step)
             job.step("pull", "done")
         job.step("fetch", "running")
         for step in steps:
             do = step.get("do")
-            if do == "docker_pull":
+            if do in ("docker_pull", "docker_build"):
                 continue
             if do not in ("hf_snapshot", "hf_files"):
                 raise MediaError(f"{title}'s catalog entry has an install step this Swapper doesn't run ({do}).")
@@ -1202,7 +1298,8 @@ class Media:
     def _footprint(self, e: dict) -> dict:
         steps = (e.get("install") or {}).get("steps") or []
         images = ([e["image"]] if e.get("image") else []) + [s["image"] for s in steps
-                                                             if s.get("do") == "docker_pull" and s.get("image")]
+                                                             if s.get("do") == "docker_pull" and s.get("image")] \
+            + ([e["executor"]] if e.get("executor") else [])        # the 3D tab's program executor
         return {"images": list(dict.fromkeys(images)),
                 "repos": list(dict.fromkeys(s["repo"] for s in steps if s.get("do") == "hf_snapshot" and s.get("repo"))),
                 "snapshots": [s for s in steps if s.get("do") == "hf_snapshot" and s.get("repo")],
@@ -1215,7 +1312,7 @@ class Media:
         if e.get("kind") == "docker":
             for image in fp["images"]:
                 if sh(["docker", "image", "inspect", image], timeout=15)[0] != 0:
-                    bad.append(f"image {image} not pulled")
+                    bad.append(f"image {image} not pulled or built")
             for s in fp["snapshots"]:
                 have = self.engine.hf_status(s["repo"], s.get("revision"), include=s.get("include") or None)
                 if not have["complete"]:
@@ -1404,7 +1501,8 @@ class Media:
     # ── making videos (jobs the server runs; the Swapper follows them and keeps the file) ──
     @property
     def jobs_dir(self) -> Path:
-        return self.engine.state_dir / "media" / "jobs"
+        # songs keep a folder of their own: each section clears its folder's leftovers with its first job
+        return self.engine.state_dir / "media" / {"music": "music-jobs", "threed": "threed-jobs"}.get(self.section, "jobs")
 
     def _keep_job(self, job: dict):
         """Add `job`, dropping the oldest finished ones (and their files) beyond MAX_JOBS. Files left from before a
@@ -1586,8 +1684,10 @@ class Media:
             return None
         return {"id": jid, "key": job["key"], "title": job["title"], "state": job["state"],
                 "progress": job["progress"], "stage": job["stage"], "seconds": job["seconds"], "error": job["error"],
-                "content": f"/api/media/jobs/{jid}/content", "mime": job["mime"], "size": job["size"],
-                "fps": job["fps"], "frames": job["frames"], "seed": job["seed"], "prompt": job["prompt"],
+                "content": f"/api/media/jobs/{jid}/content", "mime": job["mime"], "size": job.get("size"),
+                "fps": job.get("fps"), "frames": job.get("frames"), "seed": job["seed"], "prompt": job["prompt"],
+                "lyrics": job.get("lyrics"), "section": self.section, "program": job.get("program"),
+                "attempts": job.get("attempts"), "form": job.get("form"),
                 "created": job["created"], "finished": job["finished"]}
 
     def job_content(self, jid: str) -> tuple[Path, str] | None:
@@ -1597,6 +1697,366 @@ class Media:
             return None
         p = Path(job["file"])
         return (p, job["mime"] or "video/mp4") if p.is_file() else None
+
+    # ── making music (DGX Spark): a song is a job, followed in the background, its file kept ──
+    def begin_music(self, body: dict, by: str = "the page") -> dict:
+        """Ask the music model running here for a song: {"prompt" (the style), "lyrics"?, "seconds"?, "seed"?}.
+        Returns {"id"} at once; the job runs in the background and its file is kept until it's one of the oldest of
+        MAX_JOBS."""
+        if self.section != "music":
+            raise ValueError("Songs are made on the Music tab.")
+        e = self._running_entry()
+        d = e.get("defaults") or {}
+        prompt = str(body.get("prompt") or "").strip()
+        lyrics = str(body.get("lyrics") or "").strip()
+        if not prompt and not lyrics:
+            raise ValueError("Say what the music should sound like (and give lyrics for a song with vocals).")
+        if len(prompt) > 4000 or len(lyrics) > 12000:
+            raise ValueError("That's too long: the style is 4,000 characters at most, the lyrics 12,000.")
+        if lyrics and not e.get("vocals"):
+            raise ValueError(f"{e['title']} makes instrumental music only: leave the lyrics empty.")
+        if not prompt and e.get("api") == "vllm-omni-generate":
+            raise ValueError("Say what the music should sound like.")
+        top = float(e.get("max_seconds") or MUSIC_MAX_S)
+        try:
+            seconds = float(body["seconds"]) if body.get("seconds") not in (None, "") else float(d.get("seconds") or 30)
+        except (TypeError, ValueError):
+            raise ValueError("seconds is a number.") from None
+        if not 1 <= seconds <= top:
+            raise ValueError(f"{e['title']} makes 1 to {top:g} seconds of music.")
+        seed = _whole(body.get("seed"), random.randrange(2 ** 31 - 1), 0, 2 ** 31 - 1, "seed")
+        job = {"id": uuid.uuid4().hex[:12], "key": e["key"], "title": e["title"], "kind": e.get("kind"),
+               "api": self.contract(e), "remote": None, "state": "queued", "progress": None, "stage": None,
+               "error": None, "created": time.time(), "finished": None, "seconds": seconds, "seed": seed,
+               "prompt": prompt[:300], "lyrics": lyrics[:600], "file": None, "mime": None, "by": by}
+        self._keep_job(job)
+        threading.Thread(target=self._make_music, args=(job, e, prompt, lyrics), daemon=True).start()
+        self.engine.activity(f"{self.tab}: {by} asked {e['title']} for {seconds:g} s of music")
+        return {"id": job["id"]}
+
+    def _make_music(self, job: dict, e: dict, prompt: str, lyrics: str):
+        d = e.get("defaults") or {}
+        try:
+            job["state"] = "running"
+            if engine_mod.DEMO:
+                time.sleep(1.0)
+                data, mime = demo_wav(job["seed"], min(job["seconds"], 8.0)), "audio/wav"
+            elif job["api"] == "acestep":
+                data, mime = self._acestep(job, e, prompt, lyrics)
+            elif job["api"] == "vllm-omni-generate":
+                payload = {"model": self.served_id(e), "input": prompt, "audio_length": job["seconds"],
+                           "seed": job["seed"], "response_format": "wav"}
+                for k in ("num_inference_steps", "guidance_scale", "negative_prompt"):
+                    if d.get(k) is not None:
+                        payload[k] = d[k]
+                data, mime = self._audio_post("/v1/audio/generate", payload, e)
+            else:   # vllm-omni-speech: MiniMax Music 3, YuE2 — lyrics in "input", the style in "instructions"
+                rate = float(e.get("frames_per_second") or 25)
+                payload = {"model": self.served_id(e), "input": lyrics or prompt, "instructions": prompt or None,
+                           "seed": job["seed"], "max_new_tokens": max(250, int(job["seconds"] * rate)),
+                           "response_format": "wav"}
+                for k, v in (d.get("request") or {}).items():
+                    payload.setdefault(k, v)
+                payload = {k: v for k, v in payload.items() if v is not None}
+                data, mime = self._audio_post("/v1/audio/speech", payload, e)
+            self.jobs_dir.mkdir(parents=True, exist_ok=True)
+            dest = self.jobs_dir / f"{job['id']}.{_AUDIO_EXT.get(mime, 'wav')}"
+            dest.write_bytes(data)
+            length = wav_seconds(data)
+            if length:
+                job["seconds"] = round(length, 1)
+            job.update(file=str(dest), mime=mime, state="done", progress=100, finished=time.time())
+        except Exception as ex:  # noqa: BLE001 — said on the job
+            job["error"] = str(ex) if isinstance(ex, engine_mod.SwapFailed) else f"{type(ex).__name__}: {ex}"
+            job["state"] = "failed"
+            job["finished"] = time.time()
+
+    def _audio_post(self, path: str, payload: dict, e: dict) -> tuple[bytes, str]:
+        """vLLM-Omni's audio endpoints answer with the audio itself."""
+        code, raw = self._request("POST", path, json.dumps(payload).encode(), {"Content-Type": "application/json"},
+                                  timeout=MUSIC_TIMEOUT_S)
+        if code != 200:
+            raise MediaError(f"{e['title']} couldn't make the music: {_why(raw, code)}", reason="upstream")
+        mime = audio_type(raw)
+        if not mime:
+            raise MediaError(f"{e['title']} answered without audio.", reason="upstream")
+        return raw, mime
+
+    def _acestep(self, job: dict, e: dict, prompt: str, lyrics: str) -> tuple[bytes, str]:
+        """ACE-Step 1.5's API: /release_task, then /query_result until status 1 (2: failed), then the file at
+        /v1/audio?path=…. Every answer is wrapped as {"data", "code", "error"}; a result is a JSON string."""
+        d = e.get("defaults") or {}
+        body = {"prompt": prompt, "lyrics": lyrics or "[Instrumental]", "audio_duration": job["seconds"],
+                "audio_format": "wav", "seed": job["seed"], "use_random_seed": False, "batch_size": 1,
+                "thinking": bool(d.get("thinking", False)), "inference_steps": int(d.get("steps") or 8)}
+        for k in ("vocal_language", "guidance_scale", "shift", "infer_method", "model"):   # the XL base sets its own
+            if d.get(k) is not None:
+                body[k] = d[k]
+        code, raw = self._request("POST", "/release_task", json.dumps(body).encode(),
+                                  {"Content-Type": "application/json"}, timeout=60)
+        task = (_json_of(raw).get("data") or {}).get("task_id") if code == 200 else None
+        if not task:
+            raise MediaError(f"{e['title']} didn't take the song: {_why(raw, code)}", reason="upstream")
+        job["remote"] = str(task)
+        deadline = time.time() + MUSIC_TIMEOUT_S
+        misses = 0
+        while True:
+            time.sleep(POLL_S)
+            code, raw = self._request("POST", "/query_result", json.dumps({"task_id_list": [task]}).encode(),
+                                      {"Content-Type": "application/json"}, timeout=30)
+            if code is None:
+                misses += 1
+                if misses >= 20 or not (self.server(fresh=True) or {}).get("alive"):
+                    raise MediaError("The music server stopped before the song was done.")
+                continue
+            misses = 0
+            items = _json_of(raw).get("data") or []
+            item = items[0] if isinstance(items, list) and items and isinstance(items[0], dict) else {}
+            status = item.get("status")
+            if status == 2:
+                raise MediaError(f"{e['title']} couldn't make the song.", reason="upstream")
+            if status == 1:
+                result = item.get("result")
+                if isinstance(result, str):
+                    try:
+                        result = json.loads(result)
+                    except ValueError:
+                        result = []
+                first = result[0] if isinstance(result, list) and result else result
+                path = (first or {}).get("file") if isinstance(first, dict) else None
+                if not path:
+                    raise MediaError(f"{e['title']} finished without a file.", reason="upstream")
+                if not str(path).startswith("/"):
+                    path = "/" + str(path)
+                if not str(path).startswith("/v1/audio"):
+                    path = "/v1/audio?path=" + urllib.parse.quote(str(path))
+                code, data = self._request("GET", str(path), timeout=300)
+                mime = audio_type(data) if code == 200 else None
+                if not mime:
+                    raise MediaError(f"Couldn't fetch the finished song ({_why(data, code)}).", reason="upstream")
+                return data, mime
+            if time.time() > deadline:
+                raise MediaError(f"The song wasn't done after {MUSIC_TIMEOUT_S // 60} minutes.")
+
+
+    # ── making 3D models (DGX Spark): Dust writes a Sand3D program, the executor builds the GLB ──
+    def begin_3d(self, body: dict, by: str = "the page") -> dict:
+        """Ask the Dust model running here for a 3D asset: {"prompt"} or {"images": [1–4 data URLs]}, "form" (parts |
+        flat), "joints", "largest_dimension" (mm). Returns {"id"}; the job writes the program, runs it in the executor
+        container and keeps the GLB."""
+        if self.section != "threed":
+            raise ValueError("3D models are made on the 3D tab.")
+        e = self._running_entry()
+        prompt = str(body.get("prompt") or "").strip()
+        images = body.get("images") or []
+        if not isinstance(images, list):
+            raise ValueError("images is a list of pictures.")
+        top = int(e.get("max_images") or 4)
+        if len(images) > top:
+            raise ValueError(f"{e['title']} takes {top} pictures at most (views of the same object).")
+        for img in images:
+            head, comma, encoded = img.partition(",") if isinstance(img, str) else ("", "", "")
+            if not comma or head not in _IMAGE_URL_HEADS or not encoded or len(img) > MAX_IMAGE_URL:
+                raise ValueError("Each picture must be a PNG, JPEG or WebP data URL (24 MB at most).")
+        if images and prompt:
+            raise ValueError("Dust works from words or from pictures, not both: leave one of them empty.")
+        if not images and not prompt:
+            raise ValueError("Describe the object, or give one to four pictures of it.")
+        if len(prompt) > 4000:
+            raise ValueError("That description is too long (4,000 characters at most).")
+        form = str(body.get("form") or "parts")
+        if form not in ("parts", "flat"):
+            raise ValueError("form is parts or flat.")
+        size = body.get("largest_dimension")
+        if size not in (None, ""):
+            try:
+                size = float(size)
+            except (TypeError, ValueError):
+                raise ValueError("largest_dimension is a number of millimetres.") from None
+            if not 1 <= size <= 100000:
+                raise ValueError("largest_dimension is between 1 mm and 100 m.")
+        else:
+            size = None
+        job = {"id": uuid.uuid4().hex[:12], "key": e["key"], "title": e["title"], "kind": e.get("kind"),
+               "remote": None, "state": "queued", "progress": None, "stage": None, "error": None,
+               "created": time.time(), "finished": None, "seconds": None, "seed": None, "prompt": prompt[:300],
+               "form": form, "file": None, "mime": None, "by": by, "program": None, "attempts": 0}
+        self._keep_job(job)
+        threading.Thread(target=self._make_3d, args=(job, e, prompt, images, form, bool(body.get("joints")), size),
+                         daemon=True).start()
+        self.engine.activity(f"{self.tab}: {by} asked {e['title']} for a 3D model "
+                             f"({'from ' + str(len(images)) + ' picture(s)' if images else 'from words'})")
+        return {"id": job["id"]}
+
+    @staticmethod
+    def dust_header(form: str, joints: bool, size: float | None) -> str:
+        """The first line of a Dust prompt, as the model card writes it: compact, keys in this order."""
+        head = {"task": "generate", "lang": "sand3d", "version": "1.x.x", "form": form, "joints": joints}
+        if size is not None:
+            head["largest_dimension"] = round(size, 1) if size != int(size) else int(size)
+        return json.dumps(head, separators=(",", ":"))
+
+    def dust_messages(self, prompt: str, images: list, form: str, joints: bool, size: float | None) -> list:
+        head = self.dust_header(form, joints, size)
+        if images:
+            content = [{"type": "text", "text": head + "\n\n"}]
+            for i, img in enumerate(images):
+                content.append({"type": "image_url", "image_url": {"url": img}})
+                if i < len(images) - 1:
+                    content.append({"type": "text", "text": "\n"})
+        else:
+            content = head + "\n\n" + prompt
+        return [{"role": "system", "content": DUST_SYSTEM}, {"role": "user", "content": content}]
+
+    def _make_3d(self, job: dict, e: dict, prompt: str, images: list, form: str, joints: bool, size: float | None):
+        t0 = time.time()
+        try:
+            job["state"] = "running"
+            if engine_mod.DEMO:
+                time.sleep(1.0)
+                job["program"] = "# the demo has no Dust model: a cube stands in\n"
+                self._keep_3d(job, demo_glb(), t0)
+                return
+            messages = self.dust_messages(prompt, images, form, joints, size)
+            last = ""
+            for n, temp in enumerate(DUST_TEMPERATURES, 1):
+                job["attempts"] = n
+                job["stage"] = "writing the program" + (f" (try {n}, warmer)" if n > 1 else "")
+                payload = {"model": self.served_id(e), "messages": messages, "temperature": temp,
+                           "max_tokens": int((e.get("defaults") or {}).get("max_tokens") or 15000)}
+                code, raw = self._request("POST", "/v1/chat/completions", json.dumps(payload).encode(),
+                                          {"Content-Type": "application/json"}, timeout=1800)
+                if code != 200:
+                    raise MediaError(f"{e['title']} couldn't write the program: {_why(raw, code)}", reason="upstream")
+                choices = _json_of(raw).get("choices") or []
+                program = ((choices[0] if choices else {}).get("message") or {}).get("content") or ""
+                if not program.strip():
+                    last = "the model wrote nothing"
+                    continue
+                job["program"] = program[:60000]
+                job["stage"] = "building the mesh (Blender)"
+                ok, glb, why = self._execute_program(job, e, program, form)
+                if ok:
+                    self._keep_3d(job, glb, t0)
+                    return
+                last = why
+            raise MediaError(f"The program didn't build a model after {len(DUST_TEMPERATURES)} tries: {last}")
+        except Exception as ex:  # noqa: BLE001 — said on the job
+            job["error"] = str(ex) if isinstance(ex, engine_mod.SwapFailed) else f"{type(ex).__name__}: {ex}"
+            job["state"] = "failed"
+            job["finished"] = time.time()
+
+    def _execute_program(self, job: dict, e: dict, program: str, form: str) -> tuple[bool, bytes, str]:
+        """Run one Sand3D program in the executor container: no network, no capabilities, a memory and process cap,
+        nothing of the box but its own work folder. (whether it built a GLB, the GLB, why not)."""
+        image = e.get("executor")
+        if not image:
+            return False, b"", "the catalog entry names no executor image"
+        work = self.jobs_dir / f"{job['id']}-work"
+        shutil.rmtree(work, ignore_errors=True)
+        work.mkdir(parents=True)
+        os.chmod(work, 0o777)                  # the executor runs as its own unprivileged user
+        (work / "program.py").write_text(program, encoding="utf-8")
+        (work / "job.json").write_text(json.dumps({"form": form if form in ("parts", "flat") else "auto",
+                                                   "timeout": DUST_EXEC_TIMEOUT_S - 120}), encoding="utf-8")
+        try:
+            rc, out = sh(["docker", "run", "--rm", "--platform", "linux/amd64", "--network", "none",
+                          "--memory", "8g", "--pids-limit", "512", "--cap-drop", "ALL",
+                          "--security-opt", "no-new-privileges", "-v", f"{work}:/work", image,
+                          "python", "-I", "-c", DUST_DRIVER], timeout=DUST_EXEC_TIMEOUT_S)
+            try:
+                res = json.loads((work / "result.json").read_text())
+            except (OSError, ValueError):
+                tail = (out or "").strip().splitlines()[-3:]
+                hint = " (is x86-64 emulation set up? Provisioning tab)" if "exec format" in (out or "") else ""
+                return False, b"", f"the executor failed (exit {rc}){hint}: {' '.join(tail)[:400]}"
+            if res.get("ok") and (work / "mesh.glb").is_file():
+                return True, (work / "mesh.glb").read_bytes(), ""
+            return False, b"", f"{res.get('status')}: {(res.get('error') or res.get('log') or '')[-300:]}"
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+
+    def _keep_3d(self, job: dict, glb: bytes, t0: float):
+        if glb[:4] != b"glTF":
+            raise MediaError("The executor answered without a GLB.")
+        self.jobs_dir.mkdir(parents=True, exist_ok=True)
+        dest = self.jobs_dir / f"{job['id']}.glb"
+        dest.write_bytes(glb)
+        job.update(file=str(dest), mime="model/gltf-binary", state="done", progress=100, stage=None,
+                   seconds=round(time.time() - t0, 1), finished=time.time())
+
+
+def demo_glb() -> bytes:
+    """A unit cube as a GLB (one mesh, one material): what the demo's 3D tab makes."""
+    pos = [(-.5, -.5, -.5), (.5, -.5, -.5), (.5, .5, -.5), (-.5, .5, -.5),
+           (-.5, -.5, .5), (.5, -.5, .5), (.5, .5, .5), (-.5, .5, .5)]
+    idx = [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 3, 7, 6, 3, 6, 2, 0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5]
+    vb = b"".join(struct.pack("<3f", *v) for v in pos)
+    ib = b"".join(struct.pack("<H", i) for i in idx)
+    ib += b"\0" * (-len(ib) % 4)
+    gltf = {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
+            "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1, "material": 0}]}],
+            "materials": [{"pbrMetallicRoughness": {"baseColorFactor": [0.37, 0.62, 0.53, 1]}}],
+            "buffers": [{"byteLength": len(vb) + len(ib)}],
+            "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": len(vb)},
+                            {"buffer": 0, "byteOffset": len(vb), "byteLength": len(ib)}],
+            "accessors": [{"bufferView": 0, "componentType": 5126, "count": 8, "type": "VEC3",
+                           "min": [-.5, -.5, -.5], "max": [.5, .5, .5]},
+                          {"bufferView": 1, "componentType": 5123, "count": len(idx), "type": "SCALAR"}]}
+    js = json.dumps(gltf, separators=(",", ":")).encode()
+    js += b" " * (-len(js) % 4)
+    binc = vb + ib
+    body = struct.pack("<I4s", len(js), b"JSON") + js + struct.pack("<I4s", len(binc), b"BIN\0") + binc
+    return struct.pack("<4sII", b"glTF", 2, 12 + len(body)) + body
+
+
+def audio_type(data: bytes) -> str | None:
+    """The audio type of `data` from its first bytes (WAV, MP3, FLAC, Ogg), or None."""
+    if len(data) < 12:
+        return None
+    if data[:4] == b"RIFF" and data[8:12] == b"WAVE":
+        return "audio/wav"
+    if data[:4] == b"fLaC":
+        return "audio/flac"
+    if data[:4] == b"OggS":
+        return "audio/ogg"
+    if data[:3] == b"ID3" or (data[0] == 0xFF and data[1] & 0xE0 == 0xE0):
+        return "audio/mpeg"
+    return None
+
+
+def wav_seconds(data: bytes) -> float | None:
+    """A WAV's length in seconds from its fmt and data chunks, or None."""
+    if audio_type(data) != "audio/wav":
+        return None
+    pos, rate, block = 12, None, None
+    while pos + 8 <= len(data):
+        tag, size = data[pos:pos + 4], struct.unpack("<I", data[pos + 4:pos + 8])[0]
+        if tag == b"fmt " and size >= 16:
+            _, channels, rate, _, block = struct.unpack("<HHIIH", data[pos + 8:pos + 22])
+        elif tag == b"data" and rate and block:
+            size = min(size, len(data) - pos - 8) if size != 0xFFFFFFFF else len(data) - pos - 8
+            return size / (rate * block)
+        pos += 8 + size + (size & 1)
+    return None
+
+
+def demo_wav(seed: int, seconds: float) -> bytes:
+    """A short tune for the demo: a few notes of a pentatonic scale picked by `seed`, as 16-bit mono WAV."""
+    import math
+    rate = 22050
+    rnd = random.Random(seed)
+    scale = [261.63, 293.66, 329.63, 392.0, 440.0, 523.25]
+    notes = [rnd.choice(scale) for _ in range(max(1, int(seconds * 2)))]
+    per = int(rate * seconds / len(notes))
+    frames = bytearray()
+    for f in notes:
+        for i in range(per):
+            env = min(1.0, i / 400) * max(0.0, 1 - i / per)
+            frames += struct.pack("<h", int(9000 * env * math.sin(2 * math.pi * f * i / rate)))
+    head = b"RIFF" + struct.pack("<I", 36 + len(frames)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, rate,
+                                                                                         rate * 2, 2, 16)
+    return head + b"data" + struct.pack("<I", len(frames)) + bytes(frames)
 
 
 def overview(engine) -> dict:

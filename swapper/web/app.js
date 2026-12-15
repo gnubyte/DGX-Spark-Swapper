@@ -308,7 +308,9 @@ $("gate-form").addEventListener("submit", async (ev) => {
 
 /* ───────────── app shell / tabs ───────────── */
 
-const TABS = ["models", "images", "video", "voice", "storage", "connect", "provision", "users", "settings"];
+// A chat model card's category label, beyond the general models ("medical": MedGemma)
+const CATEGORY_LABEL = { medical: "Medical" };
+const TABS = ["models", "images", "video", "music", "threed", "voice", "memory", "storage", "connect", "provision", "users", "settings"];
 // Sections inside a tab that links may point at: #vision opens the Connect tab there.
 const SECTION_TABS = new Map([["vision", "connect"]]);
 // Legacy anchors that older guides and bookmarks still use. The Vision apps were called
@@ -345,6 +347,7 @@ function switchTab(name, anchor) {
   if (MEDIA_TABS[name]) loadMedia(); else stopMedia();
   if (name === "voice") { vLastLogLen = -1; loadVoice(); } else clearTimeout(voiceTimer);
   if (name === "storage") loadStorage(); else clearTimeout(storageTimer);
+  if (name === "memory") loadMemory(); else stopMemory();
   if (name === "connect") loadConnect(anchor);
   if (name === "provision") pollProvisioning();
   if (name === "users" && me.role === "admin") loadUsers();
@@ -486,9 +489,26 @@ function render() {
   // the Windows edition can stop the model outright, to give the PC its GPU memory back
   $("btn-stop-model").hidden = !(isWin() && !running && (s.active || s.loading));
 
-  const cards = $("cards");
+  // the general chat models first; models of a category (Medical) under a heading of their own below them
+  const cards = $("cards"), more = $("cards-cat");
   cards.replaceChildren();
-  for (const m of models) cards.append(card(m, s, running, installing));
+  more.replaceChildren();
+  const byCat = new Map();
+  for (const m of models) {
+    if (!m.category) { cards.append(card(m, s, running, installing)); continue; }
+    if (!byCat.has(m.category)) byCat.set(m.category, []);
+    byCat.get(m.category).push(m);
+  }
+  for (const [cat, list] of byCat) {
+    const sec = el("section", "mcat");
+    const h = el("h3", "eyebrow", CATEGORY_LABEL[cat] || cat);
+    h.id = `mcat-${cat}`;
+    sec.setAttribute("aria-labelledby", h.id);
+    const grid = el("div", "cards");
+    for (const m of list) grid.append(card(m, s, running, installing));
+    sec.append(h, grid);
+    more.append(sec);
+  }
 
   renderJob($("progress"), job, {
     title: $("progress-title"), time: $("progress-time"), steps: $("steps"), note: $("progress-note"),
@@ -823,6 +843,7 @@ function card(m, s, running, installing) {
   const tags = el("div", "tags");
   if (m.recommended) tags.append(el("span", "tag", "Recommended"));
   else if (m.superseded_by) tags.append(el("span", "tag old", "Older recipe"));
+  if (m.category) tags.append(el("span", `tag cat cat-${m.category}`, CATEGORY_LABEL[m.category] || m.category));
   if (m.experimental) tags.append(el("span", "tag exp", "Experimental"));
   if (tags.childNodes.length) head.append(tags);
   c.append(head, el("div", "engine", m.engine), el("p", "muted", m.tagline));
@@ -2380,12 +2401,13 @@ boot();
    comes after the boot() call above, which is fine: boot() waits for /api/session before it shows anything, and by
    then this part has run. */
 
-const MEDIA_TABS = { images: "images", video: "videos" };   // each tab, and its section of /api/media
-const MEDIA_TAB_OF = { images: "images", videos: "video" };
-const MEDIA_ROLE = { images: "image", videos: "video" };    // a section's name in /api/status "media"
-const MEDIA_NOUN = { images: "picture model", videos: "video model" };
+const MEDIA_TABS = { images: "images", video: "videos", music: "music", threed: "threed" };   // tab → its /api/media section
+const MEDIA_TAB_OF = { images: "images", videos: "video", music: "music", threed: "threed" };
+const MEDIA_ROLE = { images: "image", videos: "video", music: "music", threed: "threed" };    // its /api/status "media" name
+const MEDIA_NOUN = { images: "picture model", videos: "video model", music: "music model", threed: "3D model" };
 const MEDIA_TASKS = { "text-to-image": "Text to image", "image-edit": "Edits pictures", "text-to-video": "Text to video",
-  "image-to-video": "Picture to video" };
+  "image-to-video": "Picture to video", "text-to-music": "Text to music", "text-to-3d": "Text to 3D",
+  "image-to-3d": "Pictures to 3D" };
 const MEDIA_STATE = { running: ["on", "Running"], starting: ["wait", "Starting"], installing: ["wait", "Installing"],
   paused: ["off", "Paused"], failed: ["bad", "Stopped by itself"], stopped: ["", "Off"],
   not_installed: ["off", "Not installed"] };
@@ -2395,12 +2417,17 @@ let mediaSeq = 0;              // the newest loadMedia: an older answer that arr
 let mediaTitlesAt = 0;         // when /api/media was last read for a job's headline on another tab
 const mediaLoadNote = {};      // the note under a tab's intro says a refresh failed (cleared by the next one that works)
 // renderJob's log counters for the two job panels on each media tab
-const mediaLogLen = new Map(["images", "videos"].flatMap((s) => [[`media-run:${s}`, -1], [`media-job:${s}`, -1]]));
+const mediaLogLen = new Map(["images", "videos", "music", "threed"].flatMap((s) => [[`media-run:${s}`, -1], [`media-job:${s}`, -1]]));
 const openDetails = new Set(); // the cards' Details that are open: every refresh draws the cards again
 const mediaDrawn = {};         // what each media tab drew last: a refresh that changes nothing leaves the focus alone
 const mediaTry = {             // the Try it panels: what was made this visit (kept in this page only)
   images: { key: null, busy: false, results: [], shown: 0 },
-  videos: { key: null, busy: false, results: [], shown: 0, job: null, timer: null, asking: false, ui: null },
+  videos: { key: null, busy: false, results: [], shown: 0, job: null, timer: null, asking: false, ui: null,
+    tab: "video", what: "video" },
+  music: { key: null, busy: false, results: [], shown: 0, job: null, timer: null, asking: false, ui: null,
+    tab: "music", what: "song" },
+  threed: { key: null, busy: false, results: [], shown: 0, job: null, timer: null, asking: false, ui: null,
+    tab: "threed", what: "3D model" },
 };
 
 // A figure from the API (GiB, GB/s, tok/s): a finite number of at least 0, else null
@@ -2620,7 +2647,8 @@ function speedCurve(curve, label) {
 /* (c) The footer's memory meter: what holds the memory now (/api/status "memory_use": the chat model, the voice NIM,
    pictures, the image and video servers, the rest) and what's free, with a small legend. Without those figures it
    stays the plain bar render() draws. */
-const USE_KIND = { chat: "Chat model", voice: "Voice", pictures: "Pictures", image: "Image", video: "Video", other: "Other" };
+const USE_KIND = { chat: "Chat model", voice: "Voice", pictures: "Pictures", image: "Image", video: "Video", music: "Music",
+  threed: "3D", other: "Other" };
 
 function renderMemoryUse(s) {
   const use = s.memory_use, stack = $("mem-stack"), legend = $("mem-legend");
@@ -2696,13 +2724,13 @@ function mediaTitle(section, key) {
 
 // "media:videos:wan22-ti2v-5b" (an "instead" start), "media-install:…" or "media-remove:…" → that model's title
 function mediaJobName(target) {
-  const hit = /^media(?:-install|-remove)?:(images|videos):(.+)$/.exec(target || "");
+  const hit = /^media(?:-install|-remove)?:(images|videos|music|threed):(.+)$/.exec(target || "");
   return hit ? mediaTitle(hit[1], hit[2]) : target;
 }
 
 // The headline of a media job, for jobTitle: null for any other job
 function mediaJobTitle(t, run, done) {
-  const hit = /^(media|media-install|media-remove):(images|videos):(.+)$/.exec(t || "");
+  const hit = /^(media|media-install|media-remove):(images|videos|music|threed):(.+)$/.exec(t || "");
   if (!hit) return null;
   const n = mediaTitle(hit[2], hit[3]);
   if (hit[1] === "media-install") return run ? `Installing ${n}` : done ? `Installed ${n}` : `Couldn't install ${n}`;
@@ -3062,6 +3090,13 @@ async function mediaAct(section, path, body, e) {
 function mediaFailed(section, err, e) {
   const d = err.data || {};
   const extra = [];
+  if (d.reason === "no_room" && Array.isArray(d.offload) && d.offload.length && e) {
+    // the other tabs' models whose unloading makes room: one click unloads them and starts this one
+    const b = el("button", "btn small", `Unload ${d.offload.map((o) => o.title).join(" and ")} and start`);
+    b.type = "button";
+    b.addEventListener("click", () => mediaStart(e, section, true));
+    extra.push(" ", b);
+  }
   if (d.reason === "no_room" && d.instead && e && e.mode !== "beside") {
     const b = el("button", "btn ghost small", "Run it instead of the chat model…");
     b.type = "button";
@@ -3081,9 +3116,11 @@ function mediaFailed(section, err, e) {
   if (at.top < 0 || at.bottom > innerHeight) n.scrollIntoView({ block: "center", behavior: "smooth" });   // the card was further down
 }
 
-async function mediaStart(e, section) {
-  const r = await mediaAct(section, "/api/media/start", { section, key: e.key }, e);
-  if (r) toast(`Starting ${e.title}… it's ready in a minute or more.`);
+async function mediaStart(e, section, makeRoom) {
+  const body = { section, key: e.key };
+  if (makeRoom) body.make_room = true;
+  const r = await mediaAct(section, "/api/media/start", body, e);
+  if (r) toast(`${makeRoom ? "Unloaded what was in the way. " : ""}Starting ${e.title}… it's ready in a minute or more.`);
   loadMedia();
 }
 
@@ -3196,9 +3233,9 @@ function renderTry(section) {
   if (!e) { t.key = null; return; }
   if (t.key !== e.key || !box.childNodes.length) {   // drawn once for each model: the form keeps what was typed
     t.key = e.key;
-    box.replaceChildren(...(section === "images" ? tryImages(e, t) : tryVideo(e, t)));
+    box.replaceChildren(...(section === "images" ? tryImages(e, t) : section === "music" ? tryMusic(e, t) : section === "threed" ? tryThreeD(e, t) : tryVideo(e, t)));
   }
-  if (section === "videos" && t.job && !t.timer && !t.asking) followVideo(t);   // back on the tab while one is made
+  if (section !== "images" && t.job && !t.timer && !t.asking) followVideo(t);   // back on the tab while one is made
 }
 
 function focusTry(section) {
@@ -3460,13 +3497,347 @@ function tryVideo(e, t) {
   return [tryHead(e, "Videos are made on the box; the newest 20 are kept there."), form, msg, prog, out, hist];
 }
 
+/* The Music tab's Try it: a style, lyrics for a model that sings, and a length; the song is a job like a video. */
+function tryMusic(e, t) {
+  const d = e.defaults || {};
+  const top = gibOf(e.max_seconds) || 600;
+  const form = el("form", "try-form");
+  const prompt = el("textarea");
+  prompt.rows = 2; prompt.maxLength = 4000;
+  prompt.placeholder = e.vocals ? "Warm indie pop, female vocals, jangly guitars, 110 BPM" : "Lo-fi hip hop beat, dusty drums, mellow piano";
+  const lyrics = el("textarea");
+  lyrics.rows = 6; lyrics.maxLength = 12000;
+  lyrics.placeholder = "[Verse]\nCity lights are humming low\n\n[Chorus]\nWe keep on moving on";
+  const secs = numberInput(1, top, 1, d.seconds, String(Math.min(30, top)));
+  const seed = numberInput(0, 2147483647, 1, "", "random");
+  const row = el("div", "try-row");
+  row.append(tryField(`Seconds (up to ${top})`, secs), tryField("Seed", seed));
+  const go = el("button", "btn primary", e.vocals ? "Make the song" : "Make the music");
+  go.type = "submit";
+  go.disabled = !!t.job;
+  row.append(go);
+  form.append(tryField("What should it sound like?", prompt, "try-prompt"));
+  if (e.vocals) form.append(tryField("Lyrics (optional: none for an instrumental)", lyrics, "try-prompt"));
+  form.append(row);
+  const msg = el("p", "try-msg muted small");
+  msg.setAttribute("role", "status");
+  const prog = el("div", "vprog indet");
+  prog.setAttribute("role", "progressbar");
+  prog.setAttribute("aria-label", "The music being made");
+  prog.append(el("i"));
+  prog.hidden = true;
+  const out = el("div", "try-out");
+  const hist = el("div", "try-hist list");
+  hist.setAttribute("role", "group");
+  hist.setAttribute("aria-label", "Songs made this visit");
+  const usual = gibOf((e.perf || {}).seconds);
+  t.ui = {
+    progress(j) {
+      prog.hidden = false;
+      msg.className = "try-msg muted small";
+      msg.textContent = `${j.state === "queued" ? "Waiting for the music server" : "Making it"}… · ` +
+        `${fmtDur((Date.now() - t.job.started) / 1000)}${usual ? ` (about ${fmtAbout(usual)} ${(e.perf || {}).at ? `for ${e.perf.at}` : ""})` : ""}`;
+    },
+    fail(text) {
+      prog.hidden = true;
+      go.disabled = false;
+      msg.className = "try-msg note slim bad";
+      msg.textContent = text;
+    },
+    show() {
+      prog.hidden = true;
+      go.disabled = !!t.job;
+      msg.textContent = "";
+      const r = t.results[t.shown];
+      out.replaceChildren();
+      if (r) {
+        const fig = el("figure", "try-pic try-audio");
+        const a = el("audio");
+        a.controls = true;
+        a.preload = "metadata";
+        a.src = r.content;
+        a.setAttribute("aria-label", `Music for: ${r.prompt || "the lyrics"}`);
+        const cap = el("figcaption");
+        cap.append(el("span", "", `${r.title} · ${r.seconds} s · seed ${r.seed}`));
+        const dl = el("a", "btn ghost small", "Download");
+        dl.href = r.content;
+        dl.download = `song-${r.id}.${(r.mime || "").includes("mpeg") ? "mp3" : (r.mime || "").includes("flac") ? "flac" : "wav"}`;
+        cap.append(dl);
+        fig.append(a, cap);
+        if (r.lyrics) fig.append(el("pre", "try-lyrics", r.lyrics));
+        out.append(fig);
+      }
+      hist.hidden = t.results.length < 2;
+      hist.replaceChildren(...t.results.map((x, n) => {
+        const label = (x.prompt || x.lyrics || "song").slice(0, 48);
+        const b = el("button", `btn ghost small${n === t.shown ? " on" : ""}`, `${label} (${x.seconds} s)`);
+        b.type = "button";
+        b.setAttribute("aria-pressed", n === t.shown ? "true" : "false");
+        b.addEventListener("click", () => { t.shown = n; t.ui.show(); });
+        return b;
+      }));
+    },
+  };
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const text = prompt.value.trim(), words = e.vocals ? lyrics.value.trim() : "";
+    if (t.busy || t.job || (!text && !words)) { prompt.focus(); return; }
+    const body = { section: "music", prompt: text };
+    if (words) body.lyrics = words;
+    if (secs.value) body.seconds = +secs.value;
+    if (seed.value) body.seed = +seed.value;
+    t.busy = true;
+    go.disabled = true;
+    try {
+      const r = await api("/api/media/generate", body);
+      t.job = { id: r.id, started: Date.now(), title: e.title };
+      t.ui.progress({ state: "queued" });
+      followVideo(t);
+    } catch (err) {
+      if (err.status === 401) { t.busy = false; boot(); return; }
+      t.ui.fail(err.message);
+    } finally {
+      t.busy = false;
+      go.disabled = !!t.job;
+    }
+  });
+  t.ui.show();
+  if (t.job) t.ui.progress({ state: "running" });
+  return [tryHead(e, "Songs are made on the box; the newest 20 are kept there."), form, msg, prog, out, hist];
+}
+
+/* The 3D tab's Try it: words or one to four pictures (scaled to the card's ≤512×512, sides a multiple of 32, on white),
+   the form (parts or flat) and a size hint; the GLB is shown turning on a canvas and can be downloaded. */
+function tryThreeD(e, t) {
+  const form = el("form", "try-form");
+  const prompt = el("textarea");
+  prompt.rows = 2; prompt.maxLength = 4000;
+  prompt.placeholder = "A wooden step stool with two steps and rounded edges";
+  const pics = el("input");
+  pics.type = "file"; pics.accept = "image/png,image/jpeg,image/webp"; pics.multiple = true;
+  const shape = el("select");
+  for (const [v, l] of [["parts", "In parts"], ["flat", "One piece"]]) { const o = el("option", "", l); o.value = v; shape.append(o); }
+  const size = numberInput(1, 100000, 1, "", "auto");
+  const row = el("div", "try-row");
+  row.append(tryField("Pictures instead of words (1–4 views)", pics, "try-file"), tryField("Model", shape),
+    tryField("Largest side, mm", size));
+  const go = el("button", "btn primary", "Make the 3D model");
+  go.type = "submit"; go.disabled = !!t.job;
+  row.append(go);
+  form.append(tryField("Describe the object", prompt, "try-prompt"), row);
+  const msg = el("p", "try-msg muted small");
+  msg.setAttribute("role", "status");
+  const prog = el("div", "vprog indet");
+  prog.setAttribute("role", "progressbar");
+  prog.setAttribute("aria-label", "The 3D model being made");
+  prog.append(el("i"));
+  prog.hidden = true;
+  const out = el("div", "try-out");
+  const hist = el("div", "try-hist list");
+  hist.setAttribute("aria-label", "3D models made this visit");
+  t.ui = {
+    progress(j) {
+      prog.hidden = false;
+      msg.className = "try-msg muted small";
+      msg.textContent = `${j.state === "queued" ? "Waiting for the 3D server" : (j.stage || "Making it")}… · ` +
+        `${fmtDur((Date.now() - t.job.started) / 1000)}${j.attempts > 1 ? ` · try ${j.attempts}` : ""}`;
+    },
+    fail(text) {
+      prog.hidden = true; go.disabled = false;
+      msg.className = "try-msg note slim bad"; msg.textContent = text;
+    },
+    show() {
+      prog.hidden = true; go.disabled = !!t.job; msg.textContent = "";
+      const r = t.results[t.shown];
+      out.replaceChildren();
+      if (r) {
+        const fig = el("figure", "try-pic try-3d");
+        const view = el("canvas", "glb-view");
+        view.width = 720; view.height = 480;
+        view.setAttribute("role", "img");
+        view.setAttribute("aria-label", `3D model of: ${r.prompt || "the pictures"} (drag to turn it)`);
+        fig.append(view);
+        glbView(view, r.content);
+        const cap = el("figcaption");
+        cap.append(el("span", "", `${r.title} · ${r.form === "flat" ? "one piece" : "in parts"}${r.seconds ? ` · ${fmtAbout(r.seconds)}` : ""}`));
+        const dl = el("a", "btn ghost small", "Download GLB");
+        dl.href = r.content; dl.download = `model-${r.id}.glb`;
+        cap.append(dl);
+        fig.append(cap);
+        if (r.program) {
+          const d = el("details");
+          d.append(el("summary", "", "The Sand3D program it wrote"), el("pre", "log", r.program));
+          fig.append(d);
+        }
+        out.append(fig);
+      }
+      hist.hidden = t.results.length < 2;
+      hist.replaceChildren(...t.results.map((x, n) => {
+        const b = el("button", `btn ghost small${n === t.shown ? " on" : ""}`, (x.prompt || "from pictures").slice(0, 48));
+        b.type = "button";
+        b.addEventListener("click", () => { t.shown = n; t.ui.show(); });
+        return b;
+      }));
+    },
+  };
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const files = [...(pics.files || [])];
+    const text = prompt.value.trim();
+    if (t.busy || t.job) return;
+    if (files.length > (e.max_images || 4)) { t.ui.fail(`Give ${e.max_images || 4} pictures at most.`); return; }
+    if (files.length && text) { t.ui.fail("Dust works from words or from pictures, not both: clear one of them."); return; }
+    if (!files.length && !text) { prompt.focus(); return; }
+    const body = { section: "threed", form: shape.value };
+    if (size.value) body.largest_dimension = +size.value;
+    t.busy = true; go.disabled = true;
+    try {
+      if (files.length) body.images = await Promise.all(files.map(dustPicture));
+      else body.prompt = text;
+      const r = await api("/api/media/generate", body);
+      t.job = { id: r.id, started: Date.now(), title: e.title };
+      t.ui.progress({ state: "queued" });
+      followVideo(t);
+    } catch (err) {
+      if (err.status === 401) { t.busy = false; boot(); return; }
+      t.ui.fail(err.message);
+    } finally {
+      t.busy = false; go.disabled = !!t.job;
+    }
+  });
+  t.ui.show();
+  if (t.job) t.ui.progress({ state: "running" });
+  return [tryHead(e, "Models are built on the box; the newest 20 are kept there."), form, msg, prog, out, hist];
+}
+
+// A picture as Dust's card prepares it: flattened onto white, at most 512×512, each side a multiple of 32 (PNG data URL)
+async function dustPicture(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = bad; i.src = url; });
+    const scale = Math.min(1, Math.sqrt((512 * 512) / (img.width * img.height)));
+    const w = Math.max(32, Math.floor((img.width * scale) / 32) * 32), h = Math.max(32, Math.floor((img.height * scale) / 32) * 32);
+    const c = document.createElement("canvas");
+    c.width = w; c.height = h;
+    const g = c.getContext("2d");
+    g.fillStyle = "#fff"; g.fillRect(0, 0, w, h);
+    g.drawImage(img, 0, 0, w, h);
+    return c.toDataURL("image/png");
+  } finally { URL.revokeObjectURL(url); }
+}
+
+/* A small GLB viewer: the scene's meshes (positions, indices, node transforms, base colours) drawn as shaded triangles
+   on a 2D canvas, turning slowly; drag to turn it. No WebGL or library: enough to see what was made. */
+async function glbView(canvas, src) {
+  const g = canvas.getContext("2d");
+  let tris;
+  try { tris = glbTriangles(await (await fetch(src, { credentials: "same-origin" })).arrayBuffer()); }
+  catch (err) { g.fillStyle = "#888"; g.fillText(`Can't show this GLB: ${err.message}`, 12, 24); return; }
+  if (!tris.length) return;
+  let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (const t of tris) for (const p of t.p) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], p[k]); hi[k] = Math.max(hi[k], p[k]); }
+  // scaled by the bounding box's diagonal, so the model stays in the frame however it turns
+  const mid = lo.map((v, k) => (v + hi[k]) / 2), span = Math.hypot(...hi.map((v, k) => v - lo[k])) || 1;
+  let yaw = 0.6, pitch = -0.35, drag = null, last = performance.now();
+  canvas.addEventListener("pointerdown", (ev) => { drag = [ev.clientX, ev.clientY, yaw, pitch]; canvas.setPointerCapture(ev.pointerId); });
+  canvas.addEventListener("pointermove", (ev) => { if (drag) { yaw = drag[2] + (ev.clientX - drag[0]) / 120; pitch = Math.max(-1.5, Math.min(1.5, drag[3] + (ev.clientY - drag[1]) / 120)); } });
+  canvas.addEventListener("pointerup", () => { drag = null; });
+  const light = [0.4, 0.7, 0.6];
+  function frame(now) {
+    if (!canvas.isConnected) return;
+    if (!drag) yaw += (now - last) / 4000;
+    last = now;
+    const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const W = canvas.width, H = canvas.height, s = Math.min(W, H) * 0.9 / span;
+    const rot = (p) => {
+      const x = p[0] - mid[0], y = p[1] - mid[1], z = p[2] - mid[2];
+      const x1 = cy * x + sy * z, z1 = -sy * x + cy * z;
+      return [x1, cp * y - sp * z1, sp * y + cp * z1];
+    };
+    const drawn = [];
+    for (const t of tris) {
+      const a = rot(t.p[0]), b = rot(t.p[1]), c = rot(t.p[2]);
+      const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      const nl = Math.hypot(nx, ny, nz) || 1;
+      const shade = 0.35 + 0.65 * Math.abs((nx * light[0] + ny * light[1] + nz * light[2]) / nl);
+      drawn.push([(a[2] + b[2] + c[2]) / 3, a, b, c, t.c, shade]);
+    }
+    drawn.sort((p, q) => p[0] - q[0]);
+    g.clearRect(0, 0, W, H);
+    for (const [, a, b, c, col, sh] of drawn) {
+      g.beginPath();
+      g.moveTo(W / 2 + a[0] * s, H / 2 - a[1] * s); g.lineTo(W / 2 + b[0] * s, H / 2 - b[1] * s); g.lineTo(W / 2 + c[0] * s, H / 2 - c[1] * s);
+      g.closePath();
+      g.fillStyle = `rgb(${Math.round(col[0] * 255 * sh)},${Math.round(col[1] * 255 * sh)},${Math.round(col[2] * 255 * sh)})`;
+      g.fill();
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+
+// The triangles of a GLB's default scene, in world space: [{p: [[x,y,z]×3], c: [r,g,b]}] (at most 60,000)
+function glbTriangles(buf) {
+  const dv = new DataView(buf);
+  if (dv.getUint32(0, true) !== 0x46546c67) throw new Error("not a GLB");
+  let off = 12, json = null, bin = null;
+  while (off < buf.byteLength) {
+    const len = dv.getUint32(off, true), type = dv.getUint32(off + 4, true);
+    if (type === 0x4e4f534a) json = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, off + 8, len)));
+    else if (type === 0x004e4942) bin = off + 8;
+    off += 8 + len;
+  }
+  if (!json || bin == null) throw new Error("no JSON or binary chunk");
+  const read = (ai) => {
+    const a = json.accessors[ai], v = json.bufferViews[a.bufferView];
+    const n = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }[a.type];
+    const size = { 5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4 }[a.componentType];
+    const stride = v.byteStride || n * size, base = bin + (v.byteOffset || 0) + (a.byteOffset || 0), out = [];
+    const get = { 5121: "getUint8", 5123: "getUint16", 5125: "getUint32", 5126: "getFloat32", 5120: "getInt8", 5122: "getInt16" }[a.componentType];
+    for (let i = 0; i < a.count; i++) {
+      const row = [];
+      for (let k = 0; k < n; k++) row.push(dv[get](base + i * stride + k * size, true));
+      out.push(n === 1 ? row[0] : row);
+    }
+    return out;
+  };
+  const mul = (A, B) => { const C = new Array(16).fill(0); for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) for (let k = 0; k < 4; k++) C[c * 4 + r] += A[k * 4 + r] * B[c * 4 + k]; return C; };
+  const trs = (nd) => {
+    if (nd.matrix) return nd.matrix;
+    const [x, y, z, w] = nd.rotation || [0, 0, 0, 1], [sx, sy, sz] = nd.scale || [1, 1, 1], [tx, ty, tz] = nd.translation || [0, 0, 0];
+    return [(1 - 2 * (y * y + z * z)) * sx, 2 * (x * y + z * w) * sx, 2 * (x * z - y * w) * sx, 0,
+      2 * (x * y - z * w) * sy, (1 - 2 * (x * x + z * z)) * sy, 2 * (y * z + x * w) * sy, 0,
+      2 * (x * z + y * w) * sz, 2 * (y * z - x * w) * sz, (1 - 2 * (x * x + y * y)) * sz, 0, tx, ty, tz, 1];
+  };
+  const tris = [];
+  const visit = (ni, parent) => {
+    const nd = json.nodes[ni], m = mul(parent, trs(nd));
+    if (nd.mesh != null) {
+      for (const pr of json.meshes[nd.mesh].primitives) {
+        if (pr.mode != null && pr.mode !== 4) continue;
+        const pos = read(pr.attributes.POSITION).map((p) => [m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12],
+          m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13], m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14]]);
+        const idx = pr.indices != null ? read(pr.indices) : pos.map((_, i) => i);
+        const mat = pr.material != null ? json.materials[pr.material] : null;
+        const col = ((mat && mat.pbrMetallicRoughness && mat.pbrMetallicRoughness.baseColorFactor) || [0.7, 0.7, 0.7]).slice(0, 3);
+        for (let i = 0; i + 2 < idx.length && tris.length < 60000; i += 3) tris.push({ p: [pos[idx[i]], pos[idx[i + 1]], pos[idx[i + 2]]], c: col });
+      }
+    }
+    for (const c of nd.children || []) visit(c, m);
+  };
+  const scene = json.scenes[json.scene || 0];
+  for (const ni of scene.nodes) visit(ni, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  return tris;
+}
+
 /* Follow the video being made (GET /api/media/jobs/<id> every 2 s) while the Video tab is open; renderTry picks it
    up again when the tab is shown again. */
 async function followVideo(t) {
   clearTimeout(t.timer);
   t.timer = null;
   const job = t.job;
-  if (!job || t.asking || activeTab !== "video" || document.hidden) return;
+  if (!job || t.asking || activeTab !== (t.tab || "video") || document.hidden) return;
   t.asking = true;
   let j = null, err = null;
   try { j = await api(`/api/media/jobs/${job.id}`); } catch (x) { err = x; }
@@ -3475,7 +3846,7 @@ async function followVideo(t) {
     if (err.status === 401) return boot();
     if (err.status === 404) {
       t.job = null;
-      if (t.ui) t.ui.fail("The box doesn't know that video any more (did Spark Swapper restart?).");
+      if (t.ui) t.ui.fail(`The box doesn't know that ${t.what || "video"} any more (did Spark Swapper restart?).`);
       return;
     }
     t.timer = setTimeout(() => followVideo(t), 4000);
@@ -3488,14 +3859,392 @@ async function followVideo(t) {
     t.results.length = Math.min(t.results.length, 6);
     t.shown = 0;
     if (t.ui) t.ui.show();
-    toast("The video is ready.");
+    toast(`The ${t.what || "video"} is ready.`);
     return;
   }
   if (j.state === "failed") {
     t.job = null;
-    if (t.ui) t.ui.fail(j.error || "The video couldn't be made.");
+    if (t.ui) t.ui.fail(j.error || `The ${t.what || "video"} couldn't be made.`);
     return;
   }
   if (t.ui) t.ui.progress(j);
   t.timer = setTimeout(() => followVideo(t), 2000);
+}
+
+/* ───────────── the Memory tab: what holds the memory, and how that changed (GET /api/memory) ───────────── */
+
+const MM_KEEP_S = 3600;            // what the server keeps; the chart shows the last 5, 15 or 60 minutes of it
+const MM_SERIES_MAX = 7;           // containers drawn on their own in "By container"; the rest are added up
+const mm = { points: [], events: [], since: 0, now: null, range: 900, view: "map", timer: null, seq: 0, hoverT: null,
+  live: true };
+const fmtClock = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+const fmtDelta = (d) => `${d > 0 ? "+" : d < 0 ? "−" : "±"}${fmtGib(Math.abs(d))} GiB`;
+
+function stopMemory() {
+  clearTimeout(mm.timer);
+  mm.timer = null;
+  mm.seq++;
+}
+
+async function loadMemory() {
+  clearTimeout(mm.timer);
+  if (activeTab !== "memory") return;
+  const seq = ++mm.seq;
+  let r;
+  try {
+    r = await api(`/api/memory?since=${mm.since}`);
+  } catch (e) {
+    if (seq !== mm.seq) return;
+    if (e.status === 401) return boot();
+    const n = $("mm-note");
+    n.hidden = false;
+    n.className = "note slim bad";
+    n.textContent = e.status ? e.message : "Couldn't reach Spark Swapper just now; trying again in a few seconds.";
+    mm.timer = setTimeout(loadMemory, 6000);
+    return;
+  }
+  if (seq !== mm.seq) return;
+  $("mm-note").hidden = true;
+  const last = mm.points.length ? mm.points[mm.points.length - 1].t : 0;
+  for (const p of r.history || []) if (p.t > last) mm.points.push(p);
+  for (const e of r.events || []) if (!mm.events.length || e.t > mm.events[mm.events.length - 1].t) mm.events.push(e);
+  const cut = (mm.points.length ? mm.points[mm.points.length - 1].t : 0) - MM_KEEP_S;
+  mm.points = mm.points.filter((p) => p.t >= cut);
+  mm.events = mm.events.filter((e) => e.t >= cut).slice(-200);
+  if (mm.points.length) mm.since = mm.points[mm.points.length - 1].t;
+  mm.now = r.now;
+  renderMemoryTab();
+  if (!document.hidden) mm.timer = setTimeout(loadMemory, Math.max(1000, (r.interval || 2) * 1000));
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && !$("dash").hidden && activeTab === "memory") loadMemory();
+});
+
+for (const b of document.querySelectorAll("#mm-range .seg-btn")) {
+  b.addEventListener("click", () => {
+    mm.range = +b.dataset.range;
+    for (const x of document.querySelectorAll("#mm-range .seg-btn")) {
+      x.classList.toggle("on", x === b);
+      x.setAttribute("aria-pressed", x === b ? "true" : "false");
+    }
+    renderMemoryTab();
+  });
+}
+for (const b of document.querySelectorAll("#mm-view .seg-btn")) {
+  b.addEventListener("click", () => {
+    mm.view = b.dataset.view;
+    for (const x of document.querySelectorAll("#mm-view .seg-btn")) {
+      x.classList.toggle("on", x === b);
+      x.setAttribute("aria-pressed", x === b ? "true" : "false");
+    }
+    renderMemoryTab();
+  });
+}
+
+function renderMemoryTab() {
+  const now = mm.now;
+  if (!now) return;
+  const total = gibOf(now.total_gib) || 0, avail = gibOf(now.available_gib) || 0;
+  $("mm-sub").textContent = total ? `${fmtGib(total - avail)} of ${fmtGib(total)} GiB in use · ${fmtGib(avail)} GiB available` +
+    (gibOf(now.swap_gib) ? ` · ${fmtGib(now.swap_gib)} GiB in swap` : "") : "";
+  renderMemMap(now, total);
+  renderMemTenants(now, total);
+  renderMemLoaded(now);
+  const win = memWindow();
+  renderMemChart(win, total);
+  renderMemChanges(win);
+  renderMemContainers(now, win);
+  renderMemProcesses(now);
+}
+
+// The points in the chosen window (at least the last two, so a change can be read)
+function memWindow() {
+  if (!mm.points.length) return [];
+  const end = mm.points[mm.points.length - 1].t;
+  const w = mm.points.filter((p) => p.t >= end - mm.range);
+  return w.length >= 2 ? w : mm.points.slice(-2);
+}
+
+/* Loaded now: the picture, video, music and 3D servers running, each with an Unload button that frees its memory
+   (the chat model is switched on the Models tab). */
+function renderMemLoaded(now) {
+  const box = $("mm-loaded");
+  const list = now.loaded || [];
+  const sig = JSON.stringify(list.map((x) => [x.section, x.key, x.instead]));
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig;
+  box.replaceChildren();
+  const head = el("div", "mm-cap", "Loaded now besides the chat model");
+  box.append(head);
+  if (!list.length) {
+    box.append(el("p", "muted small", "No picture, video, music or 3D model is loaded: all of the room beside the chat model is free."));
+    return;
+  }
+  const ul = el("ul", "mm-loaded list");
+  for (const x of list) {
+    const li = el("li", "row");
+    li.append(el("span", "", `${x.title}`), el("span", "muted small", `${x.tab} tab · ≈${fmtGib(x.gib)} GiB${x.instead ? " · instead of the chat model" : ""}`));
+    const b = el("button", "btn ghost small", "Unload");
+    b.type = "button";
+    b.addEventListener("click", async () => {
+      b.disabled = true;
+      try {
+        await api("/api/media/stop", { section: x.section });
+        toast(x.instead ? `Unloaded ${x.title}. The chat model stays off until you switch to it on the Models tab.`
+          : `Unloaded ${x.title}: its memory is free again.`);
+      } catch (err) {
+        if (err.status === 401) return boot();
+        toast(err.message);
+      }
+      box.dataset.sig = "";
+      loadMemory();
+    });
+    li.append(b);
+    ul.append(li);
+  }
+  box.append(ul);
+}
+
+/* The whole of the memory by kind: one bar and its legend (GiB, share, and what the kind is on hover). */
+function renderMemMap(now, total) {
+  const box = $("mm-map");
+  box.replaceChildren();
+  const parts = (now.map || []).filter((p) => p.gib > 0);
+  if (!parts.length || !total) {
+    box.append(el("p", "muted small", "This box gives no memory map (no /proc/meminfo)."));
+    return;
+  }
+  box.append(el("div", "mm-cap", "By kind"));
+  const label = parts.map((p) => `${p.label} ${fmtGib(p.gib)} GiB`).join(", ");
+  const bar = el("div", "bar mm-stack");
+  bar.setAttribute("role", "img");
+  bar.setAttribute("aria-label", `The ${fmtGib(total)} GiB by kind: ${label}`);
+  const legend = el("div", "mm-legend");
+  for (const p of parts) {
+    const i = el("i", `mm-k mm-k-${p.key}`);
+    i.style.width = `${(p.gib / total) * 100}%`;
+    i.title = `${p.label}: ${fmtGib(p.gib)} GiB (${Math.round((p.gib / total) * 100)}%) — ${p.hint}`;
+    bar.append(i);
+    const item = el("span", `mml mm-k-${p.key}`, `${p.label} ${fmtGib(p.gib)}`);
+    item.title = p.hint;
+    legend.append(item);
+  }
+  box.append(bar, legend);
+}
+
+/* Who holds it: the memory bar's tenants (the chat model, voice, pictures, video, music, everything else), then free. */
+function renderMemTenants(now, total) {
+  const box = $("mm-tenants");
+  box.replaceChildren();
+  const use = now.tenants;
+  if (!use || !Array.isArray(use.parts) || !total) return;
+  box.append(el("div", "mm-cap", "By who holds it"));
+  const bar = el("div", "bar mem-stack mm-stack");
+  const legend = el("div", "mm-legend");
+  const parts = use.parts.filter((p) => p.gib > 0);
+  const free = gibOf(use.available_gib);
+  bar.setAttribute("role", "img");
+  bar.setAttribute("aria-label", parts.map((p) => `${p.label} ${fmtGib(p.gib)} GiB`).join(", ") +
+    (free != null ? `, ${fmtGib(free)} GiB free` : ""));
+  for (const p of parts) {
+    const i = el("i", `mu mu-${p.kind}`);
+    i.style.width = `${(p.gib / total) * 100}%`;
+    i.title = `${p.label}: ${p.estimate ? "≈" : ""}${fmtGib(p.gib)} GiB${p.capped ? " (scaled to what is in use)" : ""}`;
+    bar.append(i);
+    legend.append(el("span", `mml mu-${p.kind}`, `${p.label} ${p.estimate ? "≈" : ""}${fmtGib(p.gib)}`));
+  }
+  if (free != null) legend.append(el("span", "mml mu-free", `Free ${fmtGib(free)}`));
+  box.append(bar, legend);
+}
+
+const MM_MAP_KEYS = ["gpu", "anon", "shmem", "kernel", "cache", "parked"];   // drawn bottom up; free is what's left
+
+// The series the chart stacks: the kinds, or the containers (the largest MM_SERIES_MAX, the rest as one)
+function memSeries(win) {
+  if (mm.view === "map") {
+    const labels = Object.fromEntries((mm.now.map || []).map((p) => [p.key, p.label]));
+    return MM_MAP_KEYS.map((k) => ({ key: k, label: labels[k] || k, cls: `mm-k-${k}`, at: (p) => (p.map || {})[k] || 0 }));
+  }
+  const peak = new Map();
+  for (const p of win) for (const [n, g] of Object.entries(p.containers || {})) peak.set(n, Math.max(peak.get(n) || 0, g));
+  const names = [...peak.entries()].sort((a, b) => b[1] - a[1]).map(([n]) => n);
+  const mine = names.slice(0, MM_SERIES_MAX), rest = names.slice(MM_SERIES_MAX);
+  const out = mine.map((n, i) => ({ key: n, label: n, cls: `mm-c${i % MM_SERIES_MAX}`, at: (p) => (p.containers || {})[n] || 0 }));
+  if (rest.length) {
+    out.push({ key: "_rest", label: `${rest.length} more`, cls: "mm-k-cache",
+      at: (p) => rest.reduce((s, n) => s + ((p.containers || {})[n] || 0), 0) });
+  }
+  return out;
+}
+
+/* Over time: the series stacked as areas, the memory in use as a line, and the events as marks. */
+function renderMemChart(win, total) {
+  const box = $("mm-chart"), legend = $("mm-legend");
+  box.replaceChildren();
+  legend.replaceChildren();
+  if (win.length < 2 || !total) {
+    box.append(el("p", "muted small", "Collecting — the chart fills in after a few seconds."));
+    return;
+  }
+  const W = 1000, H = 260;
+  const t0 = win[0].t, t1 = win[win.length - 1].t, span = Math.max(1, t1 - t0);
+  const series = memSeries(win);
+  const top = mm.view === "map" ? total
+    : Math.max(4, ...win.map((p) => series.reduce((s, x) => s + x.at(p), 0)), ...win.map((p) => p.total - p.available));
+  const X = (t) => ((t - t0) / span) * W, Y = (g) => H - (Math.min(g, top) / top) * H;
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: "none", class: "mm-svg" });
+  for (const f of [0.25, 0.5, 0.75]) svg.append(svgEl("line", { x1: 0, x2: W, y1: H * f, y2: H * f, class: "mm-grid" }));
+  const base = win.map(() => 0);
+  for (const s of series) {
+    const ys = win.map((p, i) => base[i] + s.at(p));
+    if (!ys.some((y, i) => y - base[i] > 0.01)) { ys.forEach((y, i) => { base[i] = y; }); continue; }
+    const upper = win.map((p, i) => `${X(p.t).toFixed(1)},${Y(ys[i]).toFixed(1)}`);
+    const lower = win.map((p, i) => `${X(p.t).toFixed(1)},${Y(base[i]).toFixed(1)}`).reverse();
+    const area = svgEl("polygon", { points: [...upper, ...lower].join(" "), class: `mm-area ${s.cls}` });
+    const tip = svgEl("title", {});
+    tip.textContent = s.label;
+    area.append(tip);
+    svg.append(area);
+    ys.forEach((y, i) => { base[i] = y; });
+    const item = el("span", `mml ${s.cls}`, `${s.label} ${fmtGib(s.at(win[win.length - 1]))}`);
+    legend.append(item);
+  }
+  // in use (total less available): what the start gates and the room checks go by
+  const used = win.map((p) => `${X(p.t).toFixed(1)},${Y(p.total - p.available).toFixed(1)}`).join(" ");
+  svg.append(svgEl("polyline", { points: used, class: "mm-used" }));
+  legend.append(el("span", "mml mm-used-key", `In use ${fmtGib(win[win.length - 1].total - win[win.length - 1].available)}`));
+  const marks = el("div", "mm-marks");
+  for (const e of mm.events.filter((x) => x.t >= t0 && x.t <= t1)) {
+    svg.append(svgEl("line", { x1: X(e.t), x2: X(e.t), y1: 0, y2: H, class: `mm-ev mm-ev-${e.kind}` }));
+    const m = el("span", `mm-mark mm-ev-${e.kind}`);
+    m.style.left = `${(X(e.t) / W) * 100}%`;
+    m.title = `${fmtClock(e.t)} — ${e.text}`;
+    marks.append(m);
+  }
+  const cursor = svgEl("line", { x1: 0, x2: 0, y1: 0, y2: H, class: "mm-cursor", visibility: "hidden" });
+  svg.append(cursor);
+  const yl = el("div", "mm-y");
+  yl.append(el("span", "", `${fmtGib(top)} GiB`), el("span", "", `${fmtGib(top / 2)}`), el("span", "", "0"));
+  const xl = el("div", "mm-x");
+  xl.append(el("span", "", fmtClock(t0)), el("span", "", fmtClock(t0 + span / 2)), el("span", "", fmtClock(t1)));
+  const plot = el("div", "mm-plot");
+  plot.setAttribute("role", "img");
+  plot.setAttribute("aria-label", `Memory from ${fmtClock(t0)} to ${fmtClock(t1)}, ${mm.view === "map" ? "by kind" : "by container"}; ` +
+    `${fmtGib(win[0].total - win[0].available)} GiB in use then, ${fmtGib(win[win.length - 1].total - win[win.length - 1].available)} GiB now`);
+  plot.append(marks, svg);
+  plot.addEventListener("mousemove", (ev) => {
+    const r = svg.getBoundingClientRect();
+    const t = t0 + ((ev.clientX - r.left) / r.width) * span;
+    let best = win[0];
+    for (const p of win) if (Math.abs(p.t - t) < Math.abs(best.t - t)) best = p;
+    cursor.setAttribute("x1", X(best.t));
+    cursor.setAttribute("x2", X(best.t));
+    cursor.setAttribute("visibility", "visible");
+    const vals = series.map((s) => [s.label, s.at(best)]).filter(([, g]) => g >= 0.05);
+    $("mm-hover").textContent = `${fmtClock(best.t)} · in use ${fmtGib(best.total - best.available)} GiB · ` +
+      vals.map(([l, g]) => `${l} ${fmtGib(g)}`).join(" · ");
+  });
+  plot.addEventListener("mouseleave", () => { cursor.setAttribute("visibility", "hidden"); $("mm-hover").textContent = ""; });
+  const frame = el("div", "mm-frame");
+  frame.append(yl, plot);
+  box.append(frame, xl);
+}
+
+/* What changed over the window: each kind and container, then and now, the largest change first; and the events. */
+function renderMemChanges(win) {
+  const tbl = $("mm-delta"), list = $("mm-events");
+  tbl.replaceChildren();
+  list.replaceChildren();
+  if (win.length < 2) return;
+  const a = win[0], b = win[win.length - 1];
+  $("mm-since").textContent = `since ${fmtClock(a.t)} (${fmtAbout(b.t - a.t)})`;
+  const labels = Object.fromEntries((mm.now.map || []).map((p) => [p.key, p.label]));
+  const rows = [["Available", a.available, b.available, true]];
+  for (const k of [...MM_MAP_KEYS, "free"]) rows.push([labels[k] || k, (a.map || {})[k] || 0, (b.map || {})[k] || 0, false]);
+  const names = new Set([...Object.keys(a.containers || {}), ...Object.keys(b.containers || {})]);
+  for (const n of names) rows.push([n, (a.containers || {})[n] || 0, (b.containers || {})[n] || 0, false, true]);
+  const head = el("tr");
+  for (const h of ["", "Then", "Now", "Change"]) head.append(el("th", "", h));
+  const thead = el("thead");
+  thead.append(head);
+  const body = el("tbody");
+  rows.sort((x, y) => (y[3] - x[3]) || Math.abs(y[2] - y[1]) - Math.abs(x[2] - x[1]));
+  for (const [name, then, nowv, first, box] of rows) {
+    const d = nowv - then;
+    if (!first && Math.abs(d) < 0.05 && !(box && then === 0)) continue;
+    const tr = el("tr", first ? "mm-first" : "");
+    const td = el("td", box ? "mono" : "", name);
+    tr.append(td, el("td", "num", fmtGib(then)), el("td", "num", fmtGib(nowv)),
+      el("td", `num ${Math.abs(d) < 0.05 ? "muted" : (d > 0) !== first ? "mm-up" : "mm-down"}`, fmtDelta(d)));
+    body.append(tr);
+  }
+  tbl.append(thead, body);
+  const evs = mm.events.filter((e) => e.t >= a.t).slice(-40).reverse();
+  if (!evs.length) list.append(el("li", "muted small", "No events in this window: no switch, no container came or went, no jump."));
+  for (const e of evs) {
+    const li = el("li", `mm-ev-${e.kind}`);
+    li.append(el("time", "muted", fmtClock(e.t)), el("span", "", e.text));
+    list.append(li);
+  }
+}
+
+// A small line of one container's memory over the window
+function memSpark(win, name) {
+  const vals = win.map((p) => (p.containers || {})[name] || 0);
+  const top = Math.max(0.1, ...vals);
+  const svg = svgEl("svg", { viewBox: "0 0 100 20", preserveAspectRatio: "none", class: "mm-spark", "aria-hidden": "true" });
+  svg.append(svgEl("polyline", { points: vals.map((v, i) => `${((i / Math.max(1, vals.length - 1)) * 100).toFixed(1)},${(19 - (v / top) * 18).toFixed(1)}`).join(" ") }));
+  return svg;
+}
+
+function renderMemContainers(now, win) {
+  const tbl = $("mm-containers");
+  tbl.replaceChildren();
+  const list = now.containers || [];
+  if (!list.length) {
+    tbl.append(el("caption", "muted small", "No container is running."));
+    return;
+  }
+  const head = el("tr");
+  for (const h of ["Container", "Holds", "Its own pages", "Page cache", "GPU", "Over the window"]) head.append(el("th", "", h));
+  const thead = el("thead");
+  thead.append(head);
+  const body = el("tbody");
+  for (const c of list) {
+    const tr = el("tr");
+    const spark = el("td");
+    spark.append(memSpark(win, c.name));
+    tr.append(el("td", "mono", c.name), el("td", "num", `${fmtGib(c.gib || 0)} GiB`),
+      el("td", "num", fmtGib((c.anon_gib || 0) + (c.shmem_gib || 0))), el("td", "num", fmtGib(c.file_gib || 0)),
+      el("td", "num", c.gpu_gib != null ? fmtGib(c.gpu_gib) : "—"), spark);
+    body.append(tr);
+  }
+  tbl.append(thead, body);
+  const gpuSaysNothing = list.every((c) => c.gpu_gib == null);
+  if (gpuSaysNothing && (now.platform || "").includes("gb10")) {
+    tbl.append(el("caption", "muted small", "The GPU doesn't break its memory down by process on a DGX Spark: a model's " +
+      "weights and KV cache count as GPU and driver allocations in the map above, not under its container."));
+  }
+}
+
+function renderMemProcesses(now) {
+  const tbl = $("mm-procs");
+  tbl.replaceChildren();
+  const head = el("tr");
+  for (const h of ["Process", "PID", "Container", "Resident", "Own", "File"]) head.append(el("th", h === "Container" ? "l" : "", h));
+  const thead = el("thead");
+  thead.append(head);
+  const body = el("tbody");
+  for (const p of now.processes || []) {
+    const tr = el("tr");
+    tr.append(el("td", "mono", p.name), el("td", "num", String(p.pid)), el("td", "mono", p.container || "—"),
+      el("td", "num", `${fmtGib(p.gib)} GiB`), el("td", "num", fmtGib(p.anon_gib || 0)), el("td", "num", fmtGib(p.file_gib || 0)));
+    body.append(tr);
+  }
+  tbl.append(thead, body);
+  const gpu = now.gpu || [];
+  $("mm-gpu").textContent = gpu.length
+    ? `On the GPU: ${gpu.map((g) => `${g.name}${g.container ? ` (${g.container})` : ""} ${g.gib != null ? `${fmtGib(g.gib)} GiB` : "(size not reported)"}`).join(" · ")}`
+    : "No process is using the GPU.";
 }

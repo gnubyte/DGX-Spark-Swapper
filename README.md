@@ -57,6 +57,17 @@ Halo, Linux and Windows): beside the chat model when there's memory for both, or
 Install them (accepting the license where one asks), start them, try a prompt, remove them. See
 [Images and Video](#images-and-video-picture-and-video-models).
 
+**Music tab** (DGX Spark) — music models as a server of their own: ACE-Step 1.5 (songs with vocals, about 8 s a
+song), MiniMax Music 3 and YuE2 3B (lyrics to song, instead of the chat model) and Stable Audio Open (instrumental).
+Install, start, give a style and lyrics, play and download the song. See [Music](#music-songs-from-a-style-and-lyrics).
+
+**3D tab** (DGX Spark) — Sandflow's Dust models turn a description or pictures into a 3D object (GLB) you can turn
+around and download. See [3D](#3d-objects-from-words-or-pictures).
+
+**Memory tab** — what holds the box's memory and how that changed over the last hour: the whole memory by kind and
+by who holds it, a chart with every switch and container start marked, what changed, and each container's and
+process's share. See [The Memory tab](#the-memory-tab).
+
 **Voice tab** — what Vision Server (Sparkia) speaks and hears with, in the Vision apps and on
 the phone: Kokoro, **NVIDIA Magpie TTS Multilingual** or **Magpie TTS Zeroshot** for speaking,
 **Parakeet TDT** v2 (English), v3 or Ultra (25 languages) for listening. Install, use and remove
@@ -124,7 +135,10 @@ also shows what it holds in memory and the fastest the box's memory bandwidth le
 | **Qwen4 35B-A3B NVFP4** (SGLang Qwen4 branch, DFlash2 drafts) — takes images · *experimental* | [RadixArk/Qwen4-35B-A3B-NVFP4](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) + [RadixArk/Qwen4-35B-A3B-Dflash2](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2) · [SGLang cookbook](https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen4-35B-A3B) | 262,144 (131,072 or 524,288) | 49.1 prose · 115.6 across 4 ([tonyd2wild's Spark runs](https://github.com/tonyd2wild/Qwen4-35B-A3B-DGX-Spark)); SGLang's 104.1 is at the drafter card's acceptance (4.35 a step, against 2.09 on prose) · 46.9 GB of weights |
 | **Ripple 65B Preview** AD-Q4_K_M, AD-Q6_K or Q8_0 (llama.cpp b12973 CUDA, DFlash2 drafts optional) — text only · *experimental* | [AtomicChat/Ripple-65B-Preview-GGUF](https://huggingface.co/AtomicChat/Ripple-65B-Preview-GGUF) + [Beinsezii/Ripple-65B-Preview-DFlash2-GGUF](https://huggingface.co/Beinsezii/Ripple-65B-Preview-DFlash2-GGUF) · [Ricursive's model card](https://huggingface.co/ricursiveAI/Ripple-65B-Preview) | 32,768 to 262,144 (131,072 by default) | ≈5.4 AD-Q4_K_M, ≈3.6 AD-Q6_K, ≈3.0 Q8_0, all estimates from Myric's Spark runs on another build; 16.9 with DFlash2 drafts in greedy runs, much less at the card's temperature 1.0; measured on your box · 40–69 GB of weights + a 4.3 GB drafter |
 | **DeepSeek V4.1 Flash 1017** (ds4-dfm-rs, VQ-GGUF ~1.6-bit experts, MTP) — images, tool calls · *experimental* | [dedene/DeepSeek-V4.1-Flash-1017-DGX-Spark](https://github.com/dedene/DeepSeek-V4.1-Flash-1017-DGX-Spark) · [Baekpica/DeepSeek-V4.1-Flash-1017-VQ-GGUF](https://huggingface.co/Baekpica/DeepSeek-V4.1-Flash-1017-VQ-GGUF) | 1,048,576 (the model's own; the engine refuses --ctx) | 39.4 decode · 1,145 prefill at ~32K (dedene's Spark agent benchmark, io_uring on); measured on your box · 105.8 GiB of weights in memory + 189 GiB of Engram tables read from the SSD |
-| **GLM-5.3-Flash** (TensorFold native Zig engine, EXL3 2.5bpw, DFlash2) — images and video, tool calls · *experimental* | [MiaAI-Lab/GLM-5.3-Flash-Single-DGX-Spark](https://github.com/MiaAI-Lab/GLM-5.3-Flash-Single-DGX-Spark) · [Mia-AiLab/GLM-5.3-Flash-EXL3-2.5bpw](https://huggingface.co/Mia-AiLab/GLM-5.3-Flash-EXL3-2.5bpw) | 786,432 (262,144 or 131,072; the recipe's single-Spark maximum) | 43.7 decode · 74.5 across 4 · 1,297 prefill at 32K (the recipe's sparkDash figures); measured on your box · ~100 GiB of weights in memory + a ~2 GiB DFlash2 drafter |
+| **DeepSeek V4.1 Flash 1214** (llama.cpp b12973 CUDA, Unsloth UD-IQ1_S GGUF, experts memory-mapped on the CPU side, DSpark drafts optional) — images, parallel tool calls · *experimental* | [unsloth/DeepSeek-V4.1-Flash-1214-GGUF](https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1214-GGUF) · [Unsloth's guide](https://unsloth.ai/docs/models/deepseek-v4.1-flash) | 131,072, 262,144 or 1,048,576 | not published — measured on your box · 114 GiB of experts kept in the page cache as they fit + a 111 GB Engram table read from the SSD |
+| **YoungAi DeepSeek V4.1 Flash** (YoungAi ds4-server, VQ-GGUF vq8sh14 + q4_K, MTP, coding sidecar) — images, tool calls · *experimental* | [wenzhouwu/YoungAi-DeepSeek-V4.1-Flash](https://huggingface.co/wenzhouwu/YoungAi-DeepSeek-V4.1-Flash) | 1,048,576 (the model's own) | 45.5 decode · 1,055 prefill (the author's Spark figures); measured on your box · 105.8 GiB of weights in memory + 203 GB of n-gram tables read from the SSD |
+| **MedGemma 2** 26B-A4B UD-Q8_K_XL (llama.cpp b12973 CUDA; UD-Q4_K_XL, BF16 or E4B in Options…) — *Medical*, images, tool calls · *experimental* | [unsloth/medgemma-2-26B-A4B-it-GGUF](https://huggingface.co/unsloth/medgemma-2-26B-A4B-it-GGUF) · [Unsloth's guide](https://unsloth.ai/docs/models/medgemma-2) | 131,072 or 65,536 | not published — measured on your box · 25.7 GiB of weights + a 1.1 GiB vision projector · not for clinical use |
+| **GLM-5.3-Flash** (TensorFold 1.3.0 native Zig engine, 1210 release pinned, EXL3 2.5bpw, DFlash2) — images and video, tool calls · *experimental* | [MiaAI-Lab/GLM-5.3-Flash-1210-DGX-Spark](https://github.com/MiaAI-Lab/GLM-5.3-Flash-1210-DGX-Spark) · [Mia-AiLab/GLM-5.3-Flash-EXL3-2.5bpw](https://huggingface.co/Mia-AiLab/GLM-5.3-Flash-EXL3-2.5bpw) | 786,432 auto-fitted (the largest that fits, up to the recipe's single-Spark maximum), or a fixed 262,144 or 131,072 | 44.7 decode · 76.0 across 4 · 1,865 prefill at 32K (the recipe's sparkDash figures); measured on your box · ~100.3 GiB of weights in memory + a ~2 GiB DFlash2 drafter |
 | **Nemotron 3.5 Bolt** 74B-A9B (TensorFold Zig engine, IQ2_XXS + NVFP4, LiLiCorr drafts) | [MiaAI-Lab/Nemotron-3.5-Bolt-TensorFold-DGX-Spark](https://github.com/MiaAI-Lab/Nemotron-3.5-Bolt-TensorFold-DGX-Spark) | 262,144 | 73.7 prose · 137.3 code · 240.3 across 8 · 16 streams, 23 GB of weights |
 | **Nemotron 3.5 Lightning** 30B-A3B (SGLang, DSpark) | [MiaAI-Lab/Nemotron3.5-Lightning-DGX-Spark-RTX-5090-6000-PRO](https://github.com/MiaAI-Lab/Nemotron3.5-Lightning-DGX-Spark-RTX-5090-6000-PRO) | 1,048,576 | ≈124 · ≈355 across 8 (community measurement with vLLM; the recipe publishes none) |
 | **Laguna S 2.1** 118B (vLLM 0.25.1, NVFP4, DFlash) | [MiaAI-Lab/Laguna-S-2.1-DGX-Spark-RTX-6000-PRO](https://github.com/MiaAI-Lab/Laguna-S-2.1-DGX-Spark-RTX-6000-PRO) | 262,144 | 76.7 · 139.6 across 4 (the recipe's chart) |
@@ -267,10 +281,14 @@ ones load without an error and quietly run a mismatched model.
 
 **GLM-5.3-Flash** (Z.AI's mixture of experts, MIT) runs from Mia's AI Lab's EXL3 quantization — routed
 experts at 2.5 bpw, the dense, attention and output weights at their native 5/6-bit EXL3 — on TensorFold's
-native Zig/CUDA server (commit `81de26f6` with the recipe's 58 engine patches, built on the box for the
-GB10). One Spark, one rank (TP=1): about 100 GiB of weights in memory, images and video in, tool calls,
-thinking on request, and the recipe's tuned 768K window (the model's native 1M needs its four-Spark
-build). **Options…** picks a window of 768K (the default), 256K or 128K, and two switches: **Thinking by
+native Zig/CUDA server — TensorFold 1.3.0 (`81de26f6`) with the 96 engine patches of the recipe's 1210
+release, which the card pins at `ccfc2be6` (an unpinned checkout that moved would change the engine image's hash
+and rebuild the engine, about an hour, inside a switch), built on the box for the GB10 at install. A switch
+refuses to start until the image the pinned recipe runs (`prepare.sh --label`) is built. One Spark, one rank (TP=1): about 100 GiB of weights in memory, images and video in, tool calls,
+thinking on request, and the recipe's tuned 768K window, auto-fitted: if the engine refuses it for memory, the
+recipe starts once more at the largest window that fits (the model's native 1M needs its four-Spark build).
+**Options…** picks the auto-fitted 768K (the default) or a fixed 256K or 128K, a **Tool-call guard** switch (on:
+the recipe's `TF_TOOL_CALL_GUARD=1`, its fix for raw `<tool_call>` text in replies), and two more switches: **Thinking by
 default** (off — a request asks for thinking with a top-level `thinking` field or `reasoning_effort`) and
 **DFlash2 drafts** (on — incoai's drafter, ~2 GiB, **CC BY-NC-ND 4.0, non-commercial**; off serves without
 it, slower, and keeps no non-commercial weights on the box). The install downloads the ~95 GiB checkpoint
@@ -674,6 +692,62 @@ The catalog's `"images"` and `"videos"` sections hold the cards: `kind` `docker`
 (with `files` and `args`, where `{{FILE:n}}` is the local path of `files[n]`), `mode` (`beside`,
 `instead` or `either`), `need_gib`, `peak_gib`, `gpu_gib`, `license` (`commercial`, `gated`, `ack`,
 `notice`), `perf`, `defaults`, `sizes`, `tested` and `experimental`.
+
+### Music: songs from a style and lyrics
+
+The Music tab (DGX Spark only) runs one music model at a time as its own server on 127.0.0.1:8897, like the Images and
+Video tabs: beside the chat model when there's room, or instead of it.
+
+| Model | Engine | Vocals | Longest | Runs | License |
+|---|---|---|---:|---|---|
+| **ACE-Step 1.5** (turbo, 1.7B lyrics LM) | its own API server, built on the box (CUDA 13, aarch64) | yes, 50+ languages | 10 min | beside (needs 24 GiB) | MIT |
+| **MiniMax Music 3** *experimental* | vLLM-Omni v0.34.0, `/v1/audio/speech` | yes | 5 min | instead | MiniMax-Music3 Community (attribution) |
+| **YuE2 3B** *experimental* | vLLM-Omni v0.34.0, `/v1/audio/speech` | yes, zh/en | 6 min | instead | CC BY-NC 4.0 |
+| **ACE-Step 1.5 XL base** | the same server and image, the 4B base DiT, 50 guided steps | yes | 10 min | beside (needs 32 GiB) | MIT |
+| **Stable Audio Open 1.0** *experimental* | vLLM-Omni v0.34.0, `/v1/audio/generate` | no | 47 s | beside | Stability AI Community (gated) |
+| **Stable Audio 3 medium** *experimental* | vLLM-Omni v0.34.0, `/v1/audio/generate` (from a prepared folder) | no | 6 min 20 s | beside | Stability AI Community + Gemma terms (gated) |
+
+Give it a style ("warm indie pop, female vocals, 110 BPM") and, for a model that sings, lyrics with `[Verse]` and
+`[Chorus]` tags. A song is a job: the tab follows it, plays it in the page and keeps the newest 20 on the box
+(`GET /api/media/jobs/<id>/content`). Vision Server reads the running one from `/api/status` → `media.music`, with
+the API it speaks (`acestep`, `vllm-omni-speech` or `vllm-omni-generate`).
+
+### 3D: objects from words or pictures
+
+The 3D tab (DGX Spark only) runs one of Sandflow's **Dust** models (9B, 4B or 2B; CC BY-NC 4.0, non-commercial) on
+vLLM at 127.0.0.1:8896. Describe an object, or give one to four pictures of it (they're scaled to Dust's 512×512 on
+white), and Dust writes a Sand3D program — Python that builds the object part by part. The Swapper runs that
+program in a sealed executor container (no network, no capabilities, 8 GB) and keeps the GLB: hard-surface objects,
+plants, rocks, CAD parts, with per-part colours and materials (no image textures). The page turns it on a canvas and
+offers the GLB and the program. A program that fails is retried at temperature 0.2, then 0.6.
+
+The executor needs Blender's `bpy`, which has no Linux Arm build, so it is an x86-64 image run through QEMU: install
+**x86-64 emulation** on the Provisioning tab (Ubuntu's `qemu-user-static`; a 3D install asks for it).
+
+### Unloading one model to load another
+
+Pictures, video, music and 3D each run one model at a time, beside the chat model while there's room. When the one
+you start doesn't fit, the tab says which of the other tabs' models would make room by unloading — **Unload … and
+start** does that in one click. The Memory tab's **Loaded now** lists everything loaded beside the chat model with
+an **Unload** button each; the chat model itself is switched on the Models tab.
+
+### The Memory tab
+
+Everything on a DGX Spark shares one pool of memory, so the Memory tab shows all of it, sampled every 2 seconds with
+the last hour kept (`GET /api/memory?since=<time>`):
+
+- **By kind**: the whole of MemTotal split into GPU and driver allocations (memory no process's pages account for:
+  on a Spark, what CUDA allocated — the models' weights and KV caches), programs' own memory, shared memory, the
+  kernel, the page cache (given back on demand; memory-mapped weights live here), free pages parked on the per-CPU
+  lists after a large free, and free memory.
+- **By who holds it**: the memory bar's tenants (the chat model, voice, pictures, video, music, everything else).
+- **Over time**: those as a chart over 5, 15 or 60 minutes, by kind or by container, with the memory in use as a
+  line and every switch, container start and stop, and jump of 6 GiB or more marked.
+- **What changed** over that window, the largest change first, and the events.
+- **Containers** (their cgroup's own pages, page cache and — where the GPU says — GPU memory) and the **largest
+  processes**.
+
+The start gates count available memory as GB10 engines do: MemAvailable plus the parked pages.
 
 ### Voice: what Vision Server speaks and hears with
 

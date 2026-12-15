@@ -2060,18 +2060,437 @@
       ]
     },
 
-    "glm53": {
+    "deepseek1214": {
       "order": 16,
+      "platforms": [
+        "nvidia-gb10"
+      ],
+      "family": "deepseek-v4.1-flash-1214",
+      "title": "DeepSeek V4.1 Flash 1214",
+      "tagline": "DeepSeek's December release of V4.1 Flash in Unsloth's 1-bit dynamic GGUF on mainline llama.cpp: the routed experts memory-mapped so the page cache keeps the ones in use, the 111 GB Engram table read from the SSD row by row, images in, parallel tool calls, DSpark drafts optional — one chat at a time.",
+      "engine": "llama.cpp b12973 (CUDA) · UD-IQ1_S GGUF · experts on the CPU side (mmap) · Engram on demand",
+      "experimental": true,
+      "kind": "docker",
+      "container": "swapper-deepseek-v41-flash-1214",
+      "served_id": "deepseek-v4.1-flash-1214",
+      "context": 131072,
+      "contexts": [
+        {
+          "tokens": 131072,
+          "label": "128K",
+          "pictures": false,
+          "detail": "one chat up to 128K — the lightest; the experts get the most page cache",
+          "args": {
+            "ctx": [
+              "--ctx-size",
+              "131072"
+            ]
+          }
+        },
+        {
+          "tokens": 262144,
+          "label": "256K",
+          "pictures": false,
+          "detail": "one chat up to 256K",
+          "args": {
+            "ctx": [
+              "--ctx-size",
+              "262144"
+            ]
+          }
+        },
+        {
+          "tokens": 1048576,
+          "label": "1M",
+          "pictures": false,
+          "detail": "the model's full 1M window (DeepSeek V4's compressed attention keeps its KV cache small)",
+          "args": {
+            "ctx": [
+              "--ctx-size",
+              "1048576"
+            ]
+          }
+        }
+      ],
+      "vision": true,
+      "inputs": [
+        "images"
+      ],
+      "template_kwargs": true,
+      "own_key": true,
+      "min_free_gib": 106,
+      "start_timeout_s": 2400,
+      "eta": "a few minutes (it maps ~114 GiB of experts; the first answers are slower while the page cache fills)",
+      "openclaw_provider": "deepseek1214",
+      "openclaw_model_name": "DeepSeek V4.1 Flash 1214 UD-IQ1_S (llama.cpp, images, 128K ctx)",
+      "openclaw_context": 131072,
+      "switches": [
+        {
+          "name": "dspark",
+          "label": "DSpark drafts",
+          "off_label": "No drafts",
+          "default": false,
+          "experimental": true,
+          "name_suffix": " · DSpark",
+          "detail": "Unsloth's DSpark drafter for 1214 (Q8_0, 8 GB; never the 1017 one) proposes tokens and llama.cpp checks them against the model, so answers don't change. Unsloth reports 1.3–1.5× for 1017; with the experts on the CPU side it hasn't been measured. Takes about 8 GiB more memory. Off: plain decoding.",
+          "on_args": {
+            "spec": [
+              "-md",
+              "/root/.cache/huggingface/hub/models--unsloth--DeepSeek-V4.1-Flash-1214-GGUF/snapshots/d84dcdef7b153330554f89c54070152486b12b8f/dspark-DeepSeek-V4.1-Flash-1214-Q8_0.gguf",
+              "-ngld",
+              "999",
+              "--spec-type",
+              "draft-dspark"
+            ]
+          },
+          "off_args": {
+            "spec": []
+          },
+          "memory": {
+            "draft_gib": 7.43
+          },
+          "speed_model": {
+            "drafts": {
+              "label": "DSpark drafts",
+              "chat": 1.3,
+              "code": 1.5
+            }
+          }
+        }
+      ],
+      "arg_slots": {
+        "ctx": [
+          "--ctx-size",
+          "131072"
+        ],
+        "spec": []
+      },
+      "perf": {
+        "source": "not published (Unsloth's guide gives no tokens per second for 1214, and none on a Spark) — Spark Swapper measures it after the first load",
+        "estimate": false
+      },
+      "memory": {
+        "weights_gib": 95.0,
+        "mmproj_gib": 0.91,
+        "kv_bytes_per_token": 1800,
+        "kv_dtype": "f16",
+        "state_mib": 0,
+        "streams": 1,
+        "source": "file sizes at d84dcde: UD-IQ1_S's model shards 1–4 come to 122,384,321,333 B (113.98 GiB). llama.cpp loads the attention and shared weights onto the GPU and maps the routed experts on the CPU side (--cpu-moe), where the page cache keeps as many as fit and reads the rest from the SSD: this counts the ~95 GiB the start gate leaves them after the KV cache and the drafter, a modeled figure, not a measurement. Shard 5, the 110.6 GB IQ4_NL Engram table, is read a row at a time (--lazy-mode on) and is in the remainder. The KV cache is llama.cpp's one window (--parallel 1) at ~1.8 KB a token, an estimate: twice the 0.89 GB for 1M that DeepSeek V4's compressed attention takes in the ds4 engine, for llama.cpp's f16 cache"
+      },
+      "speed_model": {
+        "read_gb_per_token": 3.2,
+        "efficiency": 0.3
+      },
+      "repo": "https://unsloth.ai/docs/models/deepseek-v4.1-flash",
+      "notes": [
+        "Experimental. Unsloth's guide runs DeepSeek-V4.1-Flash-1214 (released 14 December) on mainline llama.cpp with the Engram table memory-mapped (--load-mode mmap --lazy-mode on, per_layer_token_embd on the CPU); b12973, the build this box already uses for Qwen4 and Ripple, has the deepseek41 architecture, --ple, the lazy Engram reads and DSpark drafts. Not the same release as the DeepSeek V4.1 Flash 1017 or YoungAi cards, and none of their files are shared.",
+        "UD-IQ1_S is the quantization that fits: its experts alone are ~114 GiB, so they stay memory-mapped on the CPU side (--cpu-moe) and the page cache keeps the ones in use — the attention and shared weights run on the GPU. Expect it slower than the 1017 and YoungAi builds (their engines keep the experts on the GPU); the larger quantizations (UD-IQ2_XXS and up, 300 GB and more) don't fit one Spark. Unsloth measured UD-IQ1_S picking the full model's top token 88.5% of the time.",
+        "About 233 GB of download (the 122 GB of model shards and the 111 GB Engram table) plus the 1 GB vision projector and the 8 GB DSpark drafter, into the Hugging Face cache at a pinned revision.",
+        "Thinking is on by default (reasoning effort 75). A request turns it off with chat_template_kwargs {\"enable_thinking\": false}, or sets {\"reasoning_effort\": 100} for the most. DeepSeek recommends temperature 1.0, top_p 1.0, no top-k or min-p (the card's defaults). Parallel tool calls are new in 1214.",
+        "The server checks the API key itself (llama-server --api-key) and binds to 127.0.0.1."
+      ],
+      "install": {
+        "requires": [
+          "docker"
+        ],
+        "size_gb": 250,
+        "time": "2–4 hours: downloads ~242 GB and the ~0.8 GB llama.cpp release it builds its image from",
+        "note": "Needs about 250 GB of free disk. Only UD-IQ1_S, the vision projector and the DSpark drafter are downloaded, not the repository's other quantizations.",
+        "steps": [
+          {
+            "do": "mkdirs",
+            "paths": [
+              "{{HOME}}/.cache/huggingface"
+            ]
+          },
+          {
+            "do": "docker_build",
+            "build": "llamacpp-cuda"
+          },
+          {
+            "do": "hf_snapshot",
+            "repo": "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
+            "revision": "d84dcdef7b153330554f89c54070152486b12b8f",
+            "include": [
+              "UD-IQ1_S/*",
+              "mmproj-BF16.gguf",
+              "dspark-DeepSeek-V4.1-Flash-1214-Q8_0.gguf"
+            ]
+          }
+        ],
+        "ready": [
+          {
+            "docker_image_or_container": "swapper/llama-cpp-cuda:b12973",
+            "container": "swapper-deepseek-v41-flash-1214"
+          },
+          {
+            "hf_snapshot": "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
+            "revision": "d84dcdef7b153330554f89c54070152486b12b8f",
+            "include": [
+              "UD-IQ1_S/*",
+              "mmproj-BF16.gguf",
+              "dspark-DeepSeek-V4.1-Flash-1214-Q8_0.gguf"
+            ]
+          }
+        ]
+      },
+      "footprint": {
+        "hf": [
+          "unsloth/DeepSeek-V4.1-Flash-1214-GGUF"
+        ]
+      },
+      "docker_run": [
+        "--network",
+        "host",
+        "--gpus",
+        "all",
+        "--ulimit",
+        "memlock=-1",
+        "--restart",
+        "unless-stopped",
+        "-v",
+        "{{HOME}}/.cache/huggingface:/root/.cache/huggingface:ro",
+        "swapper/llama-cpp-cuda:b12973",
+        "--model",
+        "/root/.cache/huggingface/hub/models--unsloth--DeepSeek-V4.1-Flash-1214-GGUF/snapshots/d84dcdef7b153330554f89c54070152486b12b8f/UD-IQ1_S/DeepSeek-V4.1-Flash-1214-UD-IQ1_S-00001-of-00005.gguf",
+        "--mmproj",
+        "/root/.cache/huggingface/hub/models--unsloth--DeepSeek-V4.1-Flash-1214-GGUF/snapshots/d84dcdef7b153330554f89c54070152486b12b8f/mmproj-BF16.gguf",
+        "--alias",
+        "deepseek-v4.1-flash-1214",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "{{API_PORT}}",
+        "--api-key",
+        "{{API_KEY}}",
+        "{{ARGS:ctx}}",
+        "--parallel",
+        "1",
+        "--n-gpu-layers",
+        "999",
+        "--cpu-moe",
+        "--flash-attn",
+        "on",
+        "--jinja",
+        "--load-mode",
+        "mmap",
+        "--lazy-mode",
+        "on",
+        "--override-tensor",
+        "per_layer_token_embd.weight=CPU",
+        "{{ARGS:spec}}",
+        "--temp",
+        "1.0",
+        "--top-p",
+        "1.0",
+        "--top-k",
+        "0",
+        "--min-p",
+        "0.0",
+        "--no-webui"
+      ]
+    },
+    "youngai": {
+      "order": 17,
+      "platforms": [
+        "nvidia-gb10"
+      ],
+      "family": "youngai-deepseek",
+      "title": "YoungAi DeepSeek V4.1 Flash",
+      "tagline": "wenzhouwu's YoungAi build of DeepSeek V4.1 Flash for one Spark: ~1.6-bit vector-quantized experts (113.6 GB, no training data used), the official n-gram tables read from the SSD, a coding sidecar that nudges it closer to the full model, MTP drafts, images in, the 1M window — one request at a time.",
+      "engine": "YoungAi ds4-server (DwarfStar fork, CUDA 13) · VQ-GGUF vq8sh14 + q4_K · MTP · coding sidecar",
+      "experimental": true,
+      "kind": "docker",
+      "container": "swapper-youngai-deepseek-v41-flash",
+      "served_id": "deepseek-v4-flash",
+      "context": 1048576,
+      "vision": true,
+      "inputs": [
+        "images"
+      ],
+      "anthropic_api": true,
+      "template_kwargs": false,
+      "own_key": false,
+      "min_free_gib": 110,
+      "start_timeout_s": 1800,
+      "eta": "about 2 minutes once the files are downloaded (it loads 113.6 GB of weights)",
+      "openclaw_provider": "youngai-deepseek",
+      "openclaw_model_name": "YoungAi DeepSeek V4.1 Flash (ds4, VQ-GGUF, 1M ctx)",
+      "openclaw_context": 1048576,
+      "perf": {
+        "decode": 45.5,
+        "prefill": 1055.0,
+        "streams": 1,
+        "source": "the author's own DGX Spark figures (README): 45.5 tok/s writing on a real 14K-token agent request with speculative decoding on, 1,055 tok/s reading a 12.5K-token prompt. Self-reported, no bench script; Spark Swapper measures it after the first load",
+        "estimate": false
+      },
+      "memory": {
+        "weights_gib": 105.76,
+        "kv_bytes_per_token": 900,
+        "kv_dtype": "engine-managed",
+        "state_mib": 0,
+        "streams": 1,
+        "kv_basis": "one chat",
+        "source": "the joined base GGUF, 113,556,639,424 B (105.76 GiB), which the engine maps into memory under a 110,000 MB budget (--mem-budget-mb, the author's); the two official n-gram shards (203 GB) are read from the SSD through the page cache. The engine sets the context (1,048,576) from the model's metadata and refuses --ctx; its KV cache is one full 1M chat, the author's 0.89 GB, ~900 B a token here. The vision tower (0.97 GB) is read from disk only when an image arrives"
+      },
+      "speed_model": {
+        "read_gb_per_token": 3.2,
+        "efficiency": 0.8
+      },
+      "repo": "https://huggingface.co/wenzhouwu/YoungAi-DeepSeek-V4.1-Flash",
+      "switches": [
+        {
+          "name": "sidecar",
+          "label": "Coding sidecar",
+          "off_label": "Bare base",
+          "default": true,
+          "detail": "A ~40 MB domain sidecar (--zchain) the author fitted on code: with it the model's next token matches the full-precision model's more often (78.6% → 82.3% on code, the README's figures). Off: the bare quantized base.",
+          "on_args": {
+            "sidecar": [
+              "--zchain",
+              "/youngai/model/DeepSeek-V4.1-Flash-vq8sh14-q4k-mtpnative-grrb-code_fit_n15360-engine"
+            ]
+          },
+          "off_args": {
+            "sidecar": []
+          }
+        }
+      ],
+      "arg_slots": {
+        "sidecar": [
+          "--zchain",
+          "/youngai/model/DeepSeek-V4.1-Flash-vq8sh14-q4k-mtpnative-grrb-code_fit_n15360-engine"
+        ]
+      },
+      "notes": [
+        "Experimental, and a different quantization from the DeepSeek V4.1 Flash 1017 card: wenzhouwu's vector-quantized V4.1 Flash base (vq8sh14 + q4_K, MTP head built in) with the official DeepSeek V4.1 Flash n-gram tables (model-00047/48 of deepseek-ai/DeepSeek-V4.1-Flash), not the 1017 ones — the two cards share no files. MIT, like the model it comes from.",
+        "About 318 GB of download (the 113.6 GB base joined from 40 parts as they arrive, 203 GB of n-gram tables, the 0.97 GB vision tower, the server and the sidecar), every file checked against the repository's pinned hashes; resumable. Official shards already in the Hugging Face cache are linked, not downloaded again.",
+        "The server is the release's own prebuilt ds4-server (aarch64, CUDA 13), pinned by its sha256 and run inside NVIDIA's CUDA 13 runtime image (pinned by digest) — nothing is installed on the host. It serves one request at a time; others queue. Stop every other model server first: it takes about 110 GB of the Spark's 121.",
+        "It answers as deepseek-v4-flash on the OpenAI (/v1/chat/completions, /v1/responses) and Anthropic (/v1/messages) APIs; it has no key of its own, so the HTTPS front checks it. Thinking per request (reasoning_effort). temperature 0 gives the same reply every run, the author notes.",
+        "No container memory limit: the base is memory-mapped and a cgroup cap evicts exactly those pages. The container runs Docker's default seccomp profile with io_uring allowed, as the 1017 card does."
+      ],
+      "install": {
+        "requires": [
+          "docker"
+        ],
+        "size_gb": 330,
+        "time": "2–4 hours: downloads ~318 GB",
+        "note": "Needs about 330 GB of free disk (the base's parts are joined and deleted one at a time, so it never holds two copies).",
+        "steps": [
+          {
+            "do": "mkdirs",
+            "paths": [
+              "{{HOME}}/.cache/youngai-deepseek-v41-flash"
+            ]
+          },
+          {
+            "do": "docker_pull",
+            "image": "nvidia/cuda:13.0.0-runtime-ubuntu24.04@sha256:95318efecfd68ab3d109da5277863257b06137c84f34a87f38de970d5cd035d3"
+          },
+          {
+            "do": "run",
+            "as": "user",
+            "timeout": 43200,
+            "note": "about 318 GB from Hugging Face at pinned revisions, every file checked; resumable",
+            "cmd": [
+              "python3",
+              "-I",
+              "-c",
+              "\"\"\"Download YoungAi-DeepSeek-V4.1-Flash for Spark Swapper's card, without the hf CLI or a virtualenv.\n\n    python3 youngai_fetch.py DIR\n\nDIR gets model/ (the base GGUF, joined from its 40 parts; the vision tower; ds4-server; the coding sidecar) and\ndeepseek-engram/ (the two official n-gram shards of deepseek-ai/DeepSeek-V4.1-Flash), what wenzhouwu's install.sh\nlays out under --dir. Every file comes from a pinned revision and is checked: the base's parts against the\nrepository's SHA256SUMS (each part is appended and deleted at once, so the disk never holds two copies), the joined\nGGUF, the vision tower, the server binary and the n-gram shards against their Hugging Face LFS sha256, the sidecar's\nfiles against the sizes and hashes the repository lists. Interrupted downloads resume; a finished file is never\nfetched or hashed again (its .ok stamp). Official n-gram shards already in the Hugging Face cache are hard-linked\ninstead of downloaded. DIR/.youngai-complete is written last.\n\nWritten for Spark Swapper (catalog card \"youngai\"); the catalog carries this file's text, and a test keeps the two\nthe same. Standard library only. HF_ENDPOINT points it at a mirror.\n\"\"\"\nfrom __future__ import annotations\n\nimport glob\nimport hashlib\nimport json\nimport os\nimport shutil\nimport sys\nimport time\nimport urllib.error\nimport urllib.request\n\nEP = os.environ.get(\"HF_ENDPOINT\", \"https://huggingface.co\").rstrip(\"/\")\nREPO = \"wenzhouwu/YoungAi-DeepSeek-V4.1-Flash\"\nREV = \"d35da1132ccb3245b6081bfd27935192e3928c34\"\nBASE_REPO = \"deepseek-ai/DeepSeek-V4.1-Flash\"\nBASE_REV = \"314113f8a7dadb388215396ba5fbee2c610a04d6\"\nGGUF = \"DeepSeek-V4.1-Flash-vq8sh14-q4k-mtpnative.gguf\"\nGGUF_BYTES = 113556639424\nGGUF_SHA = \"9469cfa9ff47c5b9f1e2bbf31b4226ef11b4de9ddb92a0c7641c4a9b623e4654\"\nNPART, PART_BASE, PART_EXTRA = 40, 2838915985, 24      # parts 1-24 are one byte longer than 25-40 (split -n 40)\nFILES = [  # (path in the repository, bytes, sha256 or None)\n    (\"SHA256SUMS\", 5153, None),\n    (\"DeepSeek-V4.1-Flash.vision.gguf\", 971066016, \"b50974c405aafbd941f8e8767cf90231b522aa4f2fcb506eaea68fbf8b409af5\"),\n    (\"bin/ds4-server\", 19440616, \"56ebf0e210dff7e8be0cc8c41595eabced9cfe613dd58c59285a0ea71c2ee862\"),\n]\nSIDECAR = \"DeepSeek-V4.1-Flash-vq8sh14-q4k-mtpnative-grrb-code_fit_n15360-engine\"\nSHARDS = [\n    (\"model-00047-of-00048.safetensors\", 101535150936, \"824db4881320407ac340736d14dcee5ecd748c27d0f5836b8127ecc2e3781b0f\"),\n    (\"model-00048-of-00048.safetensors\", 101537926640, \"976330f4954338e1ad8b508c32aa912032c7ad908959fd53c8307650fe4520ed\"),\n]\nCHUNK = 8 * 2 ** 20\nTRIES = 6\n\n\ndef say(msg: str) -> None:\n    print(f\"[youngai {time.strftime('%H:%M:%S')}] {msg}\", flush=True)\n\n\ndef die(msg: str) -> None:\n    print(f\"[youngai] ERROR: {msg}\", file=sys.stderr, flush=True)\n    sys.exit(1)\n\n\ndef url_of(repo: str, rev: str, path: str) -> str:\n    return f\"{EP}/{repo}/resolve/{rev}/{path}\"\n\n\ndef size_of(path: str) -> int:\n    try:\n        return os.path.getsize(path)\n    except OSError:\n        return 0\n\n\ndef sha256_of(path: str) -> str:\n    h = hashlib.sha256()\n    with open(path, \"rb\") as fh:\n        for block in iter(lambda: fh.read(CHUNK), b\"\"):\n            h.update(block)\n    return h.hexdigest()\n\n\ndef stamped(path: str, size: int, sha: str | None) -> bool:\n    \"\"\"A file checked before: its size, and the hash its .ok stamp holds.\"\"\"\n    if size_of(path) != size:\n        return False\n    if not sha:\n        return True\n    try:\n        with open(path + \".ok\") as fh:\n            return fh.read().strip() == sha\n    except OSError:\n        return False\n\n\ndef stamp(path: str, sha: str | None) -> None:\n    if sha:\n        with open(path + \".ok\", \"w\") as fh:\n            fh.write(sha + \"\\n\")\n\n\ndef verify(path: str, size: int, sha: str | None, what: str) -> None:\n    got = size_of(path)\n    if got != size:\n        os.remove(path)\n        die(f\"{what} is {got} bytes, not {size}; deleted — run the install again\")\n    if sha:\n        digest = sha256_of(path)\n        if digest != sha:\n            os.remove(path)\n            die(f\"{what} does not match its sha256 (got {digest[:12]}…, want {sha[:12]}…); deleted — run again\")\n    stamp(path, sha)\n\n\ndef fetch(url: str, path: str, size: int, what: str) -> None:\n    \"\"\"Download `url` to `path` (resuming `path`.partial), `size` bytes, with retries; progress every ~5%.\"\"\"\n    os.makedirs(os.path.dirname(path) or \".\", exist_ok=True)\n    part = path + \".partial\"\n    last_pct = -5\n    for attempt in range(1, TRIES + 1):\n        have = size_of(part)\n        if have > size:\n            os.remove(part)\n            have = 0\n        if have == size:\n            break\n        req = urllib.request.Request(url, headers={\"User-Agent\": \"spark-swapper-youngai-fetch\"})\n        if have:\n            req.add_header(\"Range\", f\"bytes={have}-\")\n        try:\n            with urllib.request.urlopen(req, timeout=60) as resp:\n                if have and resp.status != 206:      # the server ignored the range: start over\n                    have = 0\n                with open(part, \"ab\" if have else \"wb\") as out:\n                    while True:\n                        block = resp.read(CHUNK)\n                        if not block:\n                            break\n                        out.write(block)\n                        have += len(block)\n                        pct = int(have * 100 / size) if size else 100\n                        if size >= 256 * 2 ** 20 and pct >= last_pct + 5:\n                            last_pct = pct - pct % 5\n                            say(f\"{what}: {pct}% of {size / 1e9:.1f} GB\")\n        except (urllib.error.URLError, OSError, TimeoutError) as e:\n            if attempt == TRIES:\n                die(f\"downloading {what} failed: {e}; run the install again to resume\")\n            say(f\"{what}: {e} — retrying in {5 * attempt} s\")\n            time.sleep(5 * attempt)\n            continue\n        if size_of(part) == size:\n            break\n        if attempt == TRIES:\n            die(f\"{what} stopped at {size_of(part)} of {size} bytes; run the install again to resume\")\n    os.replace(part, path)\n\n\ndef get(repo: str, rev: str, path: str, dest: str, size: int, sha: str | None) -> None:\n    if stamped(dest, size, sha):\n        return\n    if size_of(dest) == size and sha:          # a whole file without a stamp (an earlier run): check it\n        say(f\"checking {path}\")\n        if sha256_of(dest) == sha:\n            stamp(dest, sha)\n            return\n        os.remove(dest)\n    say(f\"{path} ({size / 1e9:.2f} GB)\")\n    fetch(url_of(repo, rev, path), dest, size, path)\n    verify(dest, size, sha, path)\n\n\ndef part_name(i: int) -> str:\n    return f\"{GGUF}.part{i:02d}-of-{NPART}\"\n\n\ndef parts_len(k: int) -> int:\n    return k * PART_BASE + min(k, PART_EXTRA)\n\n\ndef part_bytes(i: int) -> int:\n    return PART_BASE + (1 if i <= PART_EXTRA else 0)\n\n\ndef join_base(model: str) -> None:\n    \"\"\"The 40 parts, one at a time: download, check against SHA256SUMS, append, delete.\"\"\"\n    final = os.path.join(model, GGUF)\n    if stamped(final, GGUF_BYTES, GGUF_SHA):\n        say(\"base model already assembled\")\n        return\n    sums = {}\n    with open(os.path.join(model, \"SHA256SUMS\")) as fh:\n        for line in fh:\n            bits = line.split()\n            if len(bits) == 2:\n                sums[bits[1].lstrip(\"*\")] = bits[0]\n    if size_of(final) != GGUF_BYTES:\n        out, prog = final + \".merging\", os.path.join(model, \".merge-progress\")\n        k = 0\n        try:\n            with open(prog) as fh:\n                k = int(fh.read().strip() or 0)\n        except (OSError, ValueError):\n            k = 0\n        if size_of(out) < parts_len(k):\n            die(f\"{out} is shorter than the {k} parts {prog} records; delete both and run again\")\n        with open(out, \"ab\") as fh:\n            fh.truncate(parts_len(k))\n        for i in range(k + 1, NPART + 1):\n            name = part_name(i)\n            want = sums.get(name)\n            if not want:\n                die(f\"SHA256SUMS has no line for {name}\")\n            p = os.path.join(model, name)\n            say(f\"base part {i}/{NPART}\")\n            fetch(url_of(REPO, REV, name), p, part_bytes(i), name)\n            verify(p, part_bytes(i), want, name)\n            with open(p, \"rb\") as src, open(out, \"ab\") as dst:\n                shutil.copyfileobj(src, dst, CHUNK)\n            with open(prog, \"w\") as fh:\n                fh.write(f\"{i}\\n\")\n            os.remove(p)\n            for extra in (p + \".ok\",):\n                if os.path.exists(extra):\n                    os.remove(extra)\n        if size_of(out) != GGUF_BYTES:\n            die(f\"the joined base is {size_of(out)} bytes, not {GGUF_BYTES}\")\n        os.replace(out, final)\n        if os.path.exists(prog):\n            os.remove(prog)\n    say(\"checking the joined base model (about two minutes)\")\n    verify(final, GGUF_BYTES, GGUF_SHA, GGUF)\n    say(f\"base model assembled: {GGUF}\")\n\n\ndef sidecar(model: str) -> None:\n    listing = f\"{EP}/api/models/{REPO}/tree/{REV}/{SIDECAR}\"\n    try:\n        with urllib.request.urlopen(urllib.request.Request(listing, headers={\"User-Agent\": \"spark-swapper\"}),\n                                    timeout=60) as resp:\n            entries = json.load(resp)\n    except (urllib.error.URLError, OSError, ValueError) as e:\n        die(f\"cannot list the coding sidecar ({e}); run the install again\")\n    files = [e for e in entries if isinstance(e, dict) and e.get(\"type\") == \"file\"]\n    if not files:\n        die(\"the coding sidecar's listing is empty\")\n    say(f\"coding sidecar: {len(files)} files\")\n    for e in files:\n        path = e[\"path\"]\n        sha = (e.get(\"lfs\") or {}).get(\"oid\") or (e.get(\"lfs\") or {}).get(\"sha256\")\n        get(REPO, REV, path, os.path.join(model, path), int(e.get(\"size\") or 0), sha)\n\n\ndef link_cached_shard(name: str, size: int, dest: str) -> bool:\n    \"\"\"An official shard already in a Hugging Face cache: hard-link it (no copy, no download).\"\"\"\n    roots = {os.path.expanduser(\"~/.cache/huggingface/hub\"), os.environ.get(\"HF_HUB_CACHE\") or \"\"}\n    for root in filter(None, roots):\n        for cand in glob.glob(os.path.join(root, \"models--deepseek-ai--DeepSeek-V4.1-Flash\", \"snapshots\", \"*\", name)):\n            real = os.path.realpath(cand)\n            if size_of(real) == size:\n                try:\n                    os.makedirs(os.path.dirname(dest), exist_ok=True)\n                    os.link(real, dest)\n                    say(f\"{name}: linked from the Hugging Face cache\")\n                    return True\n                except OSError:\n                    continue\n    return False\n\n\ndef disk_check(dest: str) -> None:\n    model = os.path.join(dest, \"model\")\n    need = 0\n    if size_of(os.path.join(model, GGUF)) != GGUF_BYTES:\n        need += GGUF_BYTES - size_of(os.path.join(model, GGUF + \".merging\")) + PART_BASE + 1\n    for path, size, _ in FILES:\n        need += max(0, size - size_of(os.path.join(model, path)))\n    for name, size, _ in SHARDS:\n        need += max(0, size - size_of(os.path.join(dest, \"deepseek-engram\", name)))\n    free = shutil.disk_usage(dest).free\n    if free < need + 5 * 10 ** 9:\n        die(f\"needs {need / 1e9:.0f} GB more on the disk of {dest}; only {free / 1e9:.0f} GB free\")\n    say(f\"disk ok: {need / 1e9:.0f} GB still to download, {free / 1e9:.0f} GB free\")\n\n\ndef main() -> None:\n    if len(sys.argv) != 2:\n        die(\"usage: youngai_fetch.py DIR\")\n    dest = os.path.abspath(sys.argv[1])\n    os.makedirs(dest, exist_ok=True)\n    model, engram = os.path.join(dest, \"model\"), os.path.join(dest, \"deepseek-engram\")\n    os.makedirs(model, exist_ok=True)\n    disk_check(dest)\n    for path, size, sha in FILES:\n        get(REPO, REV, path, os.path.join(model, path), size, sha)\n    os.chmod(os.path.join(model, \"bin\", \"ds4-server\"), 0o755)   # downloads don't keep the executable bit\n    sidecar(model)\n    join_base(model)\n    for name, size, sha in SHARDS:\n        dest_shard = os.path.join(engram, name)\n        if not stamped(dest_shard, size, sha) and size_of(dest_shard) != size:\n            link_cached_shard(name, size, dest_shard)\n        get(BASE_REPO, BASE_REV, name, dest_shard, size, sha)\n    with open(os.path.join(dest, \".youngai-complete\"), \"w\") as fh:\n        fh.write(f\"{REPO}@{REV}\\n{BASE_REPO}@{BASE_REV}\\n\")\n    say(f\"YoungAi-DeepSeek-V4.1-Flash is downloaded into {dest}\")\n\n\nif __name__ == \"__main__\":\n    main()\n",
+              "{{HOME}}/.cache/youngai-deepseek-v41-flash"
+            ]
+          },
+          {
+            "do": "run",
+            "as": "root",
+            "timeout": 60,
+            "note": "writes the io_uring seccomp profile the serving container runs with",
+            "cmd": [
+              "bash",
+              "-c",
+              "mkdir -p \"{{HOME}}/.cache/youngai-deepseek-v41-flash/seccomp\" && cat > \"{{HOME}}/.cache/youngai-deepseek-v41-flash/seccomp/seccomp.json\" <<'SWAPPER-SECCOMP'\n{\n\t\"defaultAction\": \"SCMP_ACT_ERRNO\",\n\t\"defaultErrnoRet\": 1,\n\t\"archMap\": [\n\t\t{\n\t\t\t\"architecture\": \"SCMP_ARCH_X86_64\",\n\t\t\t\"subArchitectures\": [\n\t\t\t\t\"SCMP_ARCH_X86\",\n\t\t\t\t\"SCMP_ARCH_X32\"\n\t\t\t]\n\t\t},\n\t\t{\n\t\t\t\"architecture\": \"SCMP_ARCH_AARCH64\",\n\t\t\t\"subArchitectures\": [\n\t\t\t\t\"SCMP_ARCH_ARM\"\n\t\t\t]\n\t\t},\n\t\t{\n\t\t\t\"architecture\": \"SCMP_ARCH_MIPS64\",\n\t\t\t\"subArchitectures\": [\n\t\t\t\t\"SCMP_ARCH_MIPS\",\n\t\t\t\t\"SCMP_ARCH_MIPS64N32\"\n\t\t\t]\n\t\t},\n\t\t{\n\t\t\t\"architecture\": \"SCMP_ARCH_MIPS64N32\",\n\t\t\t\"subArchitectures\": [\n\t\t\t\t\"SCMP_ARCH_MIPS\",\n\t\t\t\t\"SCMP_ARCH_MIPS64\"\n\t\t\t]\n\t\t},\n\t\t{\n\t\t\t\"architecture\": \"SCMP_ARCH_MIPSEL64\",\n\t\t\t\"subArchitectures\": [\n\t\t\t\t\"SCMP_ARCH_MIPSEL\",\n\t\t\t\t\"SCMP_ARCH_MIPSEL64N32\"\n\t\t\t]\n\t\t},\n\t\t{\n\t\t\t\"architecture\": \"SCMP_ARCH_MIPSEL64N32\",\n\t\t\t\"subArchitectures\": [\n\t\t\t\t\"SCMP_ARCH_MIPSEL\",\n\t\t\t\t\"SCMP_ARCH_MIPSEL64\"\n\t\t\t]\n\t\t},\n\t\t{\n\t\t\t\"architecture\": \"SCMP_ARCH_S390X\",\n\t\t\t\"subArchitectures\": [\n\t\t\t\t\"SCMP_ARCH_S390\"\n\t\t\t]\n\t\t},\n\t\t{\n\t\t\t\"architecture\": \"SCMP_ARCH_RISCV64\",\n\t\t\t\"subArchitectures\": null\n\t\t},\n\t\t{\n\t\t\t\"architecture\": \"SCMP_ARCH_LOONGARCH64\",\n\t\t\t\"subArchitectures\": null\n\t\t}\n\t],\n\t\"syscalls\": [\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"accept\",\n\t\t\t\t\"accept4\",\n\t\t\t\t\"access\",\n\t\t\t\t\"adjtimex\",\n\t\t\t\t\"alarm\",\n\t\t\t\t\"bind\",\n\t\t\t\t\"brk\",\n\t\t\t\t\"cachestat\",\n\t\t\t\t\"capget\",\n\t\t\t\t\"capset\",\n\t\t\t\t\"chdir\",\n\t\t\t\t\"chmod\",\n\t\t\t\t\"chown\",\n\t\t\t\t\"chown32\",\n\t\t\t\t\"clock_adjtime\",\n\t\t\t\t\"clock_adjtime64\",\n\t\t\t\t\"clock_getres\",\n\t\t\t\t\"clock_getres_time64\",\n\t\t\t\t\"clock_gettime\",\n\t\t\t\t\"clock_gettime64\",\n\t\t\t\t\"clock_nanosleep\",\n\t\t\t\t\"clock_nanosleep_time64\",\n\t\t\t\t\"close\",\n\t\t\t\t\"close_range\",\n\t\t\t\t\"connect\",\n\t\t\t\t\"copy_file_range\",\n\t\t\t\t\"creat\",\n\t\t\t\t\"dup\",\n\t\t\t\t\"dup2\",\n\t\t\t\t\"dup3\",\n\t\t\t\t\"epoll_create\",\n\t\t\t\t\"epoll_create1\",\n\t\t\t\t\"epoll_ctl\",\n\t\t\t\t\"epoll_ctl_old\",\n\t\t\t\t\"epoll_pwait\",\n\t\t\t\t\"epoll_pwait2\",\n\t\t\t\t\"epoll_wait\",\n\t\t\t\t\"epoll_wait_old\",\n\t\t\t\t\"eventfd\",\n\t\t\t\t\"eventfd2\",\n\t\t\t\t\"execve\",\n\t\t\t\t\"execveat\",\n\t\t\t\t\"exit\",\n\t\t\t\t\"exit_group\",\n\t\t\t\t\"faccessat\",\n\t\t\t\t\"faccessat2\",\n\t\t\t\t\"fadvise64\",\n\t\t\t\t\"fadvise64_64\",\n\t\t\t\t\"fallocate\",\n\t\t\t\t\"fanotify_mark\",\n\t\t\t\t\"fchdir\",\n\t\t\t\t\"fchmod\",\n\t\t\t\t\"fchmodat\",\n\t\t\t\t\"fchmodat2\",\n\t\t\t\t\"fchown\",\n\t\t\t\t\"fchown32\",\n\t\t\t\t\"fchownat\",\n\t\t\t\t\"fcntl\",\n\t\t\t\t\"fcntl64\",\n\t\t\t\t\"fdatasync\",\n\t\t\t\t\"fgetxattr\",\n\t\t\t\t\"flistxattr\",\n\t\t\t\t\"flock\",\n\t\t\t\t\"fork\",\n\t\t\t\t\"fremovexattr\",\n\t\t\t\t\"fsetxattr\",\n\t\t\t\t\"fstat\",\n\t\t\t\t\"fstat64\",\n\t\t\t\t\"fstatat64\",\n\t\t\t\t\"fstatfs\",\n\t\t\t\t\"fstatfs64\",\n\t\t\t\t\"fsync\",\n\t\t\t\t\"ftruncate\",\n\t\t\t\t\"ftruncate64\",\n\t\t\t\t\"futex\",\n\t\t\t\t\"futex_requeue\",\n\t\t\t\t\"futex_time64\",\n\t\t\t\t\"futex_wait\",\n\t\t\t\t\"futex_waitv\",\n\t\t\t\t\"futex_wake\",\n\t\t\t\t\"futimesat\",\n\t\t\t\t\"getcpu\",\n\t\t\t\t\"getcwd\",\n\t\t\t\t\"getdents\",\n\t\t\t\t\"getdents64\",\n\t\t\t\t\"getegid\",\n\t\t\t\t\"getegid32\",\n\t\t\t\t\"geteuid\",\n\t\t\t\t\"geteuid32\",\n\t\t\t\t\"getgid\",\n\t\t\t\t\"getgid32\",\n\t\t\t\t\"getgroups\",\n\t\t\t\t\"getgroups32\",\n\t\t\t\t\"getitimer\",\n\t\t\t\t\"getpeername\",\n\t\t\t\t\"getpgid\",\n\t\t\t\t\"getpgrp\",\n\t\t\t\t\"getpid\",\n\t\t\t\t\"getppid\",\n\t\t\t\t\"getpriority\",\n\t\t\t\t\"getrandom\",\n\t\t\t\t\"getresgid\",\n\t\t\t\t\"getresgid32\",\n\t\t\t\t\"getresuid\",\n\t\t\t\t\"getresuid32\",\n\t\t\t\t\"getrlimit\",\n\t\t\t\t\"get_robust_list\",\n\t\t\t\t\"getrusage\",\n\t\t\t\t\"getsid\",\n\t\t\t\t\"getsockname\",\n\t\t\t\t\"getsockopt\",\n\t\t\t\t\"get_thread_area\",\n\t\t\t\t\"gettid\",\n\t\t\t\t\"gettimeofday\",\n\t\t\t\t\"getuid\",\n\t\t\t\t\"getuid32\",\n\t\t\t\t\"getxattr\",\n\t\t\t\t\"getxattrat\",\n\t\t\t\t\"inotify_add_watch\",\n\t\t\t\t\"inotify_init\",\n\t\t\t\t\"inotify_init1\",\n\t\t\t\t\"inotify_rm_watch\",\n\t\t\t\t\"io_cancel\",\n\t\t\t\t\"ioctl\",\n\t\t\t\t\"io_destroy\",\n\t\t\t\t\"io_getevents\",\n\t\t\t\t\"io_pgetevents\",\n\t\t\t\t\"io_pgetevents_time64\",\n\t\t\t\t\"ioprio_get\",\n\t\t\t\t\"ioprio_set\",\n\t\t\t\t\"io_setup\",\n\t\t\t\t\"io_submit\",\n\t\t\t\t\"ipc\",\n\t\t\t\t\"kill\",\n\t\t\t\t\"landlock_add_rule\",\n\t\t\t\t\"landlock_create_ruleset\",\n\t\t\t\t\"landlock_restrict_self\",\n\t\t\t\t\"lchown\",\n\t\t\t\t\"lchown32\",\n\t\t\t\t\"lgetxattr\",\n\t\t\t\t\"link\",\n\t\t\t\t\"linkat\",\n\t\t\t\t\"listen\",\n\t\t\t\t\"listmount\",\n\t\t\t\t\"listxattr\",\n\t\t\t\t\"listxattrat\",\n\t\t\t\t\"llistxattr\",\n\t\t\t\t\"_llseek\",\n\t\t\t\t\"lremovexattr\",\n\t\t\t\t\"lseek\",\n\t\t\t\t\"lsetxattr\",\n\t\t\t\t\"lstat\",\n\t\t\t\t\"lstat64\",\n\t\t\t\t\"madvise\",\n\t\t\t\t\"map_shadow_stack\",\n\t\t\t\t\"membarrier\",\n\t\t\t\t\"memfd_create\",\n\t\t\t\t\"memfd_secret\",\n\t\t\t\t\"mincore\",\n\t\t\t\t\"mkdir\",\n\t\t\t\t\"mkdirat\",\n\t\t\t\t\"mknod\",\n\t\t\t\t\"mknodat\",\n\t\t\t\t\"mlock\",\n\t\t\t\t\"mlock2\",\n\t\t\t\t\"mlockall\",\n\t\t\t\t\"mmap\",\n\t\t\t\t\"mmap2\",\n\t\t\t\t\"mprotect\",\n\t\t\t\t\"mq_getsetattr\",\n\t\t\t\t\"mq_notify\",\n\t\t\t\t\"mq_open\",\n\t\t\t\t\"mq_timedreceive\",\n\t\t\t\t\"mq_timedreceive_time64\",\n\t\t\t\t\"mq_timedsend\",\n\t\t\t\t\"mq_timedsend_time64\",\n\t\t\t\t\"mq_unlink\",\n\t\t\t\t\"mremap\",\n\t\t\t\t\"mseal\",\n\t\t\t\t\"msgctl\",\n\t\t\t\t\"msgget\",\n\t\t\t\t\"msgrcv\",\n\t\t\t\t\"msgsnd\",\n\t\t\t\t\"msync\",\n\t\t\t\t\"munlock\",\n\t\t\t\t\"munlockall\",\n\t\t\t\t\"munmap\",\n\t\t\t\t\"name_to_handle_at\",\n\t\t\t\t\"nanosleep\",\n\t\t\t\t\"newfstatat\",\n\t\t\t\t\"_newselect\",\n\t\t\t\t\"open\",\n\t\t\t\t\"openat\",\n\t\t\t\t\"openat2\",\n\t\t\t\t\"pause\",\n\t\t\t\t\"pidfd_open\",\n\t\t\t\t\"pidfd_send_signal\",\n\t\t\t\t\"pipe\",\n\t\t\t\t\"pipe2\",\n\t\t\t\t\"pkey_alloc\",\n\t\t\t\t\"pkey_free\",\n\t\t\t\t\"pkey_mprotect\",\n\t\t\t\t\"poll\",\n\t\t\t\t\"ppoll\",\n\t\t\t\t\"ppoll_time64\",\n\t\t\t\t\"prctl\",\n\t\t\t\t\"pread64\",\n\t\t\t\t\"preadv\",\n\t\t\t\t\"preadv2\",\n\t\t\t\t\"prlimit64\",\n\t\t\t\t\"process_mrelease\",\n\t\t\t\t\"pselect6\",\n\t\t\t\t\"pselect6_time64\",\n\t\t\t\t\"pwrite64\",\n\t\t\t\t\"pwritev\",\n\t\t\t\t\"pwritev2\",\n\t\t\t\t\"read\",\n\t\t\t\t\"readahead\",\n\t\t\t\t\"readlink\",\n\t\t\t\t\"readlinkat\",\n\t\t\t\t\"readv\",\n\t\t\t\t\"recv\",\n\t\t\t\t\"recvfrom\",\n\t\t\t\t\"recvmmsg\",\n\t\t\t\t\"recvmmsg_time64\",\n\t\t\t\t\"recvmsg\",\n\t\t\t\t\"remap_file_pages\",\n\t\t\t\t\"removexattr\",\n\t\t\t\t\"removexattrat\",\n\t\t\t\t\"rename\",\n\t\t\t\t\"renameat\",\n\t\t\t\t\"renameat2\",\n\t\t\t\t\"restart_syscall\",\n\t\t\t\t\"riscv_hwprobe\",\n\t\t\t\t\"rmdir\",\n\t\t\t\t\"rseq\",\n\t\t\t\t\"rt_sigaction\",\n\t\t\t\t\"rt_sigpending\",\n\t\t\t\t\"rt_sigprocmask\",\n\t\t\t\t\"rt_sigqueueinfo\",\n\t\t\t\t\"rt_sigreturn\",\n\t\t\t\t\"rt_sigsuspend\",\n\t\t\t\t\"rt_sigtimedwait\",\n\t\t\t\t\"rt_sigtimedwait_time64\",\n\t\t\t\t\"rt_tgsigqueueinfo\",\n\t\t\t\t\"sched_getaffinity\",\n\t\t\t\t\"sched_getattr\",\n\t\t\t\t\"sched_getparam\",\n\t\t\t\t\"sched_get_priority_max\",\n\t\t\t\t\"sched_get_priority_min\",\n\t\t\t\t\"sched_getscheduler\",\n\t\t\t\t\"sched_rr_get_interval\",\n\t\t\t\t\"sched_rr_get_interval_time64\",\n\t\t\t\t\"sched_setaffinity\",\n\t\t\t\t\"sched_setattr\",\n\t\t\t\t\"sched_setparam\",\n\t\t\t\t\"sched_setscheduler\",\n\t\t\t\t\"sched_yield\",\n\t\t\t\t\"seccomp\",\n\t\t\t\t\"select\",\n\t\t\t\t\"semctl\",\n\t\t\t\t\"semget\",\n\t\t\t\t\"semop\",\n\t\t\t\t\"semtimedop\",\n\t\t\t\t\"semtimedop_time64\",\n\t\t\t\t\"send\",\n\t\t\t\t\"sendfile\",\n\t\t\t\t\"sendfile64\",\n\t\t\t\t\"sendmmsg\",\n\t\t\t\t\"sendmsg\",\n\t\t\t\t\"sendto\",\n\t\t\t\t\"setfsgid\",\n\t\t\t\t\"setfsgid32\",\n\t\t\t\t\"setfsuid\",\n\t\t\t\t\"setfsuid32\",\n\t\t\t\t\"setgid\",\n\t\t\t\t\"setgid32\",\n\t\t\t\t\"setgroups\",\n\t\t\t\t\"setgroups32\",\n\t\t\t\t\"setitimer\",\n\t\t\t\t\"setpgid\",\n\t\t\t\t\"setpriority\",\n\t\t\t\t\"setregid\",\n\t\t\t\t\"setregid32\",\n\t\t\t\t\"setresgid\",\n\t\t\t\t\"setresgid32\",\n\t\t\t\t\"setresuid\",\n\t\t\t\t\"setresuid32\",\n\t\t\t\t\"setreuid\",\n\t\t\t\t\"setreuid32\",\n\t\t\t\t\"setrlimit\",\n\t\t\t\t\"set_robust_list\",\n\t\t\t\t\"setsid\",\n\t\t\t\t\"setsockopt\",\n\t\t\t\t\"set_thread_area\",\n\t\t\t\t\"set_tid_address\",\n\t\t\t\t\"setuid\",\n\t\t\t\t\"setuid32\",\n\t\t\t\t\"setxattr\",\n\t\t\t\t\"setxattrat\",\n\t\t\t\t\"shmat\",\n\t\t\t\t\"shmctl\",\n\t\t\t\t\"shmdt\",\n\t\t\t\t\"shmget\",\n\t\t\t\t\"shutdown\",\n\t\t\t\t\"sigaltstack\",\n\t\t\t\t\"signalfd\",\n\t\t\t\t\"signalfd4\",\n\t\t\t\t\"sigprocmask\",\n\t\t\t\t\"sigreturn\",\n\t\t\t\t\"socketcall\",\n\t\t\t\t\"socketpair\",\n\t\t\t\t\"splice\",\n\t\t\t\t\"stat\",\n\t\t\t\t\"stat64\",\n\t\t\t\t\"statfs\",\n\t\t\t\t\"statfs64\",\n\t\t\t\t\"statmount\",\n\t\t\t\t\"statx\",\n\t\t\t\t\"symlink\",\n\t\t\t\t\"symlinkat\",\n\t\t\t\t\"sync\",\n\t\t\t\t\"sync_file_range\",\n\t\t\t\t\"syncfs\",\n\t\t\t\t\"sysinfo\",\n\t\t\t\t\"tee\",\n\t\t\t\t\"tgkill\",\n\t\t\t\t\"time\",\n\t\t\t\t\"timer_create\",\n\t\t\t\t\"timer_delete\",\n\t\t\t\t\"timer_getoverrun\",\n\t\t\t\t\"timer_gettime\",\n\t\t\t\t\"timer_gettime64\",\n\t\t\t\t\"timer_settime\",\n\t\t\t\t\"timer_settime64\",\n\t\t\t\t\"timerfd_create\",\n\t\t\t\t\"timerfd_gettime\",\n\t\t\t\t\"timerfd_gettime64\",\n\t\t\t\t\"timerfd_settime\",\n\t\t\t\t\"timerfd_settime64\",\n\t\t\t\t\"times\",\n\t\t\t\t\"tkill\",\n\t\t\t\t\"truncate\",\n\t\t\t\t\"truncate64\",\n\t\t\t\t\"ugetrlimit\",\n\t\t\t\t\"umask\",\n\t\t\t\t\"uname\",\n\t\t\t\t\"unlink\",\n\t\t\t\t\"unlinkat\",\n\t\t\t\t\"uretprobe\",\n\t\t\t\t\"utime\",\n\t\t\t\t\"utimensat\",\n\t\t\t\t\"utimensat_time64\",\n\t\t\t\t\"utimes\",\n\t\t\t\t\"vfork\",\n\t\t\t\t\"vmsplice\",\n\t\t\t\t\"wait4\",\n\t\t\t\t\"waitid\",\n\t\t\t\t\"waitpid\",\n\t\t\t\t\"write\",\n\t\t\t\t\"writev\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\"\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"process_vm_readv\",\n\t\t\t\t\"process_vm_writev\",\n\t\t\t\t\"ptrace\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"includes\": {\n\t\t\t\t\"minKernel\": \"4.8\"\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"socket\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"args\": [\n\t\t\t\t{\n\t\t\t\t\t\"index\": 0,\n\t\t\t\t\t\"value\": 38,\n\t\t\t\t\t\"op\": \"SCMP_CMP_LT\"\n\t\t\t\t}\n\t\t\t]\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"socket\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"args\": [\n\t\t\t\t{\n\t\t\t\t\t\"index\": 0,\n\t\t\t\t\t\"value\": 39,\n\t\t\t\t\t\"op\": \"SCMP_CMP_EQ\"\n\t\t\t\t}\n\t\t\t]\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"socket\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"args\": [\n\t\t\t\t{\n\t\t\t\t\t\"index\": 0,\n\t\t\t\t\t\"value\": 40,\n\t\t\t\t\t\"op\": \"SCMP_CMP_GT\"\n\t\t\t\t}\n\t\t\t]\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"personality\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"args\": [\n\t\t\t\t{\n\t\t\t\t\t\"index\": 0,\n\t\t\t\t\t\"value\": 0,\n\t\t\t\t\t\"op\": \"SCMP_CMP_EQ\"\n\t\t\t\t}\n\t\t\t]\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"personality\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"args\": [\n\t\t\t\t{\n\t\t\t\t\t\"index\": 0,\n\t\t\t\t\t\"value\": 8,\n\t\t\t\t\t\"op\": \"SCMP_CMP_EQ\"\n\t\t\t\t}\n\t\t\t]\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"personality\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"args\": [\n\t\t\t\t{\n\t\t\t\t\t\"index\": 0,\n\t\t\t\t\t\"value\": 131072,\n\t\t\t\t\t\"op\": \"SCMP_CMP_EQ\"\n\t\t\t\t}\n\t\t\t]\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"personality\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"args\": [\n\t\t\t\t{\n\t\t\t\t\t\"index\": 0,\n\t\t\t\t\t\"value\": 131080,\n\t\t\t\t\t\"op\": \"SCMP_CMP_EQ\"\n\t\t\t\t}\n\t\t\t]\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"personality\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"args\": [\n\t\t\t\t{\n\t\t\t\t\t\"index\": 0,\n\t\t\t\t\t\"value\": 4294967295,\n\t\t\t\t\t\"op\": \"SCMP_CMP_EQ\"\n\t\t\t\t}\n\t\t\t]\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"sync_file_range2\",\n\t\t\t\t\"swapcontext\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"includes\": {\n\t\t\t\t\"arches\": [\n\t\t\t\t\t\"ppc64le\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"arm_fadvise64_64\",\n\t\t\t\t\"arm_sync_file_range\",\n\t\t\t\t\"sync_file_range2\",\n\t\t\t\t\"breakpoint\",\n\t\t\t\t\"cacheflush\",\n\t\t\t\t\"set_tls\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"includes\": {\n\t\t\t\t\"arches\": [\n\t\t\t\t\t\"arm\",\n\t\t\t\t\t\"arm64\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"arch_prctl\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"includes\": {\n\t\t\t\t\"arches\": [\n\t\t\t\t\t\"amd64\",\n\t\t\t\t\t\"x32\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"modify_ldt\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"includes\": {\n\t\t\t\t\"arches\": [\n\t\t\t\t\t\"amd64\",\n\t\t\t\t\t\"x32\",\n\t\t\t\t\t\"x86\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"s390_pci_mmio_read\",\n\t\t\t\t\"s390_pci_mmio_write\",\n\t\t\t\t\"s390_runtime_instr\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"includes\": {\n\t\t\t\t\"arches\": [\n\t\t\t\t\t\"s390\",\n\t\t\t\t\t\"s390x\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"riscv_flush_icache\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"includes\": {\n\t\t\t\t\"arches\": [\n\t\t\t\t\t\"riscv64\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"open_by_handle_at\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"includes\": {\n\t\t\t\t\"caps\": [\n\t\t\t\t\t\"CAP_DAC_READ_SEARCH\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"bpf\",\n\t\t\t\t\"clone\",\n\t\t\t\t\"clone3\",\n\t\t\t\t\"fanotify_init\",\n\t\t\t\t\"fsconfig\",\n\t\t\t\t\"fsmount\",\n\t\t\t\t\"fsopen\",\n\t\t\t\t\"fspick\",\n\t\t\t\t\"lookup_dcookie\",\n\t\t\t\t\"lsm_get_self_attr\",\n\t\t\t\t\"lsm_list_modules\",\n\t\t\t\t\"lsm_set_self_attr\",\n\t\t\t\t\"mount\",\n\t\t\t\t\"mount_setattr\",\n\t\t\t\t\"move_mount\",\n\t\t\t\t\"open_tree\",\n\t\t\t\t\"perf_event_open\",\n\t\t\t\t\"quotactl\",\n\t\t\t\t\"quotactl_fd\",\n\t\t\t\t\"setdomainname\",\n\t\t\t\t\"sethostname\",\n\t\t\t\t\"setns\",\n\t\t\t\t\"syslog\",\n\t\t\t\t\"umount\",\n\t\t\t\t\"umount2\",\n\t\t\t\t\"unshare\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"includes\": {\n\t\t\t\t\"caps\": [\n\t\t\t\t\t\"CAP_SYS_ADMIN\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"clone\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"args\": [\n\t\t\t\t{\n\t\t\t\t\t\"index\": 0,\n\t\t\t\t\t\"value\": 2114060288,\n\t\t\t\t\t\"op\": \"SCMP_CMP_MASKED_EQ\"\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"excludes\": {\n\t\t\t\t\"caps\": [\n\t\t\t\t\t\"CAP_SYS_ADMIN\"\n\t\t\t\t],\n\t\t\t\t\"arches\": [\n\t\t\t\t\t\"s390\",\n\t\t\t\t\t\"s390x\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"clone\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"args\": [\n\t\t\t\t{\n\t\t\t\t\t\"index\": 1,\n\t\t\t\t\t\"value\": 2114060288,\n\t\t\t\t\t\"op\": \"SCMP_CMP_MASKED_EQ\"\n\t\t\t\t}\n\t\t\t],\n\t\t\t\"comment\": \"s390 parameter ordering for clone is different\",\n\t\t\t\"includes\": {\n\t\t\t\t\"arches\": [\n\t\t\t\t\t\"s390\",\n\t\t\t\t\t\"s390x\"\n\t\t\t\t]\n\t\t\t},\n\t\t\t\"excludes\": {\n\t\t\t\t\"caps\": [\n\t\t\t\t\t\"CAP_SYS_ADMIN\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"clone3\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ERRNO\",\n\t\t\t\"errnoRet\": 38,\n\t\t\t\"excludes\": {\n\t\t\t\t\"caps\": [\n\t\t\t\t\t\"CAP_SYS_ADMIN\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"reboot\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"includes\": {\n\t\t\t\t\"caps\": [\n\t\t\t\t\t\"CAP_SYS_BOOT\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"chroot\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"includes\": {\n\t\t\t\t\"caps\": [\n\t\t\t\t\t\"CAP_SYS_CHROOT\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"delete_module\",\n\t\t\t\t\"init_module\",\n\t\t\t\t\"finit_module\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"includes\": {\n\t\t\t\t\"caps\": [\n\t\t\t\t\t\"CAP_SYS_MODULE\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"acct\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"includes\": {\n\t\t\t\t\"caps\": [\n\t\t\t\t\t\"CAP_SYS_PACCT\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"kcmp\",\n\t\t\t\t\"pidfd_getfd\",\n\t\t\t\t\"process_madvise\",\n\t\t\t\t\"process_vm_readv\",\n\t\t\t\t\"process_vm_writev\",\n\t\t\t\t\"ptrace\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"includes\": {\n\t\t\t\t\"caps\": [\n\t\t\t\t\t\"CAP_SYS_PTRACE\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"iopl\",\n\t\t\t\t\"ioperm\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"includes\": {\n\t\t\t\t\"caps\": [\n\t\t\t\t\t\"CAP_SYS_RAWIO\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"settimeofday\",\n\t\t\t\t\"stime\",\n\t\t\t\t\"clock_settime\",\n\t\t\t\t\"clock_settime64\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"includes\": {\n\t\t\t\t\"caps\": [\n\t\t\t\t\t\"CAP_SYS_TIME\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"vhangup\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"includes\": {\n\t\t\t\t\"caps\": [\n\t\t\t\t\t\"CAP_SYS_TTY_CONFIG\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"get_mempolicy\",\n\t\t\t\t\"mbind\",\n\t\t\t\t\"set_mempolicy\",\n\t\t\t\t\"set_mempolicy_home_node\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"includes\": {\n\t\t\t\t\"caps\": [\n\t\t\t\t\t\"CAP_SYS_NICE\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"syslog\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"includes\": {\n\t\t\t\t\"caps\": [\n\t\t\t\t\t\"CAP_SYSLOG\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"bpf\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"includes\": {\n\t\t\t\t\"caps\": [\n\t\t\t\t\t\"CAP_BPF\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"perf_event_open\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\",\n\t\t\t\"includes\": {\n\t\t\t\t\"caps\": [\n\t\t\t\t\t\"CAP_PERFMON\"\n\t\t\t\t]\n\t\t\t}\n\t\t},\n\t\t{\n\t\t\t\"names\": [\n\t\t\t\t\"io_uring_enter\",\n\t\t\t\t\"io_uring_register\",\n\t\t\t\t\"io_uring_setup\"\n\t\t\t],\n\t\t\t\"action\": \"SCMP_ACT_ALLOW\"\n\t\t}\n\t]\n}\nSWAPPER-SECCOMP\n"
+            ]
+          }
+        ],
+        "ready": [
+          {
+            "docker_image_or_container": "nvidia/cuda:13.0.0-runtime-ubuntu24.04@sha256:95318efecfd68ab3d109da5277863257b06137c84f34a87f38de970d5cd035d3",
+            "container": "swapper-youngai-deepseek-v41-flash"
+          },
+          {
+            "file": "{{HOME}}/.cache/youngai-deepseek-v41-flash/.youngai-complete"
+          },
+          {
+            "file": "{{HOME}}/.cache/youngai-deepseek-v41-flash/model/DeepSeek-V4.1-Flash-vq8sh14-q4k-mtpnative.gguf"
+          },
+          {
+            "file": "{{HOME}}/.cache/youngai-deepseek-v41-flash/model/bin/ds4-server"
+          },
+          {
+            "file": "{{HOME}}/.cache/youngai-deepseek-v41-flash/deepseek-engram/model-00048-of-00048.safetensors"
+          },
+          {
+            "file": "{{HOME}}/.cache/youngai-deepseek-v41-flash/seccomp/seccomp.json"
+          }
+        ]
+      },
+      "footprint": {
+        "dirs": [
+          "{{HOME}}/.cache/youngai-deepseek-v41-flash"
+        ]
+      },
+      "docker_run": [
+        "--network",
+        "host",
+        "--ipc",
+        "host",
+        "--gpus",
+        "all",
+        "--ulimit",
+        "memlock=-1",
+        "--ulimit",
+        "stack=67108864",
+        "--security-opt",
+        "seccomp={{HOME}}/.cache/youngai-deepseek-v41-flash/seccomp/seccomp.json",
+        "--restart",
+        "unless-stopped",
+        "-v",
+        "{{HOME}}/.cache/youngai-deepseek-v41-flash:/youngai:ro",
+        "-w",
+        "/tmp",
+        "--entrypoint",
+        "/youngai/model/bin/ds4-server",
+        "nvidia/cuda:13.0.0-runtime-ubuntu24.04@sha256:95318efecfd68ab3d109da5277863257b06137c84f34a87f38de970d5cd035d3",
+        "--cuda",
+        "-m",
+        "/youngai/model/DeepSeek-V4.1-Flash-vq8sh14-q4k-mtpnative.gguf",
+        "{{ARGS:sidecar}}",
+        "--engram-dir",
+        "/youngai/deepseek-engram",
+        "--vision-gguf",
+        "/youngai/model/DeepSeek-V4.1-Flash.vision.gguf",
+        "--mem-budget-mb",
+        "110000",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "{{API_PORT}}"
+      ]
+    },
+
+    "glm53": {
+      "order": 18,
       "platforms": [
         "nvidia-gb10"
       ],
       "family": "glm-5.3-flash",
       "title": "GLM-5.3-Flash",
-      "tagline": "Z.AI's GLM-5.3-Flash mixture of experts in Mia's AI Lab's EXL3 quantization (2.5 bpw routed experts, native 5/6-bit dense), on TensorFold's native Zig/CUDA server: images and video in, tool calls, thinking on request, the DFlash2 drafter, and a 768K window on one Spark.",
-      "engine": "TensorFold native (Zig) 81de26f6 + 58 patches · EXL3 2.5bpw · DFlash2 drafts",
+      "tagline": "Z.AI's GLM-5.3-Flash mixture of experts in Mia's AI Lab's EXL3 quantization (2.5 bpw routed experts, native 5/6-bit dense), on TensorFold 1.3.0's native Zig/CUDA server — the 1210 release, pinned: images and video in, tool calls, thinking on request, the DFlash2 drafter, and the largest window up to 768K that fits one Spark.",
+      "engine": "TensorFold 1.3.0 native (Zig) 81de26f6 + 96 patches · EXL3 2.5bpw · DFlash2 drafts",
       "experimental": true,
       "kind": "recipe-script",
-      "dir": "{{HOME}}/GLM-5.3-Flash-Single-DGX-Spark",
+      "dir": "{{HOME}}/GLM-5.3-Flash-1210-DGX-Spark",
       "start": [
         "bash",
         "./start.sh"
@@ -2083,14 +2502,19 @@
       "run_as": "user",
       "env": {
         "HOST": "127.0.0.1",
-        "WAIT_TIMEOUT": "2700",
+        "WAIT_TIMEOUT": "2400",
         "TENSORFOLD_API_KEY": "{{API_KEY}}",
         "DATA_DIR": "{{HOME}}/.cache/glm53-single-spark",
+        "MODEL_SOURCE": "download",
+        "QUANT": "2.5bpw",
         "MEMORY_RESERVE_GIB": "4.5",
         "PARALLEL": "4",
         "VISION": "1",
         "DRAFTER": "dflash2",
         "THINKING": "0",
+        "CONTEXT_RETRY": "1",
+        "MEMGUARD": "1",
+        "TF_TOOL_CALL_GUARD": "1",
         "SERVE_EXTRA_ARGS": "--allowed-host {{PUBLIC_HOST}}"
       },
       "own_key": true,
@@ -2102,27 +2526,30 @@
           "tokens": 786432,
           "label": "768K",
           "pictures": false,
-          "detail": "the recipe's tuned maximum for one Spark beside the DFlash2 drafter and vision — four chats share one FP8 page pool",
+          "detail": "auto-fit: the recipe tries its tuned single-Spark maximum (768K) first and, if the engine's memory check refuses it, starts once more with the largest window the memory allows and remembers it until the next reboot — four chats share one FP8 page pool",
           "env": {
-            "CONTEXT": "786432"
+            "CONTEXT": "auto",
+            "CONTEXT_MAX": "786432"
           }
         },
         {
           "tokens": 262144,
           "label": "256K",
           "pictures": false,
-          "detail": "a 256K window: roomier for the prompt cache and whatever else the Spark runs",
+          "detail": "a fixed 256K window: roomier for the prompt cache and whatever else the Spark runs",
           "env": {
-            "CONTEXT": "262144"
+            "CONTEXT": "262144",
+            "CONTEXT_MAX": "786432"
           }
         },
         {
           "tokens": 131072,
           "label": "128K",
           "pictures": false,
-          "detail": "a 128K window: the lightest — the page pool and prompt cache have the most room",
+          "detail": "a fixed 128K window: the lightest — the page pool and prompt cache have the most room",
           "env": {
-            "CONTEXT": "131072"
+            "CONTEXT": "131072",
+            "CONTEXT_MAX": "786432"
           }
         }
       ],
@@ -2137,7 +2564,7 @@
           "label": "Thinking by default",
           "off_label": "Quick answers by default",
           "default": false,
-          "detail": "GLM-5.3 reasons before it answers when a request asks (a top-level thinking field or reasoning_effort); the server default is off, so replies are quick unless asked. On: thinking on by default (the recipe's REASONING_EFFORT stays xhigh).",
+          "detail": "GLM-5.3 reasons before it answers when a request asks (chat_template_kwargs.enable_thinking, a top-level thinking field or reasoning_effort); the server default is off, so replies are quick unless asked. On: thinking on by default (the recipe's REASONING_EFFORT stays xhigh).",
           "on": {
             "THINKING": "1"
           },
@@ -2168,43 +2595,57 @@
               "code": 1.7
             }
           }
+        },
+        {
+          "name": "toolguard",
+          "label": "Tool-call guard",
+          "off_label": "No tool-call guard",
+          "default": true,
+          "detail": "The recipe's fix for replies that carry raw <tool_call> text instead of a tool call (TF_TOOL_CALL_GUARD=1): agents such as OpenClaw then always get real tool calls. Off: the engine's own parsing alone, as the recipe ships by default.",
+          "on": {
+            "TF_TOOL_CALL_GUARD": "1"
+          },
+          "off": {
+            "TF_TOOL_CALL_GUARD": "0"
+          }
         }
       ],
       "template_kwargs": false,
       "min_free_gib": 110,
-      "start_timeout_s": 2700,
-      "eta": "a few minutes once the image is built (it loads ~100 GiB of weights; the first start also warms the engine's digest cache)",
+      "start_timeout_s": 3600,
+      "eta": "a few minutes once the image is built (it loads ~100 GiB of weights; the first start also hashes the checkpoint once, and an auto-fit retry adds one more load)",
       "openclaw_provider": "glm53",
-      "openclaw_model_name": "GLM-5.3-Flash (TensorFold, EXL3 2.5bpw, DFlash2, 768K ctx)",
+      "openclaw_model_name": "GLM-5.3-Flash (TensorFold 1210, EXL3 2.5bpw, DFlash2, 768K ctx)",
       "openclaw_context": 786432,
       "perf": {
-        "decode": 43.7,
-        "decode_concurrent": 74.5,
+        "decode": 44.7,
+        "decode_concurrent": 76.0,
         "concurrency": 4,
-        "prefill": 1297.0,
-        "source": "the recipe's own sparkDash figures on one DGX Spark (GB10, TP=1, KV=fp8 paged, DFlash2 4-bit drafter, L2PF, PARALLEL=4, thinking on, temp 0.7): 43.7 tok/s alone and 74.5 across four on prose, prefill 1,297 tok/s at 32K (1,343 at 4K). Spark Swapper measures it after the first load",
+        "prefill": 1865.0,
+        "source": "the 1210 recipe's own sparkDash figures on one DGX Spark (GB10, TP=1, KV=fp8 paged, DFlash2 4-bit drafter, L2PF, ABSORB_MMA, PARALLEL=4, thinking on, temperature 1, top_k 20): 44.7 tok/s alone (243 ms to the first token), 64.7 across two, 70.3 across three and 76.0 across four on prose; prefill 1,944 tok/s at 4K, 1,865 at 32K, 1,802 at 128K and 1,728 at 256K. Spark Swapper measures it after the first load",
         "estimate": false
       },
       "memory": {
-        "weights_gib": 100.17,
+        "weights_gib": 100.29,
         "kv_bytes_per_token": 6963,
         "kv_dtype": "fp8",
-        "state_mib": 510,
+        "state_mib": 638,
         "streams": 1,
         "kv_basis": "one chat",
-        "source": "the recipe's figure for the 2.5bpw EXL3 checkpoint: 94.76 GiB on disk, ~100.17 GiB in memory. The KV cache is one shared pool of 512-row FP8 pages (3.40 MiB a page, 6.80 KiB a token) that the engine sizes from the memory it has; this counts one full 768K chat at 6.80 KiB a token, the rest of the pool being the engine's. Each stream carries ~510 MiB of fixed state (KDA, rings); the recipe runs four by default. The DFlash2 drafter adds ~2 GiB. The recipe measures the whole server at ~108 GiB with a 768K window"
+        "source": "the 1210 recipe's figure for the 2.5bpw EXL3 checkpoint at TP=1: 94.76 GiB on disk, ~100.29 GiB in memory. The KV cache is one shared pool of 512-row FP8 pages (3.40 MiB a page, 6.80 KiB a token) that the engine sizes from the memory it has (MemAvailable plus parked pages, less MEMORY_RESERVE_GIB 4.5); this counts one full 768K chat at 6.80 KiB a token, the rest of the pool (~806K tokens, 5.22 GiB) being the engine's. Each stream carries ~638 MiB of fixed state (KDA, rings; the recipe's table); the recipe runs four. The DFlash2 drafter adds ~2 GiB and the prompt cache 1 GiB (KV_SHARE=2)"
       },
       "speed_model": {
         "read_gb_per_token": 2.0,
         "efficiency": 0.5
       },
-      "repo": "https://github.com/MiaAI-Lab/GLM-5.3-Flash-Single-DGX-Spark",
+      "repo": "https://github.com/MiaAI-Lab/GLM-5.3-Flash-1210-DGX-Spark",
       "notes": [
-        "Experimental, and the recipe's own engine is young (TensorFold 81de26f6 with 58 patches, built on the box): the install builds it (~40 GiB of image, about an hour). The checkpoint is Mia's AI Lab's EXL3 2.5bpw quantization of zai-org/GLM-5.3-Flash (~95 GiB, ~100 GiB in memory).",
-        "The DFlash2 drafter (incoai/GLM-5.3-Flash-DFlash2) is CC BY-NC-ND 4.0 — non-commercial. The card downloads and uses it by default; turn the DFlash2 drafts switch off (or set DRAFTER=none) to serve without it. The 2.5bpw checkpoint has no MTP layer, so DRAFTER=mtp is not an option here.",
-        "One Spark, one rank (TP=1). The recipe's two-Spark (TP=2) and four-Spark (TP=4) modes, its block-FP8 and 4bpw checkpoints, and its abliterated weights need more than this box or a gated download, so they aren't offered here. The window is the recipe's single-Spark maximum (768K); the model's native 1M needs the four-Spark build.",
-        "The server checks the API key (TENSORFOLD_API_KEY, which Spark Swapper sets). It binds to 127.0.0.1; other machines reach it through the HTTPS front, whose proxied Host is the box's public address — the card passes that address as --allowed-host so the engine's loopback Host guard (a DNS-rebinding check) accepts it instead of answering 403. Thinking is off by default — a request asks for it with a top-level thinking field or reasoning_effort. Images go in as image_url parts and video as video_url parts (the image is built with FFmpeg).",
-        "The recipe guards its own memory: it refuses to start with under 100 GiB available (MIN_AVAIL_GIB) and a memory guard stops the server if available memory stays under 2.5 GiB. The card's start waits for 110 GiB free first."
+        "Experimental. The card follows MiaAI-Lab/GLM-5.3-Flash-1210-DGX-Spark (the Single-DGX-Spark recipe, renamed for its 1210 release) pinned at ccfc2be6: TensorFold 1.3.0 (81de26f6) with 96 engine patches. The pin matters: the engine image's tag is a hash of the patches, so an unpinned checkout that moved would rebuild the engine (about an hour) in the middle of a switch. Install builds it once (~40 GiB of image) and a switch refuses to start until the pinned image is there.",
+        "The checkpoint is Mia's AI Lab's EXL3 2.5bpw quantization of zai-org/GLM-5.3-Flash (~95 GiB on disk, ~100 GiB in memory). The DFlash2 drafter (incoai/GLM-5.3-Flash-DFlash2) is CC BY-NC-ND 4.0 — non-commercial; turn the DFlash2 drafts switch off (DRAFTER=none) to serve without it. The 2.5bpw checkpoint has no MTP layer, so DRAFTER=mtp is not an option here.",
+        "One Spark, one rank (TP=1). The recipe's two- and four-Spark modes, its 4bpw and block-FP8 checkpoints and its gated abliterated weights need more than this box or a gated download, so they aren't offered. The 768K choice auto-fits: if the engine refuses 768K for memory, the recipe starts once more at the largest window that fits and remembers it for this boot (OpenClaw is then told the window the server reports).",
+        "Nothing else fits beside it: the engine sizes its KV pool from whatever memory is free when it starts, keeping only MEMORY_RESERVE_GIB (4.5 GiB). The recipe refuses to start with under 100 GiB available (MemAvailable plus parked pages) and its memory guard stops the server if available memory stays under 2.5 GiB for 4 s — so pictures, video, music and the voice NIM are paused while it serves.",
+        "The server checks the API key (TENSORFOLD_API_KEY, which Spark Swapper sets). It binds to 127.0.0.1; other machines reach it through the HTTPS front, whose proxied Host is the box's public address — the card passes that address as --allowed-host so the engine's loopback Host guard (a DNS-rebinding check) accepts it instead of answering 403. Thinking is off by default. Images go in as image_url parts and video as video_url parts (the image is built with FFmpeg). The tool-call guard (on) turns stray <tool_call> text into real tool calls.",
+        "Logs: the recipe keeps the running server's log in logs/current/rank0.log (and memguard.log) in its folder, and archives the newest ten on stop."
       ],
       "install": {
         "requires": [
@@ -2212,13 +2653,14 @@
           "docker"
         ],
         "size_gb": 150,
-        "time": "2–4 hours: builds the TensorFold engine image (Zig + 58 CUDA patches, ~1 hour) and downloads ~99 GiB of weights (~1–2 hours)",
-        "note": "Needs about 150 GB of free disk. The engine build needs free memory: if a large model is serving and memory is tight, switch to a smaller one first, then install.",
+        "time": "2–4 hours: builds the TensorFold engine image (Zig + 96 CUDA patches, ~1 hour) and downloads ~97 GiB of weights (~1–2 hours)",
+        "note": "Needs about 150 GB of free disk. The engine build needs free memory: if a large model is serving and memory is tight, switch to a smaller one first, then install. Updating from the earlier Single-DGX-Spark checkout keeps the downloaded weights and removes the old engine image.",
         "steps": [
           {
             "do": "git",
-            "url": "https://github.com/MiaAI-Lab/GLM-5.3-Flash-Single-DGX-Spark.git",
-            "dir": "{{HOME}}/GLM-5.3-Flash-Single-DGX-Spark"
+            "url": "https://github.com/MiaAI-Lab/GLM-5.3-Flash-1210-DGX-Spark.git",
+            "dir": "{{HOME}}/GLM-5.3-Flash-1210-DGX-Spark",
+            "ref": "ccfc2be6681f76d3dcd9bc1e83865cccc8ec5a00"
           },
           {
             "do": "hf_snapshot",
@@ -2245,28 +2687,66 @@
             "do": "run",
             "cmd": [
               "bash",
-              "scripts/prepare.sh"
+              "scripts/prepare.sh",
+              "--image"
             ],
-            "cwd": "{{HOME}}/GLM-5.3-Flash-Single-DGX-Spark",
+            "cwd": "{{HOME}}/GLM-5.3-Flash-1210-DGX-Spark",
             "as": "user",
             "timeout": 21600,
-            "model_env": true
+            "model_env": true,
+            "note": "builds the pinned TensorFold engine image (tensorfold-glm53-spark:<patch hash>) — the longest step, about an hour"
+          },
+          {
+            "do": "run",
+            "cmd": [
+              "bash",
+              "scripts/prepare.sh",
+              "--weights"
+            ],
+            "cwd": "{{HOME}}/GLM-5.3-Flash-1210-DGX-Spark",
+            "as": "user",
+            "timeout": 3600,
+            "model_env": true,
+            "note": "checks the linked weights and writes the config.json overlay the 2.5bpw quantization needs"
+          },
+          {
+            "do": "run",
+            "as": "user",
+            "timeout": 600,
+            "cwd": "{{HOME}}/GLM-5.3-Flash-1210-DGX-Spark",
+            "note": "removes engine images an earlier recipe version built (each ~40 GiB); the pinned one stays",
+            "cmd": [
+              "bash",
+              "-c",
+              "set -uo pipefail\nkeep=$(bash scripts/prepare.sh --label) || exit 0\n[ -n \"$keep\" ] || exit 0\ndocker images tensorfold-glm53-spark --format '{{.Repository}}:{{.Tag}}' |\nwhile read -r img; do\n  [ \"${img##*:}\" = \"$keep\" ] && continue\n  docker image rm \"$img\" >/dev/null 2>&1 && echo \"removed the old engine image $img\"\ndone\nexit 0\n"
+            ]
           }
         ],
         "ready": [
           {
-            "file": "{{HOME}}/GLM-5.3-Flash-Single-DGX-Spark/start.sh"
+            "file": "{{HOME}}/GLM-5.3-Flash-1210-DGX-Spark/start.sh"
           },
           {
             "file": "{{HOME}}/.cache/glm53-single-spark/model/config.json"
           },
           {
             "file": "{{HOME}}/.cache/glm53-single-spark/dflash2/config.json"
+          },
+          {
+            "recipe_image": "tensorfold-glm53-spark",
+            "dir": "{{HOME}}/GLM-5.3-Flash-1210-DGX-Spark",
+            "label_cmd": [
+              "bash",
+              "scripts/prepare.sh",
+              "--label"
+            ],
+            "label": "tf.patches"
           }
         ]
       },
       "footprint": {
         "dirs": [
+          "{{HOME}}/GLM-5.3-Flash-1210-DGX-Spark",
           "{{HOME}}/GLM-5.3-Flash-Single-DGX-Spark",
           "{{HOME}}/.cache/glm53-single-spark"
         ],
@@ -2278,6 +2758,443 @@
           "tensorfold-glm53-spark"
         ]
       }
+    },
+
+    "medgemma2": {
+      "order": 19,
+      "platforms": [
+        "nvidia-gb10"
+      ],
+      "family": "medgemma-2",
+      "category": "medical",
+      "title": "MedGemma 2",
+      "tagline": "Google's medical Gemma 4 in Unsloth's GGUFs: medical text and images — chest X-rays, CT and MRI slices, dermatology, pathology, ophthalmology — with tool calling and thinking on request. For research and development, not clinical decisions.",
+      "engine": "llama.cpp b12973 (CUDA) · MedGemma 2 26B-A4B UD-Q8_K_XL GGUF",
+      "experimental": true,
+      "kind": "docker",
+      "container": "swapper-medgemma-2",
+      "served_id": "medgemma-2",
+      "context": 131072,
+      "contexts": [
+        {
+          "tokens": 65536,
+          "label": "64K",
+          "pictures": true,
+          "add_free_gib": -4,
+          "detail": "four chats share a 64K KV cache — the least memory",
+          "args": {
+            "ctx": [
+              "--ctx-size",
+              "65536"
+            ]
+          }
+        },
+        {
+          "tokens": 131072,
+          "label": "128K",
+          "pictures": true,
+          "detail": "four chats share a 128K KV cache — the window Google validated for both sizes",
+          "args": {
+            "ctx": [
+              "--ctx-size",
+              "131072"
+            ]
+          }
+        }
+      ],
+      "builds_label": "Model and quantization",
+      "own_build": {
+        "name": "q8",
+        "label": "26B-A4B UD-Q8_K_XL",
+        "size_gb": 32,
+        "time": "15–40 minutes: downloads ~29 GB",
+        "detail": "26B mixture of experts (~4B active) at 8 bits, 27.6 GB: near Google's weights (Unsloth's KLD 0.0024), the default"
+      },
+      "variants": {
+        "q4": {
+          "label": "26B-A4B UD-Q4_K_XL",
+          "choosable": true,
+          "size_gb": 22,
+          "time": "10–30 minutes: downloads ~18 GB",
+          "detail": "26B mixture of experts (~4B active) at 4 bits, 17.0 GB: Unsloth's recommended quantization, the quickest",
+          "fields": {
+            "engine": "llama.cpp b12973 (CUDA) · MedGemma 2 26B-A4B UD-Q4_K_XL GGUF",
+            "min_free_gib": 26,
+            "openclaw_model_name": "MedGemma 2 26B-A4B UD-Q4_K_XL (llama.cpp, images, 128K ctx)",
+            "memory": {
+              "weights_gib": 15.84,
+              "mmproj_gib": 1.11,
+              "kv_bytes_per_token": 32768,
+              "kv_dtype": "f16",
+              "state_mib": 0,
+              "streams": 1,
+              "source": "file sizes: the 26B-A4B UD-Q4_K_XL file 17,010,980,672 B (15.84 GiB), the F16 vision projector 1.11 GiB. The KV cache figure (~32 KiB a token, f16) is an estimate for Gemma 4's mix of sliding-window and global layers, not a published number; the four chats share one --kv-unified cache"
+            },
+            "arg_slots": {
+              "model": [
+                "--model",
+                "/root/.cache/huggingface/hub/models--unsloth--medgemma-2-26B-A4B-it-GGUF/snapshots/355d36e82e0e1758b3c956f283d9352ea75d6d15/medgemma-2-26B-A4B-it-UD-Q4_K_XL.gguf",
+                "--mmproj",
+                "/root/.cache/huggingface/hub/models--unsloth--medgemma-2-26B-A4B-it-GGUF/snapshots/355d36e82e0e1758b3c956f283d9352ea75d6d15/mmproj-F16.gguf"
+              ]
+            },
+            "install": {
+              "requires": [
+                "docker"
+              ],
+              "size_gb": 22,
+              "time": "10–30 minutes: downloads ~18 GB and the ~0.8 GB llama.cpp release it builds its image from",
+              "note": "Only this quantization and its vision projector are downloaded, into the Hugging Face cache.",
+              "steps": [
+                {
+                  "do": "mkdirs",
+                  "paths": [
+                    "{{HOME}}/.cache/huggingface"
+                  ]
+                },
+                {
+                  "do": "docker_build",
+                  "build": "llamacpp-cuda"
+                },
+                {
+                  "do": "hf_snapshot",
+                  "repo": "unsloth/medgemma-2-26B-A4B-it-GGUF",
+                  "revision": "355d36e82e0e1758b3c956f283d9352ea75d6d15",
+                  "include": [
+                    "medgemma-2-26B-A4B-it-UD-Q4_K_XL.gguf",
+                    "mmproj-F16.gguf"
+                  ]
+                }
+              ],
+              "ready": [
+                {
+                  "docker_image_or_container": "swapper/llama-cpp-cuda:b12973",
+                  "container": "swapper-medgemma-2"
+                },
+                {
+                  "hf_snapshot": "unsloth/medgemma-2-26B-A4B-it-GGUF",
+                  "revision": "355d36e82e0e1758b3c956f283d9352ea75d6d15",
+                  "include": [
+                    "medgemma-2-26B-A4B-it-UD-Q4_K_XL.gguf",
+                    "mmproj-F16.gguf"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        "bf16": {
+          "label": "26B-A4B BF16",
+          "choosable": true,
+          "size_gb": 56,
+          "time": "30–60 minutes: downloads ~52 GB",
+          "detail": "26B mixture of experts at full BF16, 50.5 GB: exactly Google's weights, slower",
+          "fields": {
+            "engine": "llama.cpp b12973 (CUDA) · MedGemma 2 26B-A4B BF16 GGUF",
+            "min_free_gib": 56,
+            "openclaw_model_name": "MedGemma 2 26B-A4B BF16 (llama.cpp, images, 128K ctx)",
+            "memory": {
+              "weights_gib": 47.04,
+              "mmproj_gib": 1.11,
+              "kv_bytes_per_token": 32768,
+              "kv_dtype": "f16",
+              "state_mib": 0,
+              "streams": 1,
+              "source": "file sizes: the 26B-A4B BF16 files 50,505,137,920 B (47.04 GiB), the F16 vision projector 1.11 GiB. The KV cache figure (~32 KiB a token, f16) is an estimate for Gemma 4's mix of sliding-window and global layers, not a published number; the four chats share one --kv-unified cache"
+            },
+            "arg_slots": {
+              "model": [
+                "--model",
+                "/root/.cache/huggingface/hub/models--unsloth--medgemma-2-26B-A4B-it-GGUF/snapshots/355d36e82e0e1758b3c956f283d9352ea75d6d15/BF16/medgemma-2-26B-A4B-it-BF16-00001-of-00002.gguf",
+                "--mmproj",
+                "/root/.cache/huggingface/hub/models--unsloth--medgemma-2-26B-A4B-it-GGUF/snapshots/355d36e82e0e1758b3c956f283d9352ea75d6d15/mmproj-F16.gguf"
+              ]
+            },
+            "install": {
+              "requires": [
+                "docker"
+              ],
+              "size_gb": 56,
+              "time": "30–60 minutes: downloads ~52 GB and the ~0.8 GB llama.cpp release it builds its image from",
+              "note": "Only this quantization and its vision projector are downloaded, into the Hugging Face cache.",
+              "steps": [
+                {
+                  "do": "mkdirs",
+                  "paths": [
+                    "{{HOME}}/.cache/huggingface"
+                  ]
+                },
+                {
+                  "do": "docker_build",
+                  "build": "llamacpp-cuda"
+                },
+                {
+                  "do": "hf_snapshot",
+                  "repo": "unsloth/medgemma-2-26B-A4B-it-GGUF",
+                  "revision": "355d36e82e0e1758b3c956f283d9352ea75d6d15",
+                  "include": [
+                    "BF16/*",
+                    "mmproj-F16.gguf"
+                  ]
+                }
+              ],
+              "ready": [
+                {
+                  "docker_image_or_container": "swapper/llama-cpp-cuda:b12973",
+                  "container": "swapper-medgemma-2"
+                },
+                {
+                  "hf_snapshot": "unsloth/medgemma-2-26B-A4B-it-GGUF",
+                  "revision": "355d36e82e0e1758b3c956f283d9352ea75d6d15",
+                  "include": [
+                    "BF16/*",
+                    "mmproj-F16.gguf"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        "e4b": {
+          "label": "E4B UD-Q8_K_XL",
+          "choosable": true,
+          "size_gb": 12,
+          "time": "5–15 minutes: downloads ~10 GB",
+          "detail": "the small dense E4B at 8 bits, 8.7 GB: weaker on images and agent tasks (Google's tables), but leaves almost all of the Spark free",
+          "fields": {
+            "engine": "llama.cpp b12973 (CUDA) · MedGemma 2 E4B UD-Q8_K_XL GGUF",
+            "min_free_gib": 16,
+            "openclaw_model_name": "MedGemma 2 E4B UD-Q8_K_XL (llama.cpp, images, 128K ctx)",
+            "memory": {
+              "weights_gib": 8.11,
+              "mmproj_gib": 0.92,
+              "kv_bytes_per_token": 32768,
+              "kv_dtype": "f16",
+              "state_mib": 0,
+              "streams": 1,
+              "source": "file sizes: the E4B UD-Q8_K_XL file 8,711,507,168 B (8.11 GiB), the F16 vision projector 0.92 GiB. The KV cache figure (~32 KiB a token, f16) is an estimate for Gemma 4's mix of sliding-window and global layers, not a published number; the four chats share one --kv-unified cache"
+            },
+            "arg_slots": {
+              "model": [
+                "--model",
+                "/root/.cache/huggingface/hub/models--unsloth--medgemma-2-E4B-it-GGUF/snapshots/2b6419abdd5464520b48c3e62415c9f18e5dd2c2/medgemma-2-E4B-it-UD-Q8_K_XL.gguf",
+                "--mmproj",
+                "/root/.cache/huggingface/hub/models--unsloth--medgemma-2-E4B-it-GGUF/snapshots/2b6419abdd5464520b48c3e62415c9f18e5dd2c2/mmproj-F16.gguf"
+              ]
+            },
+            "install": {
+              "requires": [
+                "docker"
+              ],
+              "size_gb": 12,
+              "time": "5–15 minutes: downloads ~10 GB and the ~0.8 GB llama.cpp release it builds its image from",
+              "note": "Only this quantization and its vision projector are downloaded, into the Hugging Face cache.",
+              "steps": [
+                {
+                  "do": "mkdirs",
+                  "paths": [
+                    "{{HOME}}/.cache/huggingface"
+                  ]
+                },
+                {
+                  "do": "docker_build",
+                  "build": "llamacpp-cuda"
+                },
+                {
+                  "do": "hf_snapshot",
+                  "repo": "unsloth/medgemma-2-E4B-it-GGUF",
+                  "revision": "2b6419abdd5464520b48c3e62415c9f18e5dd2c2",
+                  "include": [
+                    "medgemma-2-E4B-it-UD-Q8_K_XL.gguf",
+                    "mmproj-F16.gguf"
+                  ]
+                }
+              ],
+              "ready": [
+                {
+                  "docker_image_or_container": "swapper/llama-cpp-cuda:b12973",
+                  "container": "swapper-medgemma-2"
+                },
+                {
+                  "hf_snapshot": "unsloth/medgemma-2-E4B-it-GGUF",
+                  "revision": "2b6419abdd5464520b48c3e62415c9f18e5dd2c2",
+                  "include": [
+                    "medgemma-2-E4B-it-UD-Q8_K_XL.gguf",
+                    "mmproj-F16.gguf"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      },
+      "switches": [
+        {
+          "name": "thinking",
+          "label": "Thinking by default",
+          "off_label": "Quick answers by default",
+          "default": false,
+          "detail": "MedGemma 2 reasons first when thinking is on (its reasoning comes back separately). Off by default, as Unsloth runs it; a request can still ask with chat_template_kwargs {\"enable_thinking\": true}.",
+          "on_args": {
+            "think": [
+              "--chat-template-kwargs",
+              "{\"enable_thinking\":true}"
+            ]
+          },
+          "off_args": {
+            "think": [
+              "--chat-template-kwargs",
+              "{\"enable_thinking\":false}"
+            ]
+          }
+        }
+      ],
+      "arg_slots": {
+        "model": [
+          "--model",
+          "/root/.cache/huggingface/hub/models--unsloth--medgemma-2-26B-A4B-it-GGUF/snapshots/355d36e82e0e1758b3c956f283d9352ea75d6d15/medgemma-2-26B-A4B-it-UD-Q8_K_XL.gguf",
+          "--mmproj",
+          "/root/.cache/huggingface/hub/models--unsloth--medgemma-2-26B-A4B-it-GGUF/snapshots/355d36e82e0e1758b3c956f283d9352ea75d6d15/mmproj-F16.gguf"
+        ],
+        "ctx": [
+          "--ctx-size",
+          "131072"
+        ],
+        "think": [
+          "--chat-template-kwargs",
+          "{\"enable_thinking\":false}"
+        ]
+      },
+      "vision": true,
+      "inputs": [
+        "images"
+      ],
+      "template_kwargs": true,
+      "own_key": true,
+      "min_free_gib": 36,
+      "start_timeout_s": 900,
+      "eta": "about a minute (maps ~26 GiB of weights)",
+      "openclaw_provider": "medgemma2",
+      "openclaw_model_name": "MedGemma 2 26B-A4B UD-Q8_K_XL (llama.cpp, images, 128K ctx)",
+      "openclaw_context": 131072,
+      "perf": {
+        "source": "not published (neither Unsloth's guide nor Google's card gives tokens per second) — Spark Swapper measures it after the first load",
+        "estimate": false
+      },
+      "memory": {
+        "weights_gib": 25.74,
+        "mmproj_gib": 1.11,
+        "kv_bytes_per_token": 32768,
+        "kv_dtype": "f16",
+        "state_mib": 0,
+        "streams": 1,
+        "source": "file sizes: the 26B-A4B UD-Q8_K_XL file 27,636,233,024 B (25.74 GiB), the F16 vision projector 1.11 GiB. The KV cache figure (~32 KiB a token, f16) is an estimate for Gemma 4's mix of sliding-window and global layers, not a published number; the four chats share one --kv-unified cache"
+      },
+      "speed_model": {
+        "read_gb_per_token": 4.2,
+        "efficiency": 0.5
+      },
+      "repo": "https://unsloth.ai/docs/models/medgemma-2",
+      "notes": [
+        "Not for clinical use: Google's card says MedGemma's outputs are not intended to directly inform clinical diagnosis or patient management, and must be verified by qualified professionals. Use is governed by Google's Health AI Developer Foundations terms (https://developers.google.com/health-ai-developer-foundations/terms), which apply to Unsloth's GGUFs too.",
+        "Two sizes: 26B-A4B (a mixture of experts, ~4B active; the default here, at 8 bits) and the dense E4B (Options…). Both read images: chest X-rays, CT and MRI as ordered slices, dermatology, histopathology, ophthalmology. One image a request is the most reliable, Unsloth says; put the image before the text. E4B also hears audio, but llama-server here takes images only.",
+        "Unsloth's settings: temperature 1.0, top_p 0.95, top_k 64, min_p 0, batch 2048, thinking off. Google validated 128K tokens of context for both sizes. llama.cpp b12973, the build this box already uses, has the gemma4 architecture and its vision projector.",
+        "Google's figures: MedQA 82.3 (4B), MedAgentBench 86.3 (26B) against 53.3 (4B), MIMIC-CXR macro F1 89.8 (26B). Quantized builds may differ from the BF16 weights; BF16 is in Options…."
+      ],
+      "install": {
+        "requires": [
+          "docker"
+        ],
+        "size_gb": 32,
+        "time": "15–40 minutes: downloads ~29 GB and the ~0.8 GB llama.cpp release it builds its image from",
+        "note": "Only this quantization and its vision projector are downloaded, into the Hugging Face cache.",
+        "steps": [
+          {
+            "do": "mkdirs",
+            "paths": [
+              "{{HOME}}/.cache/huggingface"
+            ]
+          },
+          {
+            "do": "docker_build",
+            "build": "llamacpp-cuda"
+          },
+          {
+            "do": "hf_snapshot",
+            "repo": "unsloth/medgemma-2-26B-A4B-it-GGUF",
+            "revision": "355d36e82e0e1758b3c956f283d9352ea75d6d15",
+            "include": [
+              "medgemma-2-26B-A4B-it-UD-Q8_K_XL.gguf",
+              "mmproj-F16.gguf"
+            ]
+          }
+        ],
+        "ready": [
+          {
+            "docker_image_or_container": "swapper/llama-cpp-cuda:b12973",
+            "container": "swapper-medgemma-2"
+          },
+          {
+            "hf_snapshot": "unsloth/medgemma-2-26B-A4B-it-GGUF",
+            "revision": "355d36e82e0e1758b3c956f283d9352ea75d6d15",
+            "include": [
+              "medgemma-2-26B-A4B-it-UD-Q8_K_XL.gguf",
+              "mmproj-F16.gguf"
+            ]
+          }
+        ]
+      },
+      "footprint": {
+        "hf": [
+          "unsloth/medgemma-2-26B-A4B-it-GGUF",
+          "unsloth/medgemma-2-E4B-it-GGUF"
+        ]
+      },
+      "docker_run": [
+        "--network",
+        "host",
+        "--gpus",
+        "all",
+        "--ulimit",
+        "memlock=-1",
+        "--restart",
+        "unless-stopped",
+        "-v",
+        "{{HOME}}/.cache/huggingface:/root/.cache/huggingface:ro",
+        "swapper/llama-cpp-cuda:b12973",
+        "{{ARGS:model}}",
+        "--alias",
+        "medgemma-2",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "{{API_PORT}}",
+        "--api-key",
+        "{{API_KEY}}",
+        "{{ARGS:ctx}}",
+        "--parallel",
+        "4",
+        "--kv-unified",
+        "-b",
+        "2048",
+        "-ub",
+        "2048",
+        "--n-gpu-layers",
+        "999",
+        "--flash-attn",
+        "on",
+        "--jinja",
+        "{{ARGS:think}}",
+        "--temp",
+        "1.0",
+        "--top-p",
+        "0.95",
+        "--top-k",
+        "64",
+        "--min-p",
+        "0.0",
+        "--no-webui"
+      ]
     }
   },
 
@@ -2579,6 +3496,53 @@
         "WORKDIR /opt/ds4",
         "RUN git init -q . && git remote add origin \"$DS4_REPO\" && git fetch -q --depth 1 origin \"$DS4_COMMIT\" && git checkout -q FETCH_HEAD && rustup toolchain install",
         "RUN make -j\"$(nproc)\" cuda-spark && test -x ./ds4-server"
+      ]
+    },
+    "acestep15": {
+      "_comment": "ACE-Step 1.5's REST API server (ace-step/ACE-Step-1.5, now ACE-Music), for the Music tab on the DGX Spark: the repository's published image is amd64 only, so it is built here on nvidia/cuda:13.0.0-devel (pinned by digest, the base the ds4 build uses) with the project's own uv.lock, which pins torch 2.10.0+cu130 for Linux aarch64 (\"e.g. NVIDIA DGX Spark\") and skips the x86-only flash-attn wheel there. The PyTorch LM backend is used (ACESTEP_LM_BACKEND=pt), not nano-vllm.",
+      "image": "swapper/acestep15:2e59c9d",
+      "free_gb": 40,
+      "mem_gb": 8,
+      "timeout": 7200,
+      "args": {
+        "ACESTEP_COMMIT": "2e59c9d00d62c86ddb3d3b779203a20663f001f7"
+      },
+      "dockerfile": [
+        "FROM nvidia/cuda:13.0.0-devel-ubuntu24.04@sha256:1e8ac7a54c184a1af8ef2167f28fa98281892a835c981ebcddb1fad04bdd452d",
+        "ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 LC_ALL=C.UTF-8 TOKENIZERS_PARALLELISM=false",
+        "RUN apt-get update && apt-get install -y --no-install-recommends build-essential ca-certificates curl git ffmpeg libsndfile1 libsndfile1-dev libopenblas-dev python3 python3-dev python3-venv && rm -rf /var/lib/apt/lists/*",
+        "RUN python3 -m venv /opt/uv && /opt/uv/bin/pip install --no-cache-dir \"uv>=0.7,<1\"",
+        "ENV PATH=/opt/uv/bin:$PATH UV_LINK_MODE=copy",
+        "ARG ACESTEP_REPO=https://github.com/ace-step/ACE-Step-1.5.git",
+        "ARG ACESTEP_COMMIT",
+        "WORKDIR /app",
+        "RUN git init -q . && git remote add origin \"$ACESTEP_REPO\" && git fetch -q --depth 1 origin \"$ACESTEP_COMMIT\" && git checkout -q FETCH_HEAD",
+        "RUN uv sync --frozen --no-dev --python python3 && uv run --frozen --no-sync python -c \"import torch, acestep; print('torch', torch.__version__)\"",
+        "ENV ACESTEP_API_HOST=0.0.0.0 ACESTEP_API_PORT=8001 ACESTEP_LM_BACKEND=pt",
+        "EXPOSE 8001",
+        "ENTRYPOINT [\"uv\", \"run\", \"--frozen\", \"--no-sync\", \"python\", \"-m\", \"acestep.api_server\"]",
+        "CMD [\"--host\", \"0.0.0.0\", \"--port\", \"8001\"]"
+      ]
+    },
+    "dust-exec": {
+      "_comment": "The 3D tab's program executor: Sandflow's comfyui-dust `execute` package (Apache-2.0, pinned) with Blender's bpy 5.2.5, sand3d 1.7.0 and trimesh from its hash-pinned lockfile, on Python 3.13. bpy has no Linux Arm build, so this image is x86-64 and runs under QEMU on the Spark (Provisioning ▸ x86-64 emulation, which the build needs too). It runs one program at a time, with no network.",
+      "image": "swapper/dust-exec:7f1299c",
+      "free_gb": 6,
+      "mem_gb": 4,
+      "timeout": 7200,
+      "args": {
+        "DUST_COMMIT": "7f1299c365f0c254a5660881c7387cf643571c93"
+      },
+      "dockerfile": [
+        "FROM --platform=linux/amd64 python:3.13-slim-bookworm@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3",
+        "RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git libgl1 libegl1 libxrender1 libx11-6 libxi6 libxkbcommon0 libsm6 libice6 libxxf86vm1 && rm -rf /var/lib/apt/lists/*",
+        "ARG DUST_REPO=https://github.com/Sandflow-ai/comfyui-dust.git",
+        "ARG DUST_COMMIT",
+        "RUN git init -q /opt/comfyui-dust && cd /opt/comfyui-dust && git remote add origin \"$DUST_REPO\" && git fetch -q --depth 1 origin \"$DUST_COMMIT\" && git checkout -q FETCH_HEAD",
+        "RUN pip install --no-cache-dir --require-hashes -r /opt/comfyui-dust/execute/requirements.lock && python -c \"import bpy, sand3d; print('bpy', bpy.app.version_string)\"",
+        "RUN useradd -m -u 10001 dust",
+        "USER dust",
+        "WORKDIR /work"
       ]
     }
   },
@@ -3446,6 +4410,940 @@
         "size_gb": 37,
         "time": "15–45 minutes: 36.2 GB of weights",
         "steps": [ { "do": "hf_files" } ]
+      }
+    }
+  },
+
+  "music": {
+    "_comment": "Music models the Swapper runs as their own server on 127.0.0.1:8897, one at a time (the Music tab; DGX Spark only — nothing here runs on sd-server). \"api\" says how a song is asked for: \"vllm-omni-speech\" (vLLM-Omni v0.34.0's POST /v1/audio/speech: the lyrics in input, the style in instructions, max_new_tokens at frames_per_second; MiniMax Music 3 and YuE2), \"vllm-omni-generate\" (POST /v1/audio/generate: input and audio_length; Stable Audio), or \"acestep\" (ACE-Step 1.5's own server: POST /release_task, POST /query_result until status 1, then GET /v1/audio?path=…). vocals: it sings lyrics; max_seconds: the longest song it makes. need_gib, peak_gib and mode are as in \"images\". ready_models false: the server's /v1/models isn't OpenAI's, so /health alone says it is ready. Nothing here has run on our hardware yet (tested: false); experimental marks a card with no published DGX Spark run on this engine.",
+    "acestep15": {
+      "order": 1,
+      "platforms": [
+        "nvidia-gb10"
+      ],
+      "family": "ace-step",
+      "title": "ACE-Step 1.5",
+      "version_label": "turbo · LM 1.7B",
+      "engine": "ACE-Step 1.5 API server 2e59c9d · PyTorch cu130 · built on the box",
+      "tagline": "Whole songs with vocals in 50+ languages, from a style and lyrics: up to 10 minutes, in seconds. MIT.",
+      "kind": "docker",
+      "api": "acestep",
+      "tasks": [
+        "text-to-music"
+      ],
+      "served_id": "acestep-v15-turbo",
+      "vocals": true,
+      "max_seconds": 600,
+      "mode": "either",
+      "need_gib": 24,
+      "peak_gib": 16,
+      "start_timeout_s": 1800,
+      "ready_models": false,
+      "health": "/health",
+      "license": {
+        "name": "MIT",
+        "url": "https://huggingface.co/ACE-Music/Ace-Step1.5",
+        "commercial": true,
+        "gated": false,
+        "ack": false,
+        "notice": null
+      },
+      "perf": {
+        "seconds": 8.0,
+        "at": "a 2-minute song · 8 steps",
+        "estimate": true,
+        "source": "a DGX Spark owner's measurement on the NVIDIA developer forum (turbo DiT with the 4B LM on the vLLM backend, uv + systemd, not a container): about 8 s a song whatever its length, 15.2 GB peak; this card serves the 1.7B LM on PyTorch, not measured"
+      },
+      "defaults": {
+        "seconds": 60,
+        "steps": 8,
+        "thinking": false
+      },
+      "experimental": false,
+      "tested": false,
+      "notes": [
+        "The project publishes an amd64-only image, so the install builds one here from its own lockfile (torch 2.10.0+cu130 for aarch64): about 30 minutes and ~25 GB of image, once.",
+        "Downloads ACE-Music/Ace-Step1.5 at 19671f40 (10.1 GB: the turbo DiT, the 1.7B lyrics LM, the VAE and the text encoder) into the Hugging Face cache, read-only in the container (offline).",
+        "At start the container makes a writable /app/checkpoints out of links to the downloaded folders, with the DiT's model code copied from the ACE-Step checkout: ACE-Step writes that code into the model folder and its remote code into HF_MODULES_CACHE, which the read-only cache can't take — and finding a folder missing would send it to download from ModelScope.",
+        "Thinking (the LM writing audio codes first) is off: faster, and the forum's runs found it 12–34 s a song with it on. Jobs run one at a time; a long song costs about the same as a short one."
+      ],
+      "repo": "https://github.com/ace-step/ACE-Step-1.5",
+      "image": "swapper/acestep15:2e59c9d",
+      "docker_run": [
+        "--gpus",
+        "all",
+        "--ipc",
+        "host",
+        "--restart",
+        "no",
+        "-p",
+        "127.0.0.1:{{PORT}}:8001",
+        "-v",
+        "{{HOME}}/.cache/huggingface:/root/.cache/huggingface:ro",
+        "-e",
+        "HF_HUB_OFFLINE=1",
+        "-e",
+        "HF_MODULES_CACHE=/tmp/hf_modules",
+        "-e",
+        "ACESTEP_DOWNLOAD_SOURCE=huggingface",
+        "-e",
+        "ACESTEP_CHECKPOINTS_DIR=/app/checkpoints",
+        "-e",
+        "ACESTEP_CONFIG_PATH=acestep-v15-turbo",
+        "-e",
+        "ACESTEP_LM_MODEL_PATH=acestep-5Hz-lm-1.7B",
+        "-e",
+        "ACESTEP_INIT_LLM=true",
+        "-e",
+        "ACESTEP_LM_BACKEND=pt",
+        "-e",
+        "ACESTEP_API_KEY={{API_KEY}}",
+        "--entrypoint",
+        "bash",
+        "swapper/acestep15:2e59c9d",
+        "-c",
+        "set -e\nM=/root/.cache/huggingface/hub/models--ACE-Music--Ace-Step1.5/snapshots/19671f406d603126926c1b7e2adc169acbcade22\nC=/app/checkpoints; mkdir -p \"$C\"\n# the main repo's parts, linked whole; the DiT in use gets a folder of its own: its weights linked, its\n# model code copied from this checkout (ACE-Step syncs that code into the folder, which the cache can't take)\nfor d in vae Qwen3-Embedding-0.6B acestep-5Hz-lm-1.7B; do ln -sfn \"$M/$d\" \"$C/$d\"; done\nlink_dit() { mkdir -p \"$C/$2\"; for f in \"$1\"/*; do case \"$f\" in *.py) ;; *) ln -sfn \"$f\" \"$C/$2/\";; esac; done; cp /app/acestep/models/$3/*.py \"$C/$2/\"; }\nlink_dit \"$M/acestep-v15-turbo\" acestep-v15-turbo turbo\nexec uv run --frozen --no-sync python -m acestep.api_server --host 0.0.0.0 --port 8001\n"
+      ],
+      "install": {
+        "requires": [
+          "docker"
+        ],
+        "size_gb": 36,
+        "time": "40–90 minutes: builds the ACE-Step image (~30 minutes) and downloads 10.1 GB of weights",
+        "steps": [
+          {
+            "do": "docker_build",
+            "build": "acestep15"
+          },
+          {
+            "do": "hf_snapshot",
+            "repo": "ACE-Music/Ace-Step1.5",
+            "revision": "19671f406d603126926c1b7e2adc169acbcade22"
+          }
+        ]
+      }
+    },
+    "acestep15-xl": {
+      "order": 2,
+      "platforms": [
+        "nvidia-gb10"
+      ],
+      "family": "ace-step",
+      "title": "ACE-Step 1.5 XL base",
+      "version_label": "XL base 4B · LM 1.7B",
+      "engine": "ACE-Step 1.5 API server 2e59c9d · PyTorch cu130 · built on the box",
+      "tagline": "ACE-Step's 4B base DiT: richer, more varied songs with vocals than turbo, at 50 steps with classifier-free guidance — slower, up to 10 minutes. MIT.",
+      "kind": "docker",
+      "api": "acestep",
+      "tasks": [
+        "text-to-music"
+      ],
+      "served_id": "acestep-v15-xl-base",
+      "vocals": true,
+      "max_seconds": 600,
+      "mode": "either",
+      "need_gib": 32,
+      "peak_gib": 26,
+      "start_timeout_s": 1800,
+      "ready_models": false,
+      "health": "/health",
+      "license": {
+        "name": "MIT",
+        "url": "https://huggingface.co/ACE-Music/Ace-Step1.5",
+        "commercial": true,
+        "gated": false,
+        "ack": false,
+        "notice": null
+      },
+      "perf": {
+        "seconds": 45.0,
+        "at": "a 2-minute song · 50 steps",
+        "estimate": true,
+        "source": "no published speed for the XL base on any hardware: an estimate from turbo's ~8 s on a Spark, scaled by the base's 50 guided steps and twice the parameters. Spark Swapper doesn't measure it"
+      },
+      "defaults": {
+        "seconds": 60,
+        "steps": 50,
+        "guidance_scale": 7.0,
+        "shift": 3.0,
+        "infer_method": "ode",
+        "thinking": false,
+        "model": "acestep-v15-xl-base"
+      },
+      "experimental": false,
+      "tested": false,
+      "notes": [
+        "The XL base: a 4B DiT (stored in FP32, ~10 GB in memory at bf16) for the most varied and detailed songs; ACE-Step's guide runs it at 32–64 steps with guidance 7 (the card's default is 50) and warns that its DCW correction distorts a base model, so the request leaves that off. About 20–25 GB with the lyrics LM.",
+        "It shares the ACE-Step 1.5 image and the main repository (the VAE, text encoder and lyrics LM) with the turbo card, and downloads ACE-Music/acestep-v15-xl-base at 220c1166 (20 GB) as well.",
+        "At start the container makes a writable /app/checkpoints out of links to the downloaded folders, with the DiT's model code copied from the ACE-Step checkout: ACE-Step writes that code into the model folder and its remote code into HF_MODULES_CACHE, which the read-only cache can't take — and finding a folder missing would send it to download from ModelScope."
+      ],
+      "repo": "https://github.com/ace-step/ACE-Step-1.5",
+      "image": "swapper/acestep15:2e59c9d",
+      "docker_run": [
+        "--gpus",
+        "all",
+        "--ipc",
+        "host",
+        "--restart",
+        "no",
+        "-p",
+        "127.0.0.1:{{PORT}}:8001",
+        "-v",
+        "{{HOME}}/.cache/huggingface:/root/.cache/huggingface:ro",
+        "-e",
+        "HF_HUB_OFFLINE=1",
+        "-e",
+        "HF_MODULES_CACHE=/tmp/hf_modules",
+        "-e",
+        "ACESTEP_DOWNLOAD_SOURCE=huggingface",
+        "-e",
+        "ACESTEP_CHECKPOINTS_DIR=/app/checkpoints",
+        "-e",
+        "ACESTEP_CONFIG_PATH=acestep-v15-xl-base",
+        "-e",
+        "ACESTEP_LM_MODEL_PATH=acestep-5Hz-lm-1.7B",
+        "-e",
+        "ACESTEP_INIT_LLM=true",
+        "-e",
+        "ACESTEP_LM_BACKEND=pt",
+        "-e",
+        "ACESTEP_API_KEY={{API_KEY}}",
+        "--entrypoint",
+        "bash",
+        "swapper/acestep15:2e59c9d",
+        "-c",
+        "set -e\nM=/root/.cache/huggingface/hub/models--ACE-Music--Ace-Step1.5/snapshots/19671f406d603126926c1b7e2adc169acbcade22\nC=/app/checkpoints; mkdir -p \"$C\"\n# the main repo's parts, linked whole; the DiT in use gets a folder of its own: its weights linked, its\n# model code copied from this checkout (ACE-Step syncs that code into the folder, which the cache can't take)\nfor d in vae Qwen3-Embedding-0.6B acestep-5Hz-lm-1.7B; do ln -sfn \"$M/$d\" \"$C/$d\"; done\nlink_dit() { mkdir -p \"$C/$2\"; for f in \"$1\"/*; do case \"$f\" in *.py) ;; *) ln -sfn \"$f\" \"$C/$2/\";; esac; done; cp /app/acestep/models/$3/*.py \"$C/$2/\"; }\nlink_dit \"$M/acestep-v15-turbo\" acestep-v15-turbo turbo\nlink_dit /root/.cache/huggingface/hub/models--ACE-Music--acestep-v15-xl-base/snapshots/220c1166efbdd9583eafcb12eb160594bbfcb241 acestep-v15-xl-base xl_base\nexec uv run --frozen --no-sync python -m acestep.api_server --host 0.0.0.0 --port 8001\n"
+      ],
+      "install": {
+        "requires": [
+          "docker"
+        ],
+        "size_gb": 56,
+        "time": "50–120 minutes: builds the ACE-Step image (~30 minutes, shared with the turbo card) and downloads 30 GB",
+        "steps": [
+          {
+            "do": "docker_build",
+            "build": "acestep15"
+          },
+          {
+            "do": "hf_snapshot",
+            "repo": "ACE-Music/Ace-Step1.5",
+            "revision": "19671f406d603126926c1b7e2adc169acbcade22"
+          },
+          {
+            "do": "hf_snapshot",
+            "repo": "ACE-Music/acestep-v15-xl-base",
+            "revision": "220c1166efbdd9583eafcb12eb160594bbfcb241"
+          }
+        ]
+      }
+    },
+    "minimax-music3": {
+      "order": 3,
+      "platforms": [
+        "nvidia-gb10"
+      ],
+      "family": "minimax-music",
+      "title": "MiniMax Music 3",
+      "version_label": "8B + 2.4B flow",
+      "engine": "vLLM-Omni v0.34.0 · GPU · BF16",
+      "tagline": "MiniMax's open song model: lyrics with [Verse]/[Chorus] tags and a style, up to 5 minutes of 32 kHz stereo. Commercial use with attribution.",
+      "kind": "docker",
+      "api": "vllm-omni-speech",
+      "tasks": [
+        "text-to-music"
+      ],
+      "served_id": "minimax-music3",
+      "vocals": true,
+      "max_seconds": 300,
+      "frames_per_second": 25,
+      "mode": "instead",
+      "need_gib": 66,
+      "peak_gib": 62,
+      "start_timeout_s": 2400,
+      "license": {
+        "name": "MiniMax-Music3 Community License",
+        "url": "https://huggingface.co/MiniMaxAI/MiniMax-Music3",
+        "commercial": true,
+        "gated": false,
+        "ack": true,
+        "notice": "Commercial use is allowed if “MiniMax-Music3” is shown where the music is used; above $20M of yearly revenue it needs MiniMax's written approval."
+      },
+      "perf": {
+        "seconds": 324.0,
+        "at": "a 1-minute song",
+        "estimate": true,
+        "source": "SGLang-Omni on a DGX Spark (github.com/MvdB/southbyte-music): about 5.4× real time, at least 60 GB of CUDA memory, ~160 s to start; vLLM-Omni not measured on a Spark"
+      },
+      "defaults": {
+        "seconds": 60
+      },
+      "experimental": true,
+      "tested": false,
+      "notes": [
+        "vLLM-Omni's MiniMax-Music3 recipe: its deploy config (picked up automatically) reserves most of the GPU for its stages, which on the Spark's unified memory means running instead of the chat model.",
+        "Write the lyrics with each [Verse] / [Chorus] tag on its own line, and the style in English (BPM requests are often not followed, a Spark owner found). It ignores temperature and voice.",
+        "Downloads MiniMaxAI/MiniMax-Music3 at 1b525ccb (57.4 GB; the repository carries two weight layouts) and the vllm/vllm-omni:v0.34.0 image every Spark picture, video and music card shares."
+      ],
+      "repo": "https://huggingface.co/MiniMaxAI/MiniMax-Music3",
+      "image": "vllm/vllm-omni:v0.34.0",
+      "docker_run": [
+        "--gpus",
+        "all",
+        "--ipc",
+        "host",
+        "--restart",
+        "no",
+        "-p",
+        "127.0.0.1:{{PORT}}:8000",
+        "-v",
+        "{{HOME}}/.cache/huggingface:/root/.cache/huggingface",
+        "-e",
+        "HF_HUB_OFFLINE=1",
+        "vllm/vllm-omni:v0.34.0",
+        "vllm",
+        "serve",
+        "/root/.cache/huggingface/hub/models--MiniMaxAI--MiniMax-Music3/snapshots/1b525ccb685ae809f33027c51c351eeb5833cf72",
+        "--omni",
+        "--trust-remote-code",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8000",
+        "--served-model-name",
+        "{{SERVED_ID}}",
+        "--api-key",
+        "{{API_KEY}}"
+      ],
+      "health": "/health",
+      "install": {
+        "requires": [
+          "docker"
+        ],
+        "size_gb": 72,
+        "time": "30–90 minutes: the vLLM-Omni image (14.5 GB) and 57.4 GB of weights",
+        "steps": [
+          {
+            "do": "docker_pull",
+            "image": "vllm/vllm-omni:v0.34.0"
+          },
+          {
+            "do": "hf_snapshot",
+            "repo": "MiniMaxAI/MiniMax-Music3",
+            "revision": "1b525ccb685ae809f33027c51c351eeb5833cf72"
+          }
+        ]
+      }
+    },
+    "yue2-3b": {
+      "order": 4,
+      "platforms": [
+        "nvidia-gb10"
+      ],
+      "family": "yue",
+      "title": "YuE2 3B",
+      "version_label": "3B + VAE",
+      "engine": "vLLM-Omni v0.34.0 · GPU · BF16",
+      "tagline": "M-A-P's lyrics-to-song model: Chinese and English vocals with accompaniment, up to 6 minutes of 48 kHz stereo. Non-commercial (CC BY-NC 4.0).",
+      "kind": "docker",
+      "api": "vllm-omni-speech",
+      "tasks": [
+        "text-to-music"
+      ],
+      "served_id": "yue2-3b",
+      "vocals": true,
+      "max_seconds": 360,
+      "frames_per_second": 25,
+      "mode": "instead",
+      "need_gib": 90,
+      "peak_gib": 86,
+      "start_timeout_s": 2400,
+      "license": {
+        "name": "CC BY-NC 4.0",
+        "url": "https://huggingface.co/m-a-p/YuE2-3B",
+        "commercial": false,
+        "gated": false,
+        "ack": true,
+        "notice": "Non-commercial use only (Creative Commons BY-NC 4.0), with attribution."
+      },
+      "perf": {
+        "seconds": 20.0,
+        "at": "a 1-minute song",
+        "estimate": true,
+        "source": "vLLM-Omni's YuE2 recipe on an RTX 4090: a 3.6-minute song in 71 s, 11.2 GiB peak; not measured on a Spark (scaled to a minute)"
+      },
+      "defaults": {
+        "seconds": 60,
+        "request": {
+          "extra_params": {
+            "cot": "full"
+          }
+        }
+      },
+      "experimental": true,
+      "tested": false,
+      "notes": [
+        "vLLM-Omni's YuE2 deploy config (yue2.yaml, passed as the recipe does) reserves 70% of the GPU for its stage — on the Spark's unified memory most of the box — so it runs instead of the chat model.",
+        "The lyrics go in with [Verse] / [Chorus] tags; the whole song arrives at the end. A song shorter than 10 seconds is cut off, so the Swapper always asks for at least 250 frames.",
+        "Downloads m-a-p/YuE2-3B at 8f24312f (7.3 GB) and its VAE, m-a-p/YuE2-Vae at 152733a1 (0.5 GB)."
+      ],
+      "repo": "https://huggingface.co/m-a-p/YuE2-3B",
+      "image": "vllm/vllm-omni:v0.34.0",
+      "docker_run": [
+        "--gpus",
+        "all",
+        "--ipc",
+        "host",
+        "--restart",
+        "no",
+        "-p",
+        "127.0.0.1:{{PORT}}:8000",
+        "-v",
+        "{{HOME}}/.cache/huggingface:/root/.cache/huggingface",
+        "-e",
+        "HF_HUB_OFFLINE=1",
+        "--entrypoint",
+        "bash",
+        "vllm/vllm-omni:v0.34.0",
+        "-c",
+        "exec vllm serve /root/.cache/huggingface/hub/models--m-a-p--YuE2-3B/snapshots/8f24312f187763b9854adeec87e437e2b03bbff1 --omni --trust-remote-code --deploy-config \"$(python3 -c 'import os, vllm_omni; print(os.path.join(os.path.dirname(vllm_omni.__file__), \"deploy\", \"yue2.yaml\"))')\" --host 0.0.0.0 --port 8000 --served-model-name {{SERVED_ID}} --api-key {{API_KEY}}"
+      ],
+      "health": "/health",
+      "install": {
+        "requires": [
+          "docker"
+        ],
+        "size_gb": 23,
+        "time": "15–45 minutes: the vLLM-Omni image (14.5 GB) and 7.8 GB of weights",
+        "steps": [
+          {
+            "do": "docker_pull",
+            "image": "vllm/vllm-omni:v0.34.0"
+          },
+          {
+            "do": "hf_snapshot",
+            "repo": "m-a-p/YuE2-3B",
+            "revision": "8f24312f187763b9854adeec87e437e2b03bbff1"
+          },
+          {
+            "do": "hf_snapshot",
+            "repo": "m-a-p/YuE2-Vae",
+            "revision": "152733a19ad43aa67e367f9b5503ef8075bb5126"
+          }
+        ]
+      }
+    },
+    "stable-audio-open": {
+      "order": 5,
+      "platforms": [
+        "nvidia-gb10"
+      ],
+      "family": "stable-audio",
+      "title": "Stable Audio Open 1.0",
+      "version_label": "1.0",
+      "engine": "vLLM-Omni v0.34.0 · GPU",
+      "tagline": "Stability AI's text-to-audio model: instrumental loops, beats and sound up to 47 seconds. Gated: accept its license on Hugging Face first.",
+      "kind": "docker",
+      "api": "vllm-omni-generate",
+      "tasks": [
+        "text-to-music"
+      ],
+      "served_id": "stable-audio-open",
+      "vocals": false,
+      "max_seconds": 47,
+      "mode": "either",
+      "need_gib": 16,
+      "peak_gib": 10,
+      "start_timeout_s": 1800,
+      "license": {
+        "name": "Stability AI Community License",
+        "url": "https://huggingface.co/stabilityai/stable-audio-open-1.0",
+        "commercial": true,
+        "gated": true,
+        "ack": true,
+        "notice": "Gated: accept the license on its Hugging Face page, with the account whose token is on the Settings tab. Free for research, non-commercial use and businesses under $1M of yearly revenue; above that it needs a Stability AI enterprise license."
+      },
+      "perf": {},
+      "defaults": {
+        "seconds": 30,
+        "num_inference_steps": 100,
+        "guidance_scale": 7.0
+      },
+      "experimental": true,
+      "tested": false,
+      "notes": [
+        "vLLM-Omni's /v1/audio/generate with StableAudioPipeline, listed for NVIDIA in its v0.34.0 support table; instrumental and sound only (no lyrics), 47 seconds at most.",
+        "The weights are gated: accept the license on the model's Hugging Face page with the account whose token is on the Settings tab, then install. Downloads stabilityai/stable-audio-open-1.0 at f21265c1 (15.7 GB)."
+      ],
+      "repo": "https://huggingface.co/stabilityai/stable-audio-open-1.0",
+      "image": "vllm/vllm-omni:v0.34.0",
+      "docker_run": [
+        "--gpus",
+        "all",
+        "--ipc",
+        "host",
+        "--restart",
+        "no",
+        "-p",
+        "127.0.0.1:{{PORT}}:8000",
+        "-v",
+        "{{HOME}}/.cache/huggingface:/root/.cache/huggingface",
+        "-e",
+        "HF_HUB_OFFLINE=1",
+        "vllm/vllm-omni:v0.34.0",
+        "vllm",
+        "serve",
+        "/root/.cache/huggingface/hub/models--stabilityai--stable-audio-open-1.0/snapshots/f21265c1e2710b3bd2386596943f0007f55f802e",
+        "--omni",
+        "--trust-remote-code",
+        "--enforce-eager",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8000",
+        "--served-model-name",
+        "{{SERVED_ID}}",
+        "--api-key",
+        "{{API_KEY}}"
+      ],
+      "health": "/health",
+      "install": {
+        "requires": [
+          "docker"
+        ],
+        "size_gb": 31,
+        "time": "15–45 minutes: the vLLM-Omni image (14.5 GB) and 15.7 GB of weights",
+        "steps": [
+          {
+            "do": "docker_pull",
+            "image": "vllm/vllm-omni:v0.34.0"
+          },
+          {
+            "do": "hf_snapshot",
+            "repo": "stabilityai/stable-audio-open-1.0",
+            "revision": "f21265c1e2710b3bd2386596943f0007f55f802e"
+          }
+        ]
+      }
+    },
+    "stable-audio-3": {
+      "order": 6,
+      "platforms": [
+        "nvidia-gb10"
+      ],
+      "family": "stable-audio",
+      "title": "Stable Audio 3 medium",
+      "version_label": "3 medium",
+      "engine": "vLLM-Omni v0.34.0 · GPU",
+      "tagline": "Stability AI's newest text-to-audio model: instrumental music and sound up to 6 minutes 20 seconds, 44.1 kHz stereo, in seconds. Gated: accept its license on Hugging Face first.",
+      "kind": "docker",
+      "api": "vllm-omni-generate",
+      "tasks": [
+        "text-to-music"
+      ],
+      "served_id": "stable-audio-3",
+      "vocals": false,
+      "max_seconds": 380,
+      "mode": "either",
+      "need_gib": 14,
+      "peak_gib": 8,
+      "start_timeout_s": 1800,
+      "license": {
+        "name": "Stability AI Community License (+ Gemma terms for its text encoder)",
+        "url": "https://huggingface.co/stabilityai/stable-audio-3-medium",
+        "commercial": true,
+        "gated": true,
+        "ack": true,
+        "notice": "Gated: accept the license on its Hugging Face page, with the account whose token is on the Settings tab. Free for research, non-commercial use and businesses under $1M of yearly revenue; its T5Gemma text encoder is under Google's Gemma terms."
+      },
+      "perf": {
+        "seconds": 4.2,
+        "at": "60 s of audio · 100 steps",
+        "estimate": true,
+        "source": "vLLM-Omni's recipe on an RTX 4090 (100 steps, guidance 7): 30 s in 2.51 s, 60 s in 4.17 s, 120 s in 7.90 s, ~5.7 GB peak; not measured on a Spark"
+      },
+      "defaults": {
+        "seconds": 60,
+        "num_inference_steps": 100,
+        "guidance_scale": 7.0
+      },
+      "experimental": true,
+      "tested": false,
+      "notes": [
+        "vLLM-Omni v0.34.0 serves Stable Audio 3 only from a prepared folder (serving the Hub id was fixed after that release): at start the container links the downloaded snapshot into one with the model_index.json and transformer/config.json stub its recipe writes, then serves it with --model-class-name StableAudio3Pipeline.",
+        "Instrumental and sound only, up to 380 s. Stability's own repository warns of a static-glitch output with some flash-attention builds: if the first clips sound like noise, that's why.",
+        "Downloads stabilityai/stable-audio-3-medium at d4d35793 (10.4 GB, its T5Gemma text encoder included)."
+      ],
+      "repo": "https://huggingface.co/stabilityai/stable-audio-3-medium",
+      "image": "vllm/vllm-omni:v0.34.0",
+      "docker_run": [
+        "--gpus",
+        "all",
+        "--ipc",
+        "host",
+        "--restart",
+        "no",
+        "-p",
+        "127.0.0.1:{{PORT}}:8000",
+        "-v",
+        "{{HOME}}/.cache/huggingface:/root/.cache/huggingface:ro",
+        "-e",
+        "HF_HUB_OFFLINE=1",
+        "--entrypoint",
+        "bash",
+        "vllm/vllm-omni:v0.34.0",
+        "-c",
+        "set -e\nS=/root/.cache/huggingface/hub/models--stabilityai--stable-audio-3-medium/snapshots/d4d3579395a8ac0df4ab13b5b1d7138ce7290f81\nM=/tmp/stable-audio-3-medium; mkdir -p \"$M/transformer\"\nln -sfn \"$S/model_config.json\" \"$M/\"; ln -sfn \"$S/model.safetensors\" \"$M/\"; ln -sfn \"$S/t5gemma-b-b-ul2\" \"$M/t5gemma-b-b-ul2\"\nprintf '{\\n  \"_class_name\": \"StableAudio3Pipeline\"\\n}' > \"$M/model_index.json\"; printf '{}' > \"$M/transformer/config.json\"\nexec vllm serve \"$M\" --omni --model-class-name StableAudio3Pipeline --trust-remote-code --enforce-eager --host 0.0.0.0 --port 8000 --served-model-name {{SERVED_ID}} --api-key {{API_KEY}}\n"
+      ],
+      "health": "/health",
+      "install": {
+        "requires": [
+          "docker"
+        ],
+        "size_gb": 26,
+        "time": "15–45 minutes: the vLLM-Omni image (14.5 GB) and 10.4 GB of weights",
+        "steps": [
+          {
+            "do": "docker_pull",
+            "image": "vllm/vllm-omni:v0.34.0"
+          },
+          {
+            "do": "hf_snapshot",
+            "repo": "stabilityai/stable-audio-3-medium",
+            "revision": "d4d3579395a8ac0df4ab13b5b1d7138ce7290f81"
+          }
+        ]
+      }
+    }
+  },
+
+  "threed": {
+    "_comment": "3D models the Swapper runs as their own server on 127.0.0.1:8896, one at a time (the 3D tab; DGX Spark only). Sandflow's Dust models run on vLLM (the vLLM-Omni v0.34.0 image, plain `vllm serve`) and write a Sand3D program; \"executor\" is the image the Swapper runs each program in to export the GLB (built from builds.dust-exec: x86-64, under QEMU, as bpy has no Linux Arm build). --gpu-memory-utilization keeps vLLM to its share of the Spark's unified memory. need_gib, peak_gib and mode are as in \"images\".",
+    "dust-9b": {
+      "order": 1,
+      "platforms": [
+        "nvidia-gb10"
+      ],
+      "family": "dust",
+      "title": "Dust 9B",
+      "version_label": "research v1 · 9B",
+      "engine": "vLLM (vLLM-Omni v0.34.0 image) · BF16 · Sand3D executor (Blender, x86-64)",
+      "tagline": "Sandflow's largest Dust: a 3D asset from a description or up to four pictures, as a Sand3D program built into a GLB. Non-commercial.",
+      "kind": "docker",
+      "tasks": [
+        "text-to-3d",
+        "image-to-3d"
+      ],
+      "served_id": "dust-9b",
+      "max_images": 4,
+      "mode": "either",
+      "need_gib": 36,
+      "peak_gib": 32,
+      "start_timeout_s": 1800,
+      "license": {
+        "name": "CC BY-NC 4.0",
+        "url": "https://huggingface.co/Sandflow/dust-research-v1-9b",
+        "commercial": false,
+        "gated": false,
+        "ack": true,
+        "notice": "Non-commercial use only (Creative Commons BY-NC 4.0), with attribution to Sandflow."
+      },
+      "perf": {
+        "source": "not published for a Spark; Sandflow says the 9B writes an asset in a few minutes on a data-centre GPU, and the Blender step runs here under x86-64 emulation",
+        "estimate": true
+      },
+      "defaults": {
+        "form": "parts",
+        "max_tokens": 15000
+      },
+      "experimental": true,
+      "tested": false,
+      "notes": [
+        "Dust is a vision-language model (a Qwen 3.5 fine-tune) that writes a Sand3D program — Python that builds the object part by part — and the Swapper runs it in a sealed executor container (no network, no capabilities, an 8 GB cap) to export a GLB: hard-surface objects, organic assets such as plants and rocks, CAD parts; per-part colours and materials, no image textures. It does creatures and people poorly, its card says.",
+        "Words or one to four pictures (views of the same object), not both. A program that fails to run is retried at a warmer temperature (0.2, then 0.6), as the card advises.",
+        "The executor needs Blender's bpy, which has no Linux Arm build: it is an x86-64 image run through QEMU (Provisioning ▸ x86-64 emulation, installed with it), a few times slower than native.",
+        "Downloads Sandflow/dust-research-v1-9b at a27c8b91 (18.8 GB) into the Hugging Face cache, the vllm/vllm-omni:v0.34.0 image the other Spark media cards share, and builds the executor (~1.5 GB)."
+      ],
+      "repo": "https://huggingface.co/Sandflow/dust-research-v1-9b",
+      "image": "vllm/vllm-omni:v0.34.0",
+      "executor": "swapper/dust-exec:7f1299c",
+      "docker_run": [
+        "--gpus",
+        "all",
+        "--ipc",
+        "host",
+        "--restart",
+        "no",
+        "-p",
+        "127.0.0.1:{{PORT}}:8000",
+        "-v",
+        "{{HOME}}/.cache/huggingface:/root/.cache/huggingface",
+        "-e",
+        "HF_HUB_OFFLINE=1",
+        "vllm/vllm-omni:v0.34.0",
+        "vllm",
+        "serve",
+        "/root/.cache/huggingface/hub/models--Sandflow--dust-research-v1-9b/snapshots/a27c8b9172695616e3bfe398a56b00e039ae946d",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8000",
+        "--dtype",
+        "bfloat16",
+        "--max-model-len",
+        "16384",
+        "--max-num-seqs",
+        "2",
+        "--gpu-memory-utilization",
+        "0.26",
+        "--limit-mm-per-prompt",
+        "{\"image\":4}",
+        "--served-model-name",
+        "{{SERVED_ID}}",
+        "--api-key",
+        "{{API_KEY}}"
+      ],
+      "health": "/health",
+      "install": {
+        "requires": [
+          "docker",
+          "amd64"
+        ],
+        "size_gb": 35,
+        "time": "20–60 minutes: the vLLM-Omni image (14.5 GB), the weights and the executor build (x86-64, emulated)",
+        "steps": [
+          {
+            "do": "docker_pull",
+            "image": "vllm/vllm-omni:v0.34.0"
+          },
+          {
+            "do": "docker_build",
+            "build": "dust-exec"
+          },
+          {
+            "do": "hf_snapshot",
+            "repo": "Sandflow/dust-research-v1-9b",
+            "revision": "a27c8b9172695616e3bfe398a56b00e039ae946d"
+          }
+        ]
+      }
+    },
+    "dust-4b": {
+      "order": 2,
+      "platforms": [
+        "nvidia-gb10"
+      ],
+      "family": "dust",
+      "title": "Dust 4B",
+      "version_label": "research v1 · 4B",
+      "engine": "vLLM (vLLM-Omni v0.34.0 image) · BF16 · Sand3D executor (Blender, x86-64)",
+      "tagline": "The middle Dust: the same 3D assets from words or pictures, lighter. Non-commercial.",
+      "kind": "docker",
+      "tasks": [
+        "text-to-3d",
+        "image-to-3d"
+      ],
+      "served_id": "dust-4b",
+      "max_images": 4,
+      "mode": "either",
+      "need_gib": 26,
+      "peak_gib": 22,
+      "start_timeout_s": 1800,
+      "license": {
+        "name": "CC BY-NC 4.0",
+        "url": "https://huggingface.co/Sandflow/dust-research-v1-4b",
+        "commercial": false,
+        "gated": false,
+        "ack": true,
+        "notice": "Non-commercial use only (Creative Commons BY-NC 4.0), with attribution to Sandflow."
+      },
+      "perf": {
+        "source": "not published for a Spark; Sandflow says the 9B writes an asset in a few minutes on a data-centre GPU, and the Blender step runs here under x86-64 emulation",
+        "estimate": true
+      },
+      "defaults": {
+        "form": "parts",
+        "max_tokens": 15000
+      },
+      "experimental": true,
+      "tested": false,
+      "notes": [
+        "Dust is a vision-language model (a Qwen 3.5 fine-tune) that writes a Sand3D program — Python that builds the object part by part — and the Swapper runs it in a sealed executor container (no network, no capabilities, an 8 GB cap) to export a GLB: hard-surface objects, organic assets such as plants and rocks, CAD parts; per-part colours and materials, no image textures. It does creatures and people poorly, its card says.",
+        "Words or one to four pictures (views of the same object), not both. A program that fails to run is retried at a warmer temperature (0.2, then 0.6), as the card advises.",
+        "The executor needs Blender's bpy, which has no Linux Arm build: it is an x86-64 image run through QEMU (Provisioning ▸ x86-64 emulation, installed with it), a few times slower than native.",
+        "Downloads Sandflow/dust-research-v1-4b at 541abe62 (10.4 GB) into the Hugging Face cache, the vllm/vllm-omni:v0.34.0 image the other Spark media cards share, and builds the executor (~1.5 GB)."
+      ],
+      "repo": "https://huggingface.co/Sandflow/dust-research-v1-4b",
+      "image": "vllm/vllm-omni:v0.34.0",
+      "executor": "swapper/dust-exec:7f1299c",
+      "docker_run": [
+        "--gpus",
+        "all",
+        "--ipc",
+        "host",
+        "--restart",
+        "no",
+        "-p",
+        "127.0.0.1:{{PORT}}:8000",
+        "-v",
+        "{{HOME}}/.cache/huggingface:/root/.cache/huggingface",
+        "-e",
+        "HF_HUB_OFFLINE=1",
+        "vllm/vllm-omni:v0.34.0",
+        "vllm",
+        "serve",
+        "/root/.cache/huggingface/hub/models--Sandflow--dust-research-v1-4b/snapshots/541abe62bf08d967b433f651cdfa80d581245bdf",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8000",
+        "--dtype",
+        "bfloat16",
+        "--max-model-len",
+        "16384",
+        "--max-num-seqs",
+        "2",
+        "--gpu-memory-utilization",
+        "0.18",
+        "--limit-mm-per-prompt",
+        "{\"image\":4}",
+        "--served-model-name",
+        "{{SERVED_ID}}",
+        "--api-key",
+        "{{API_KEY}}"
+      ],
+      "health": "/health",
+      "install": {
+        "requires": [
+          "docker",
+          "amd64"
+        ],
+        "size_gb": 27,
+        "time": "20–60 minutes: the vLLM-Omni image (14.5 GB), the weights and the executor build (x86-64, emulated)",
+        "steps": [
+          {
+            "do": "docker_pull",
+            "image": "vllm/vllm-omni:v0.34.0"
+          },
+          {
+            "do": "docker_build",
+            "build": "dust-exec"
+          },
+          {
+            "do": "hf_snapshot",
+            "repo": "Sandflow/dust-research-v1-4b",
+            "revision": "541abe62bf08d967b433f651cdfa80d581245bdf"
+          }
+        ]
+      }
+    },
+    "dust-2b": {
+      "order": 3,
+      "platforms": [
+        "nvidia-gb10"
+      ],
+      "family": "dust",
+      "title": "Dust 2B",
+      "version_label": "research v1 · 2B",
+      "engine": "vLLM (vLLM-Omni v0.34.0 image) · BF16 · Sand3D executor (Blender, x86-64)",
+      "tagline": "The smallest Dust: quick 3D assets beside almost any chat model. Non-commercial.",
+      "kind": "docker",
+      "tasks": [
+        "text-to-3d",
+        "image-to-3d"
+      ],
+      "served_id": "dust-2b",
+      "max_images": 4,
+      "mode": "either",
+      "need_gib": 18,
+      "peak_gib": 15,
+      "start_timeout_s": 1800,
+      "license": {
+        "name": "CC BY-NC 4.0",
+        "url": "https://huggingface.co/Sandflow/dust-research-v1-2b",
+        "commercial": false,
+        "gated": false,
+        "ack": true,
+        "notice": "Non-commercial use only (Creative Commons BY-NC 4.0), with attribution to Sandflow."
+      },
+      "perf": {
+        "source": "not published for a Spark; Sandflow says the 9B writes an asset in a few minutes on a data-centre GPU, and the Blender step runs here under x86-64 emulation",
+        "estimate": true
+      },
+      "defaults": {
+        "form": "parts",
+        "max_tokens": 15000
+      },
+      "experimental": true,
+      "tested": false,
+      "notes": [
+        "Dust is a vision-language model (a Qwen 3.5 fine-tune) that writes a Sand3D program — Python that builds the object part by part — and the Swapper runs it in a sealed executor container (no network, no capabilities, an 8 GB cap) to export a GLB: hard-surface objects, organic assets such as plants and rocks, CAD parts; per-part colours and materials, no image textures. It does creatures and people poorly, its card says.",
+        "Words or one to four pictures (views of the same object), not both. A program that fails to run is retried at a warmer temperature (0.2, then 0.6), as the card advises.",
+        "The executor needs Blender's bpy, which has no Linux Arm build: it is an x86-64 image run through QEMU (Provisioning ▸ x86-64 emulation, installed with it), a few times slower than native.",
+        "Downloads Sandflow/dust-research-v1-2b at d5047525 (5.5 GB) into the Hugging Face cache, the vllm/vllm-omni:v0.34.0 image the other Spark media cards share, and builds the executor (~1.5 GB)."
+      ],
+      "repo": "https://huggingface.co/Sandflow/dust-research-v1-2b",
+      "image": "vllm/vllm-omni:v0.34.0",
+      "executor": "swapper/dust-exec:7f1299c",
+      "docker_run": [
+        "--gpus",
+        "all",
+        "--ipc",
+        "host",
+        "--restart",
+        "no",
+        "-p",
+        "127.0.0.1:{{PORT}}:8000",
+        "-v",
+        "{{HOME}}/.cache/huggingface:/root/.cache/huggingface",
+        "-e",
+        "HF_HUB_OFFLINE=1",
+        "vllm/vllm-omni:v0.34.0",
+        "vllm",
+        "serve",
+        "/root/.cache/huggingface/hub/models--Sandflow--dust-research-v1-2b/snapshots/d5047525138039c800368888d3bb7713b209b3f0",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8000",
+        "--dtype",
+        "bfloat16",
+        "--max-model-len",
+        "16384",
+        "--max-num-seqs",
+        "2",
+        "--gpu-memory-utilization",
+        "0.12",
+        "--limit-mm-per-prompt",
+        "{\"image\":4}",
+        "--served-model-name",
+        "{{SERVED_ID}}",
+        "--api-key",
+        "{{API_KEY}}"
+      ],
+      "health": "/health",
+      "install": {
+        "requires": [
+          "docker",
+          "amd64"
+        ],
+        "size_gb": 22,
+        "time": "20–60 minutes: the vLLM-Omni image (14.5 GB), the weights and the executor build (x86-64, emulated)",
+        "steps": [
+          {
+            "do": "docker_pull",
+            "image": "vllm/vllm-omni:v0.34.0"
+          },
+          {
+            "do": "docker_build",
+            "build": "dust-exec"
+          },
+          {
+            "do": "hf_snapshot",
+            "repo": "Sandflow/dust-research-v1-2b",
+            "revision": "d5047525138039c800368888d3bb7713b209b3f0"
+          }
+        ]
       }
     }
   }

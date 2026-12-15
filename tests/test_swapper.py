@@ -2586,7 +2586,7 @@ class MemoryHeldTests(LinuxEdition):
     pool for many chats, says so in its memory strip. The demo's memory is what its tenants leave of its box, so its
     bar adds up the same way, and its room checks see what runs."""
 
-    ONE_CHAT = {"tf27b", "tfflash", "bolt", "nemotron", "laguna", "flash", "deepseek", "glm53"}
+    ONE_CHAT = {"tf27b", "tfflash", "bolt", "nemotron", "laguna", "flash", "deepseek", "glm53", "youngai"}
     HELD = ("weights", "kv", "state", "mmproj", "draft")
 
     def status_serving(self, platform: str, key: str, total: float, available: float) -> dict:
@@ -2850,8 +2850,8 @@ class MemoryHeldTests(LinuxEdition):
     def test_which_cards_llama_cpp_serves(self):
         models = CATALOG["models"]
         llama = {k for k, m in models.items() if memplan.llama_cpp(m)}
-        self.assertEqual(llama, {k for k, m in models.items() if m["kind"] == "llamacpp"} | {"qwen4", "ripple"},
-                         "the Spark's Qwen4 and Ripple run llama.cpp's server image")
+        self.assertEqual(llama, {k for k, m in models.items() if m["kind"] == "llamacpp"} | {"qwen4", "ripple", "deepseek1214", "medgemma2"},
+                         "the Spark's Qwen4, Ripple and DeepSeek V4.1 Flash 1214 run llama.cpp's server image")
         self.assertTrue(llama.isdisjoint(self.ONE_CHAT | {"qwen4vllm", "qwen4nvfp4", "ornith", "standard"}))
         # a llama.cpp cache mounted into another engine's container isn't llama.cpp
         self.assertFalse(memplan.llama_cpp({"kind": "docker", "docker_run": [
