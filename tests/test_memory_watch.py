@@ -248,6 +248,32 @@ class EngineHardeningTests(WatchBase):
             self.assertEqual(self.eng.served()["context"], 4096, "max_model_len wins")
 
 
+class RobustnessTests(WatchBase):
+    def test_a_process_name_that_isnt_utf8_doesnt_stop_the_sample(self):
+        procs = Path(self.tmp / "proc")
+        (procs / "42").mkdir(parents=True)
+        (procs / "42" / "status").write_bytes(b"Name:\tbad\xff\xfename\nVmRSS:\t2048 kB\nRssAnon:\t1024 kB\n")
+        (procs / "43").mkdir()
+        (procs / "43" / "status").write_bytes(b"Name:\tok\nVmRSS:\t4096 kB\n")
+        real = memwatch.Path
+
+        def fake(p, *a):
+            return procs if str(p) == "/proc" else real(p, *a)
+        with mock.patch.object(memwatch, "Path", side_effect=fake), \
+                mock.patch.object(memwatch, "_pid_container", return_value=None):
+            got = memwatch.top_processes()
+        self.assertEqual([p["pid"] for p in got], [43, 42])
+
+    def test_the_demo_provisioning_report_lists_x86_64_emulation(self):
+        import installer as installer_mod
+        ins = installer_mod.Installer.__new__(installer_mod.Installer)
+        ins.engine = types.SimpleNamespace(platform="nvidia-gb10", cfg={})
+        with mock.patch.object(installer_mod, "DEMO", True), mock.patch.object(installer_mod.winplat, "IS_WINDOWS", False):
+            self.assertIn("amd64", ins.infra_actions)
+            rep = ins.report()          # raised KeyError before the demo listed it
+        self.assertIn("amd64", str(rep))
+
+
 class ApiTests(unittest.TestCase):
     def test_the_route_is_wired(self):
         src = (ROOT / "swapper" / "app.py").read_text(encoding="utf-8")

@@ -143,11 +143,11 @@ def top_processes(limit: int = TOP_PROCESSES) -> list[dict]:
             continue
         try:
             fields = {}
-            for line in (d / "status").read_text().splitlines():
+            for line in (d / "status").read_text(errors="replace").splitlines():
                 k, _, v = line.partition(":")
                 if k in ("Name", "VmRSS", "RssAnon", "RssFile", "RssShmem"):
                     fields[k] = v.strip()
-        except OSError:
+        except (OSError, ValueError):
             continue
         rss = _kib(fields.get("VmRSS"))
         if not rss:
@@ -193,6 +193,7 @@ class MemWatch:
         self.points: deque = deque(maxlen=keep)
         self.events: deque = deque(maxlen=MAX_EVENTS)
         self._lock = threading.Lock()
+        self._sample_lock = threading.Lock()         # one sample at a time: the thread's, or a first read's
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
         self._tick = 0
@@ -230,6 +231,17 @@ class MemWatch:
 
     # ── one sample ──
     def sample(self, now: float | None = None) -> dict:
+        with self._sample_lock:
+            return self._sample(now)
+
+    def _first(self):
+        """The first point, for a read that comes before the thread took one (or while it takes it)."""
+        if not self.points:
+            with self._sample_lock:
+                if not self.points:
+                    self._sample()
+
+    def _sample(self, now: float | None = None) -> dict:
         now = time.time() if now is None else now
         slow = self._tick % SLOW_EVERY == 0
         self._tick += 1
@@ -357,8 +369,7 @@ class MemWatch:
     # ── what the page reads ──
     def snapshot(self) -> dict:
         """Now, in detail: the latest point's map and containers, the processes and GPU processes, and the tenants."""
-        if not self.points:
-            self.sample()
+        self._first()
         with self._lock:
             last = dict(self.points[-1])
         names = {cid: n for cid, n in self._names.items()}
@@ -405,8 +416,7 @@ class MemWatch:
 
     def holders(self, limit: int = 6) -> list[dict]:
         """What holds the most memory now, containers then processes not in a container: [{"name", "gib"}]."""
-        if not self.points:
-            self.sample()
+        self._first()
         out = [{"name": c, "gib": v.get("gib") or 0} for c, v in self._containers.items()]
         out += [{"name": f"{p['name']} (pid {p['pid']})", "gib": p["gib"]} for p in self._procs
                 if not p.get("container_id")]

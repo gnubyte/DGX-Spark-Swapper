@@ -238,6 +238,7 @@ class Installer:
             demo = {
                 "git": {"present": True, "detail": "git version 2.43.0"},
                 "docker": {"present": True, "detail": "26.1.0"},
+                "amd64": {"present": True, "detail": "qemu-x86_64 registered"},
                 "sglang_recipe": {"present": True, "dir": "/home/demo/Qwen3.8-27B-SGLang-DGX-Spark",
                                   "rev": "a1b2c3d", "git": True, "env": True,
                                   "detail": "cloned at /home/demo/Qwen3.8-27B-SGLang-DGX-Spark (rev a1b2c3d)"},
@@ -251,7 +252,7 @@ class Installer:
                 "ssl": {"present": True, "swapper_cert": True, "nginx_up": True, "nginx_configured": True,
                         "ours": True, "port": 11443, "detail": "nginx on :11443, API key required"},
             }
-            out = {a: demo[a] for a in self.infra_actions}
+            out = {a: demo.get(a, {"present": True, "detail": "demo"}) for a in self.infra_actions}
         else:
             out = {}
             for a in self.infra_actions:
@@ -1093,6 +1094,13 @@ class Installer:
                                                               branch or ref])
                 if self._stream(job, argv, env=env, timeout=600) != 0:
                     job.say("(couldn't fetch; checking out the pinned commit from what is here)")
+            # the pin may be older than the 50 newest commits a shallow clone or fetch brings: fetch it by name then
+            # (GitHub serves a full commit SHA), so a first install still works once the recipe has moved on
+            argv, env = self.engine.run_cmd({"as": who}, ["git", "-C", str(d), "cat-file", "-e", f"{ref}^{{commit}}"])
+            if sh(argv, timeout=30, env=env)[0] != 0:
+                argv, env = self.engine.run_cmd({"as": who}, ["git", "-C", str(d), "fetch", "--depth", "1", "origin", ref])
+                if self._stream(job, argv, env=env, timeout=600) != 0:
+                    job.say(f"(couldn't fetch {ref[:12]} by name)")
             argv, env = self.engine.run_cmd({"as": who}, ["git", "-C", str(d), "checkout", "--detach", ref])
             if self._stream(job, argv, env=env, timeout=120) != 0:
                 raise InstallFailed(f"Couldn't check out {ref[:12]} in {d}.")

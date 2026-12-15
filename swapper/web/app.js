@@ -3745,6 +3745,11 @@ async function glbView(canvas, src) {
   const light = [0.4, 0.7, 0.6];
   function frame(now) {
     if (!canvas.isConnected) return;
+    if (!canvas.offsetParent || document.hidden) {   // its tab isn't shown: look again in a while, draw nothing
+      last = now;
+      setTimeout(() => requestAnimationFrame(frame), 500);
+      return;
+    }
     if (!drag) yaw += (now - last) / 4000;
     last = now;
     const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
@@ -3907,7 +3912,9 @@ async function loadMemory() {
   $("mm-note").hidden = true;
   const last = mm.points.length ? mm.points[mm.points.length - 1].t : 0;
   for (const p of r.history || []) if (p.t > last) mm.points.push(p);
-  for (const e of r.events || []) if (!mm.events.length || e.t > mm.events[mm.events.length - 1].t) mm.events.push(e);
+  // events from one sample share a time: compare with what was held before this answer, not with each one pushed
+  const lastEv = mm.events.length ? mm.events[mm.events.length - 1].t : -Infinity;
+  for (const e of r.events || []) if (e.t > lastEv) mm.events.push(e);
   const cut = (mm.points.length ? mm.points[mm.points.length - 1].t : 0) - MM_KEEP_S;
   mm.points = mm.points.filter((p) => p.t >= cut);
   mm.events = mm.events.filter((e) => e.t >= cut).slice(-200);

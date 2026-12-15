@@ -259,6 +259,30 @@ class FetchTests(unittest.TestCase):
         self.assertFalse((d / name).exists())
         self.assertEqual((d / ".merge-progress").read_text().strip(), "1", "part 1 stays appended for the next run")
 
+    def test_a_join_that_lost_its_last_parts_goes_on_from_what_is_there(self):
+        # a crash after recording progress but before the data reached the disk: progress says 3, the file holds 1
+        d = self.tmp / "dl" / "model"
+        d.mkdir(parents=True)
+        (d / (self.mod.GGUF + ".merging")).write_bytes(self.base[:self.mod.parts_len(1) + 40])
+        (d / ".merge-progress").write_text("3\n")
+        log = self.run_fetch()
+        self.assertEqual((d / self.mod.GGUF).read_bytes(), self.base)
+        self.assertIn("holds 1 whole parts", log)
+
+    def test_the_disk_check_counts_shards_linked_from_the_cache_as_there(self):
+        snap = self.hub / "models--deepseek-ai--DeepSeek-V4.1-Flash/snapshots/abc"
+        snap.mkdir(parents=True)
+        for name, size, _ in self.mod.SHARDS:
+            key = next(k for k in FakeHub.files if k.endswith(name))
+            (snap / name).write_bytes(FakeHub.files[key])
+        need = []
+        real = self.mod.disk_check
+        self.mod.disk_check = lambda dest: (need.append(sum(
+            os.path.getsize(os.path.join(dest, "deepseek-engram", n)) for n, _, _ in self.mod.SHARDS
+            if os.path.exists(os.path.join(dest, "deepseek-engram", n)))), real(dest))
+        self.run_fetch()
+        self.assertEqual(need, [700 + 900], "the shards were linked before the disk was checked")
+
     def test_an_interrupted_download_resumes(self):
         d = self.tmp / "dl" / "model" / "bin"
         d.mkdir(parents=True)

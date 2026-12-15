@@ -187,6 +187,7 @@ class MusicJobTests(MediaBase):
         FakeAudio.served = self.mus.served_id(self.mus.entry(key))
         # a card that runs instead of the chat model is started by an engine job; here only its API is under test
         self.mus.entry(key)["mode"] = "either"
+        self.mem["available"] = 121.0
         self.mark(self.mus, key)
         self.mus.start(key)
         for _ in range(200):
@@ -299,6 +300,35 @@ class MakeRoomTests(MediaBase):
         self.assertIsNone(self.img.loaded(), "the picture model was unloaded")
         self.assertEqual(mus.loaded()["key"], "acestep15")
         self.assertIn("unloaded", " ".join(eng.activity_tail(20)).lower())
+
+    def test_the_other_tab_is_unloaded_with_this_tabs_lock_released(self):
+        eng = self.make(available=60.0)
+        self.mark(self.img, "zimage")
+        self.img.start("zimage")
+        self.img.ready = lambda fresh=False: True
+        self.mem["available"] = 10.0
+        self.fresh()
+        mus = eng.music
+        self.mark(mus, "acestep15")
+        held = []
+        real_stop = self.img.stop
+
+        def stop(by="the page"):
+            # another thread must be able to take the music tab's lock while the picture tab stops
+            got = []
+
+            def probe():
+                ok = mus._lock.acquire(timeout=1)
+                got.append(ok)
+                if ok:
+                    mus._lock.release()
+            t = threading.Thread(target=probe)
+            t.start(); t.join()
+            held.append(not (got and got[0]))
+            return real_stop(by=by)
+        self.img.stop = stop
+        mus.start("acestep15", make_room=True)
+        self.assertEqual(held, [False], "no lock held across the other tab's stop: no deadlock")
 
     def test_nothing_to_unload_says_so_plainly(self):
         eng = self.make(available=10.0)

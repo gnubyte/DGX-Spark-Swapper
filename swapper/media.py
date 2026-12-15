@@ -778,7 +778,23 @@ class Media:
     def start(self, key: str, by: str = "the page", make_room: bool = False) -> dict:
         """Run `key` beside the chat model (the one running here is stopped first). Returns at once: it's ready once
         it answers, which takes a minute or more. Without room, the refusal names the other tabs' servers whose
-        unloading would make it; with `make_room` those are stopped first and this one starts."""
+        unloading would make it; with `make_room` those are stopped first and this one starts.
+
+        The other tabs' servers are stopped with this tab's lock released (each stop takes its own tab's lock: holding
+        ours meanwhile would deadlock against a make-room start on that tab), and the start then trusts the plan's
+        arithmetic rather than a memory reading that still lags behind the stop."""
+        plan = self._start(key, by, make_room, planned=False)
+        if isinstance(plan, list):
+            title = self.entry(key).get("title", key)
+            for c in plan:
+                c["media"].stop(by=f"{by}, to make room for {title}")
+                self.engine.activity(f"{self.tab}: unloaded {c['title']} ({c['tab']} tab) to make room for {title}")
+            self._start(key, by, False, planned=True)
+        return self.status()
+
+    def _start(self, key: str, by: str, make_room: bool, planned: bool):
+        """start()'s work under this tab's lock: None once started (or already running), or the plan — the other
+        tabs' servers to unload — when `make_room` asks for one and it would make room."""
         e = self.entry(key)
         title = e.get("title", key)
         with self._lock:
@@ -801,20 +817,18 @@ class Media:
             srv = self.server(fresh=True)
             if srv and srv["alive"] and srv["key"] == key:
                 self._update(on=key, paused=False)
-                return self.status()
+                return None
             if e.get("kind") == "sdcpp" and not self.sd_server():
                 raise MediaError("stable-diffusion.cpp isn't installed. Install it on the Provisioning tab, then "
                                  "start this again.", reason="not_installed")
             budget = self.budget()
             here = srv if srv and srv["alive"] else None
-            ok, why = self.room(e, budget, here)
+            ok, why = (True, "") if planned else self.room(e, budget, here)
             if not ok:
                 plan = self._make_room_plan(e, budget, here)
                 if plan and make_room:
-                    for c in plan:
-                        c["media"].stop(by=f"{by}, to make room for {title}")
-                        self.engine.activity(f"{self.tab}: unloaded {c['title']} ({c['tab']} tab) to make room for {title}")
-                elif plan:
+                    return plan                   # unloaded by start(), with this tab's lock released
+                if plan:
                     names = " and ".join(f"{c['title']} ({c['tab']} tab)" for c in plan)
                     raise MediaError(f"{why} Unloading {names} would make room.", reason="no_room",
                                      instead=mode == "either",
@@ -828,7 +842,7 @@ class Media:
             self._launch(e)
             self._update(on=key, paused=False, history=self._history("start", key, by))
         self.engine.activity(f"{self.tab}: started {title} ({by})")
-        return self.status()
+        return None
 
     def stop(self, by: str = "the page") -> dict:
         """Stop the server here (its memory goes back to the chat model) and keep it off."""

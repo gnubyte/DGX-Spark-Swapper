@@ -199,7 +199,9 @@ def join_base(model: str) -> None:
         except (OSError, ValueError):
             k = 0
         if size_of(out) < parts_len(k):
-            die(f"{out} is shorter than the {k} parts {prog} records; delete both and run again")
+            # a crash between appending a part and recording it: go back to the last part that is wholly there
+            k = max(j for j in range(NPART + 1) if parts_len(j) <= size_of(out))
+            say(f"the joined base holds {k} whole parts; going on from part {k + 1}")
         with open(out, "ab") as fh:
             fh.truncate(parts_len(k))
         for i in range(k + 1, NPART + 1):
@@ -213,8 +215,13 @@ def join_base(model: str) -> None:
             verify(p, part_bytes(i), want, name)
             with open(p, "rb") as src, open(out, "ab") as dst:
                 shutil.copyfileobj(src, dst, CHUNK)
-            with open(prog, "w") as fh:
+                dst.flush()
+                os.fsync(dst.fileno())           # on the disk before the progress says so, and before the part goes
+            with open(prog + ".tmp", "w") as fh:
                 fh.write(f"{i}\n")
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(prog + ".tmp", prog)
             os.remove(p)
             for extra in (p + ".ok",):
                 if os.path.exists(extra):
@@ -286,6 +293,11 @@ def main() -> None:
     os.makedirs(dest, exist_ok=True)
     model, engram = os.path.join(dest, "model"), os.path.join(dest, "deepseek-engram")
     os.makedirs(model, exist_ok=True)
+    # official shards already in the Hugging Face cache are linked first, so the disk check doesn't count them
+    for name, size, sha in SHARDS:
+        dest_shard = os.path.join(engram, name)
+        if size_of(dest_shard) != size:
+            link_cached_shard(name, size, dest_shard)
     disk_check(dest)
     for path, size, sha in FILES:
         get(REPO, REV, path, os.path.join(model, path), size, sha)
@@ -293,10 +305,7 @@ def main() -> None:
     sidecar(model)
     join_base(model)
     for name, size, sha in SHARDS:
-        dest_shard = os.path.join(engram, name)
-        if not stamped(dest_shard, size, sha) and size_of(dest_shard) != size:
-            link_cached_shard(name, size, dest_shard)
-        get(BASE_REPO, BASE_REV, name, dest_shard, size, sha)
+        get(BASE_REPO, BASE_REV, name, os.path.join(engram, name), size, sha)
     with open(os.path.join(dest, ".youngai-complete"), "w") as fh:
         fh.write(f"{REPO}@{REV}\n{BASE_REPO}@{BASE_REV}\n")
     say(f"YoungAi-DeepSeek-V4.1-Flash is downloaded into {dest}")
