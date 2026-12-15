@@ -121,7 +121,7 @@ def merge(site: dict, catalog: dict, platform: str, custom: dict | None = None) 
     out["voices"] = {k: {**v, "key": k} for k, v in voices.items() if platform in (v.get("platforms") or [platform])}
     # The picture and video models (the Images and Video tabs), the same way. {{PORT}}, {{SERVED_ID}} and {{FILE:n}}
     # stay as they are: media.py fills them in when it starts one.
-    for section in ("images", "videos"):
+    for section in ("images", "videos", "music", "threed"):
         entries = render({k: v for k, v in ((catalog or {}).get(section) or {}).items() if isinstance(v, dict)}, values)
         out[section] = {k: {**v, "key": k} for k, v in entries.items()
                         if platform in (v.get("platforms") or [platform])}

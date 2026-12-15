@@ -52,7 +52,10 @@
         <button class="tab" data-tab="models" id="tab-models">Models</button>
         <button class="tab" data-tab="images" id="tab-images">Images</button>
         <button class="tab" data-tab="video" id="tab-video">Video</button>
+        <button class="tab" data-tab="music" id="tab-music">Music</button>
+        <button class="tab" data-tab="threed" id="tab-threed">3D</button>
         <button class="tab" data-tab="voice" id="tab-voice">Voice</button>
+        <button class="tab" data-tab="memory" id="tab-memory">Memory</button>
         <button class="tab" data-tab="storage" id="tab-storage">Storage</button>
         <button class="tab" data-tab="connect" id="tab-connect">Connect</button>
         <button class="tab" data-tab="provision" id="tab-provision">Provisioning</button>
@@ -88,6 +91,7 @@
         </div>
 
         <div class="cards" id="cards"></div>
+        <div id="cards-cat"></div>
 
         <section class="panel" id="progress" hidden>
           <div class="panel-head">
@@ -271,6 +275,145 @@
         </section>
         <section class="panel" id="video-try" hidden></section>
         <div id="video-cards"></div>
+      </div>
+
+      <!-- ── 3D tab: 3D models (media.py, DGX Spark) ── -->
+      <div id="pane-threed" hidden>
+        <section class="panel">
+          <div class="panel-head">
+            <h2>3D models</h2>
+            <span class="muted small" id="threed-mem"></span>
+          </div>
+          <p class="muted small">A 3D model runs as its own server on this box (<span id="threed-where">127.0.0.1:8896</span>): describe an object, or give one to four pictures of it, and it writes a Sand3D program that the box builds into a GLB you can turn around and download. One runs at a time: starting another stops it.</p>
+          <p class="note slim" id="threed-note" hidden></p>
+        </section>
+        <div class="media-banner" id="threed-instead" hidden></div>
+        <section class="panel" id="threed-run" hidden>
+          <div class="panel-head">
+            <h2 id="threed-run-title">Starting</h2>
+            <span class="row">
+              <span class="muted small" id="threed-run-time"></span>
+              <button class="btn ghost small danger" id="threed-run-cancel" type="button" hidden>Cancel</button>
+            </span>
+          </div>
+          <ol class="steps" id="threed-run-steps"></ol>
+          <p class="note" id="threed-run-note" hidden></p>
+          <details id="threed-run-log-wrap">
+            <summary>Details</summary>
+            <pre id="threed-run-log" class="log"></pre>
+          </details>
+        </section>
+        <section class="panel" id="threed-job" hidden>
+          <div class="panel-head">
+            <h2 id="threed-job-title">Installing</h2>
+            <span class="muted small" id="threed-job-time"></span>
+          </div>
+          <ol class="steps" id="threed-job-steps"></ol>
+          <p class="note" id="threed-job-note" hidden></p>
+          <details id="threed-job-log-wrap">
+            <summary>Details</summary>
+            <pre id="threed-job-log" class="log"></pre>
+          </details>
+        </section>
+        <section class="panel" id="threed-try" hidden></section>
+        <div id="threed-cards"></div>
+      </div>
+
+      <!-- ── Music tab: music models (media.py, DGX Spark) ── -->
+      <div id="pane-music" hidden>
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Music models</h2>
+            <span class="muted small" id="music-mem"></span>
+          </div>
+          <p class="muted small">A music model runs as its own server on this box (<span id="music-where">127.0.0.1:8897</span>): give it a style, and lyrics for a song with vocals. ACE-Step and Stable Audio fit beside the chat model; MiniMax Music 3 and YuE2 run instead of it. One runs at a time: starting another stops it.</p>
+          <p class="note slim" id="music-note" hidden></p>
+        </section>
+        <div class="media-banner" id="music-instead" hidden></div>
+        <section class="panel" id="music-run" hidden>
+          <div class="panel-head">
+            <h2 id="music-run-title">Starting</h2>
+            <span class="row">
+              <span class="muted small" id="music-run-time"></span>
+              <button class="btn ghost small danger" id="music-run-cancel" type="button" hidden>Cancel</button>
+            </span>
+          </div>
+          <ol class="steps" id="music-run-steps"></ol>
+          <p class="note" id="music-run-note" hidden></p>
+          <details id="music-run-log-wrap">
+            <summary>Details</summary>
+            <pre id="music-run-log" class="log"></pre>
+          </details>
+        </section>
+        <section class="panel" id="music-job" hidden>
+          <div class="panel-head">
+            <h2 id="music-job-title">Installing</h2>
+            <span class="muted small" id="music-job-time"></span>
+          </div>
+          <ol class="steps" id="music-job-steps"></ol>
+          <p class="note" id="music-job-note" hidden></p>
+          <details id="music-job-log-wrap">
+            <summary>Details</summary>
+            <pre id="music-job-log" class="log"></pre>
+          </details>
+        </section>
+        <section class="panel" id="music-try" hidden></section>
+        <div id="music-cards"></div>
+      </div>
+
+      <!-- ── Memory tab: what holds the memory, over time (memwatch.py) ── -->
+      <div id="pane-memory" hidden>
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Memory</h2>
+            <span class="muted small" id="mm-sub"></span>
+          </div>
+          <p class="muted small">Everything on this box shares one pool of memory: the models, their KV caches, the
+            page cache and every program. The first bar is the whole of it by kind, the second by who holds it.
+            Sampled every 2 seconds; the last hour is kept.</p>
+          <p class="note slim" id="mm-note" hidden></p>
+          <div id="mm-map" class="mm-map"></div>
+          <div id="mm-tenants" class="mm-map"></div>
+          <div id="mm-loaded" class="mm-map"></div>
+        </section>
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Over time</h2>
+            <span class="row">
+              <span class="seg" id="mm-view" role="group" aria-label="What the chart shows">
+                <button class="seg-btn on" type="button" data-view="map" aria-pressed="true">By kind</button>
+                <button class="seg-btn" type="button" data-view="containers" aria-pressed="false">By container</button>
+              </span>
+              <span class="seg" id="mm-range" role="group" aria-label="How far back">
+                <button class="seg-btn" type="button" data-range="300" aria-pressed="false">5 min</button>
+                <button class="seg-btn on" type="button" data-range="900" aria-pressed="true">15 min</button>
+                <button class="seg-btn" type="button" data-range="3600" aria-pressed="false">1 h</button>
+              </span>
+            </span>
+          </div>
+          <div id="mm-chart" class="mm-chart"></div>
+          <div id="mm-legend" class="mm-legend"></div>
+          <p class="muted small" id="mm-hover" aria-live="polite"></p>
+        </section>
+        <section class="panel">
+          <div class="panel-head">
+            <h2>What changed</h2>
+            <span class="muted small" id="mm-since"></span>
+          </div>
+          <div class="mm-cols">
+            <table class="mm-table" id="mm-delta"></table>
+            <ol class="mm-events" id="mm-events"></ol>
+          </div>
+        </section>
+        <section class="panel">
+          <div class="panel-head"><h2>Containers</h2><span class="muted small">what each holds now</span></div>
+          <table class="mm-table" id="mm-containers"></table>
+        </section>
+        <section class="panel">
+          <div class="panel-head"><h2>Processes</h2><span class="muted small">the largest, by resident memory</span></div>
+          <table class="mm-table" id="mm-procs"></table>
+          <p class="muted small" id="mm-gpu"></p>
+        </section>
       </div>
 
       <!-- ── Voice tab ── -->

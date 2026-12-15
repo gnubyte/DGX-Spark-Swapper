@@ -439,6 +439,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, media.overview(self.engine))
         if path.startswith("/api/media/jobs/"):
             return self._media_job(path)
+        if path == "/api/memory":
+            # the Memory tab: the map, the containers, the processes, an hour of points after ?since= and the events
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            try:
+                since = float((q.get("since") or ["0"])[0])
+            except ValueError:
+                since = 0.0
+            return self._json(200, self.engine.memwatch.start().report(since))
         if path == "/api/activity":
             return self._json(200, {"lines": self.engine.activity_tail(200)})
         if path == "/api/credentials":
@@ -507,7 +515,7 @@ class Handler(BaseHTTPRequestHandler):
         return out
 
     def _media_section(self, body: dict):
-        """The Images or Video tab a POST names ({"section": "images"|"videos"}), or None."""
+        """The Images, Video or Music tab a POST names ({"section": "images"|"videos"|"music"}), or None."""
         section = body.get("section")
         return getattr(self.engine, section) if section in media.SECTIONS else None
 
@@ -519,6 +527,8 @@ class Handler(BaseHTTPRequestHandler):
                 out["instead"] = True
             if e.license:
                 out["license"] = e.license
+            if e.offload:
+                out["offload"] = e.offload
             return self._json(400 if e.reason == "license" else 502 if e.reason == "upstream" else 409, out)
         if isinstance(e, ValueError):
             return self._json(400, {"error": str(e)})
@@ -530,10 +540,11 @@ class Handler(BaseHTTPRequestHandler):
         if not m:
             return self._json(404, {"error": "not found"})
         jid = m.group(1)
+        tabs = [self.engine.videos, self.engine.music, self.engine.threed]
         if not m.group(2):
-            job = self.engine.videos.video_job(jid)
-            return self._json(200, job) if job else self._json(404, {"error": "No such video."})
-        got = self.engine.videos.job_content(jid)
+            job = next((j for j in (t.video_job(jid) for t in tabs) if j), None)
+            return self._json(200, job) if job else self._json(404, {"error": "No such video or song."})
+        got = next((g for g in (t.job_content(jid) for t in tabs) if g), None)
         if not got:
             return self._json(404, {"error": "That video isn't done (or is gone)."})
         f, mime = got
@@ -544,7 +555,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(404, {"error": "That video is gone."})
         with fh:
             self._headers(200, mime, size,
-                          {"Content-Disposition": f'inline; filename="video-{jid}{f.suffix}"'})
+                          {"Content-Disposition": f'inline; filename="{"song" if mime.startswith("audio/") else "model" if mime.startswith("model/") else "video"}-{jid}{f.suffix}"'})
             while True:
                 chunk = fh.read(1 << 20)
                 if not chunk:
@@ -683,11 +694,12 @@ class Handler(BaseHTTPRequestHandler):
                 body = self._body(MEDIA_BODY_MAX)
             tab = self._media_section(body)
             if tab is None:
-                return self._json(400, {"error": "Say which tab: images or videos."})
+                return self._json(400, {"error": "Say which tab: images, videos, music or threed."})
             who = f"{me} on the page" if user["via"] == "cookie" else f"{me}'s app connection"
             try:
                 if path == "/api/media/start":
-                    return self._json(200, {"ok": True, **tab.start(str(body.get("key", "")), by=who)})
+                    return self._json(200, {"ok": True, **tab.start(str(body.get("key", "")), by=who,
+                                                                    make_room=bool(body.get("make_room")))})
                 if path == "/api/media/stop":
                     return self._json(200, {"ok": True, **tab.stop(by=who)})
                 if path == "/api/media/instead":
@@ -695,6 +707,10 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(202, {"ok": True, "job": job.to_dict()})
                 if tab.section == "images":
                     return self._json(200, {"ok": True, **tab.generate_image(body)})
+                if tab.section == "music":
+                    return self._json(202, {"ok": True, **tab.begin_music(body, by=who)})
+                if tab.section == "threed":
+                    return self._json(202, {"ok": True, **tab.begin_3d(body, by=who)})
                 return self._json(202, {"ok": True, **tab.begin_video(body, by=who)})
             except (ValueError, RuntimeError, engine.SwapFailed) as e:
                 return self._media_error(e)
@@ -895,7 +911,7 @@ class Handler(BaseHTTPRequestHandler):
             # a picture or video model's install (with its license accepted, where it asks) or removal: admins only
             tab = self._media_section(body)
             if tab is None:
-                return self._json(400, {"error": "Say which tab: images or videos."})
+                return self._json(400, {"error": "Say which tab: images, videos, music or threed."})
             key = str(body.get("key", ""))
             try:
                 if path == "/api/media/install":
@@ -1097,6 +1113,7 @@ def _make_httpd():
     if not DEMO:
         threading.Thread(target=eng.reconcile_at_boot, daemon=True).start()
         threading.Thread(target=upd.loop, daemon=True).start()
+    eng.memwatch.start()        # the Memory tab's hour of history starts with the service
 
     httpd = TLSServer((BIND, PORT), Handler)
     if PLAIN_HTTP:

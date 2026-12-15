@@ -1000,3 +1000,101 @@ body.win .linux-only, body:not(.win) .win-only { display: none !important; }
   .try-row > :first-child, .try-row .try-file, .try-row .btn { grid-column: 1 / -1; }
   .media-banner .btn { width: 100%; }
 }
+
+/* the Music tab: a song plays in the browser's own player, its lyrics under it */
+.mu-music { --c: repeating-linear-gradient(90deg, var(--busy) 0 3px, color-mix(in srgb, var(--busy) 40%, transparent) 3px 6px); }
+.try-audio audio { display: block; width: 100%; margin: 4px 0 6px; }
+.try-lyrics { margin: 8px 0 0; padding: 10px 12px; max-height: 14em; overflow: auto; white-space: pre-wrap; font: 13px/1.5 var(--font);
+  background: var(--bg-2); border-radius: min(10px, var(--round)); color: var(--ink); }
+
+/* the Memory tab. Its kinds keep one colour each in every theme: the GPU's (the models) is the accent, programs the
+   "busy" blue, the kernel the warning yellow, the page cache and parked pages greys (both are given back on demand),
+   free the track. Containers take an eight-colour cycle mixed from the same theme colours, so a terminal theme recolours
+   them too. */
+.mm-k-gpu { --c: var(--accent); }
+.mm-k-anon { --c: var(--busy); }
+.mm-k-shmem { --c: color-mix(in srgb, var(--busy) 45%, var(--card)); }
+.mm-k-kernel { --c: var(--warn); }
+.mm-k-cache { --c: color-mix(in srgb, var(--muted) 55%, transparent); }
+.mm-k-parked { --c: repeating-linear-gradient(45deg, var(--muted) 0 2px, transparent 2px 5px); }
+.mm-k-free { --c: var(--line); }
+.mm-c0 { --c: var(--accent); }
+.mm-c1 { --c: var(--busy); }
+.mm-c2 { --c: var(--warn); }
+.mm-c3 { --c: var(--bad); }
+.mm-c4 { --c: color-mix(in srgb, var(--accent) 50%, var(--busy)); }
+.mm-c5 { --c: color-mix(in srgb, var(--warn) 55%, var(--bad)); }
+.mm-c6 { --c: color-mix(in srgb, var(--busy) 50%, var(--bad)); }
+.mm-map { margin-top: 14px; }
+.mm-cap { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin-bottom: 5px; }
+.bar.mm-stack { display: flex; width: 100%; height: 22px; border-radius: min(8px, var(--round)); overflow: hidden; background: var(--line); }
+.bar.mm-stack i { flex: none; height: 100%; background: var(--c); }
+.bar.mm-stack i + i { box-shadow: inset 1px 0 0 var(--card); }
+.mm-legend { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 6px; font-size: 12.5px; color: var(--muted);
+  font-variant-numeric: tabular-nums; }
+.mm-legend .mml::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px;
+  background: var(--c); vertical-align: -1px; }
+.mm-legend .mml.mm-k-free::before, .mm-legend .mml.mu-free::before { box-shadow: inset 0 0 0 1px var(--muted); }
+.mm-legend .mm-used-key::before { background: none; height: 0; border-top: 2px dashed var(--ink); width: 14px; vertical-align: 3px; }
+.mm-chart { margin-top: 10px; }
+.mm-frame { display: grid; grid-template-columns: auto 1fr; gap: 8px; }
+.mm-y { display: flex; flex-direction: column; justify-content: space-between; font-size: 11px; color: var(--muted);
+  text-align: right; font-variant-numeric: tabular-nums; min-width: 52px; }
+.mm-x { display: flex; justify-content: space-between; margin-left: 60px; font-size: 11px; color: var(--muted);
+  font-variant-numeric: tabular-nums; }
+.mm-plot { position: relative; border: 1px solid var(--line); border-radius: min(8px, var(--round)); background: var(--bg-2);
+  cursor: crosshair; }
+.mm-svg { display: block; width: 100%; height: 260px; }
+.mm-svg .mm-grid { stroke: var(--line); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.mm-svg .mm-area { fill: var(--c); stroke: none; opacity: .85; }
+.mm-svg .mm-k-parked.mm-area { fill: color-mix(in srgb, var(--muted) 30%, transparent); }
+.mm-svg .mm-area.mm-k-cache { fill: color-mix(in srgb, var(--muted) 45%, transparent); }
+.mm-svg .mm-used { fill: none; stroke: var(--ink); stroke-width: 1.6; stroke-dasharray: 5 4; vector-effect: non-scaling-stroke; }
+.mm-svg .mm-ev { stroke: var(--ink); stroke-width: 1; opacity: .35; vector-effect: non-scaling-stroke; }
+.mm-svg .mm-ev-job { stroke: var(--busy); opacity: .7; }
+.mm-svg .mm-ev-jump { stroke: var(--warn); opacity: .7; }
+.mm-svg .mm-cursor { stroke: var(--ink); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.mm-marks { position: absolute; inset: 0 0 auto 0; height: 0; z-index: 1; }
+.mm-mark { position: absolute; top: -5px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: var(--card);
+  border: 2px solid var(--ink); }
+.mm-mark.mm-ev-job { border-color: var(--busy); }
+.mm-mark.mm-ev-jump { border-color: var(--warn); }
+.mm-mark.mm-ev-start { border-color: var(--ok); }
+.mm-mark.mm-ev-stop { border-color: var(--bad); }
+.mm-cols { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+@media (max-width: 860px) { .mm-cols { grid-template-columns: 1fr; } }
+.mm-table { width: 100%; border-collapse: collapse; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.mm-table th { text-align: left; font-weight: 600; color: var(--muted); font-size: 12px; padding: 4px 8px; border-bottom: 1px solid var(--line); }
+.mm-table td { padding: 5px 8px; border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent); }
+.mm-table td.num, .mm-table th:not(:first-child) { text-align: right; }
+.mm-table th.l { text-align: left; }
+.mm-table td.mono { font-family: var(--mono); font-size: 12.5px; word-break: break-all; }
+.mm-table caption { caption-side: bottom; text-align: left; padding-top: 8px; }
+.mm-table tr.mm-first td { font-weight: 600; }
+.mm-table .mm-up { color: var(--bad-text); }
+.mm-table .mm-down { color: var(--ok-text); }
+.mm-spark { display: block; width: 110px; height: 20px; margin-left: auto; }
+.mm-spark polyline { fill: none; stroke: var(--accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.mm-events { list-style: none; margin: 0; padding: 0; font-size: 13px; max-height: 360px; overflow: auto; }
+.mm-events li { display: grid; grid-template-columns: auto 1fr; gap: 10px; padding: 5px 0 5px 10px;
+  border-left: 3px solid var(--line); margin-bottom: 2px; }
+.mm-events li.mm-ev-job { border-left-color: var(--busy); }
+.mm-events li.mm-ev-jump { border-left-color: var(--warn); }
+.mm-events li.mm-ev-start { border-left-color: var(--ok); }
+.mm-events li.mm-ev-stop { border-left-color: var(--bad); }
+.mm-events time { font-variant-numeric: tabular-nums; }
+.mm-loaded { list-style: none; margin: 0; padding: 0; }
+.mm-loaded li { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent); }
+.mm-loaded li > :nth-child(2) { flex: 1; }
+/* a chat model's category label (Medical): the "busy" blue, never a status colour's meaning of up or down */
+.tag.cat { background: var(--busy-soft); color: var(--busy-text); border-color: transparent; }
+/* the 3D tab: the GLB turning on a canvas */
+.mu-threed { --c: repeating-linear-gradient(0deg, var(--warn) 0 3px, color-mix(in srgb, var(--warn) 40%, transparent) 3px 6px); }
+.glb-view { display: block; width: 100%; max-width: 720px; height: auto; aspect-ratio: 3 / 2; border-radius: min(12px, var(--round));
+  border: 1px solid var(--line); background: var(--bg-2); cursor: grab; touch-action: none; }
+.try-3d details { margin-top: 8px; }
+.try-3d pre.log { max-height: 20em; overflow: auto; }
+/* Models tab: a category's models (Medical) under their own heading, below the general ones */
+.mcat { margin-top: 26px; }
+.mcat > h3 { margin: 0 0 12px; }
+.mcat .cards { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }   /* one card keeps its width */

@@ -373,7 +373,9 @@ class Storage:
         out = []
         for attr, whose in (("voice", "a voice model; remove it on the Voice tab"),
                             ("images", "a picture model; remove it on the Images tab"),
-                            ("videos", "a video model; remove it on the Video tab")):
+                            ("videos", "a video model; remove it on the Video tab"),
+                            ("music", "a music model; remove it on the Music tab"),
+                            ("threed", "a 3D model; remove it on the 3D tab")):
             tab = getattr(self.engine, attr, None)
             if tab is None:
                 continue

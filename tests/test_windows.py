@@ -115,6 +115,8 @@ class WinplatTests(unittest.TestCase):
         self.assertEqual(winplat.meminfo()["total"], 0.0)
         winplat.message_box("no desktop here")   # does nothing, raises nothing
 
+    @unittest.skipIf(not winplat.ON_WINDOWS and not Path("/proc/self/stat").exists(),
+                     "process checks read /proc (Linux) or the Windows API; macOS has neither")
     def test_a_process_is_known_by_its_pid_and_executable(self):
         self.assertTrue(winplat.same_exe(winplat.process_image(os.getpid()), sys.executable))
         self.assertIsNone(winplat.process_image(0))
@@ -175,6 +177,8 @@ class WinplatTests(unittest.TestCase):
 
 
 class ProcessRunnerTests(TempDir):
+    @unittest.skipIf(not winplat.ON_WINDOWS and not Path("/proc/self/stat").exists(),
+                     "process checks read /proc (Linux) or the Windows API; macOS has neither")
     def test_a_started_server_is_found_again_and_stopped(self):
         runner = procs.ProcessRunner(self.tmp)
         unit = "swapper-llama-test"
@@ -204,6 +208,8 @@ class ProcessRunnerTests(TempDir):
         self.assertTrue(runner.stop("swapper-llama-gone"))
         self.assertIsNotNone(winplat.process_image(os.getpid()), "and this process is still here")
 
+    @unittest.skipIf(not winplat.ON_WINDOWS and not Path("/proc/self/stat").exists(),
+                     "process checks read /proc (Linux) or the Windows API; macOS has neither")
     def test_starting_a_unit_again_replaces_its_process(self):
         runner = procs.ProcessRunner(self.tmp)
         first = runner.start("u", SLEEPER)
@@ -357,6 +363,8 @@ class WindowsEngineTests(WindowsEdition):
                     self.assertEqual(m["model_file"], f"unsloth/Qwen4-35B-A3B-GGUF/{m['files'][0]['path']}")
         eng.models["haloqwen4"] = base
 
+    @unittest.skipIf(not winplat.ON_WINDOWS and not Path("/proc/self/stat").exists(),
+                     "process checks read /proc (Linux) or the Windows API; macOS has neither")
     def test_stopping_the_model_keeps_it_stopped(self):
         eng = self.make()
         unit = eng.models["haloqwen4"]["unit"]
@@ -560,6 +568,8 @@ class WindowsPageTests(unittest.TestCase):
 
 
 class StopModelsTests(TempDir):
+    @unittest.skipIf(not winplat.ON_WINDOWS and not Path("/proc/self/stat").exists(),
+                     "process checks read /proc (Linux) or the Windows API; macOS has neither")
     def test_the_uninstaller_stops_the_models_it_started(self):
         runner = procs.ProcessRunner(self.tmp / "state")
         pid = runner.start("swapper-llama-haloqwen4", SLEEPER)

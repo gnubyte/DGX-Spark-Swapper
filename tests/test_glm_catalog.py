@@ -1,6 +1,7 @@
-"""Tests for the GLM-5.3-Flash card (the MiaAI-Lab/GLM-5.3-Flash-Single-DGX-Spark recipe on the DGX Spark):
-the recipe-script wiring, the pre-linked weights (no host hf CLI needed), the context windows, the thinking and
-DFlash2 switches, and the figures the memory and speed views show.
+"""Tests for the GLM-5.3-Flash card (the MiaAI-Lab/GLM-5.3-Flash-1210-DGX-Spark recipe on the DGX Spark, pinned):
+the recipe-script wiring, the pre-linked weights (no host hf CLI needed), the engine image built at install and
+checked before a switch, the auto-fitting window, the thinking, DFlash2 and tool-call guard switches, and the
+figures the memory and speed views show.
 
     python3 -m unittest discover -s tests -v
 """
@@ -26,12 +27,14 @@ CATALOG_PATH = ROOT / "swapper" / "catalog.json"
 CATALOG = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
 CARD = CATALOG["models"]["glm53"]
 
-REPO = "https://github.com/MiaAI-Lab/GLM-5.3-Flash-Single-DGX-Spark"
+REPO = "https://github.com/MiaAI-Lab/GLM-5.3-Flash-1210-DGX-Spark"
+REV = "ccfc2be6681f76d3dcd9bc1e83865cccc8ec5a00"
 CKPT_REPO = "Mia-AiLab/GLM-5.3-Flash-EXL3-2.5bpw"
 CKPT_REV = "f286c77acef9b5bfe7db601b137a4c496afd6bd8"
 DRAFT_REPO = "incoai/GLM-5.3-Flash-DFlash2"
 DRAFT_REV = "bf582e4eacc1810f76656d1811693ff6c6737d2a"
-DIR = "{{HOME}}/GLM-5.3-Flash-Single-DGX-Spark"
+DIR = "{{HOME}}/GLM-5.3-Flash-1210-DGX-Spark"
+OLD_DIR = "{{HOME}}/GLM-5.3-Flash-Single-DGX-Spark"
 DATA = "{{HOME}}/.cache/glm53-single-spark"
 
 
@@ -50,7 +53,7 @@ class GlmCardTests(unittest.TestCase):
         m = models["glm53"]
         self.assertEqual((m["kind"], m["platforms"]), ("recipe-script", ["nvidia-gb10"]))
         self.assertEqual((m["dir"], m["container"], m["served_id"]),
-                         ("/home/pat/GLM-5.3-Flash-Single-DGX-Spark", "glm53-spark", "GLM-5.3-Flash"))
+                         ("/home/pat/GLM-5.3-Flash-1210-DGX-Spark", "glm53-spark", "GLM-5.3-Flash"))
         self.assertEqual((m["start"], m["stop"]), (["bash", "./start.sh"], ["bash", "./stop.sh"]))
         self.assertEqual(m["run_as"], "user")
         self.assertIs(m["experimental"], True)
@@ -77,12 +80,18 @@ class GlmCardTests(unittest.TestCase):
         self.assertIn(m["context"], [c["tokens"] for c in m["contexts"]], "the default window is one it offers")
         for c in m["contexts"]:
             self.assertTrue(c.get("label") and c.get("detail"))
-            self.assertEqual(c["env"], {"CONTEXT": str(c["tokens"])}, "the window sets the recipe's CONTEXT")
             self.assertIs(c["pictures"], False, "no room for Qwen-Image beside ~108 GiB of model")
+            self.assertEqual(c["env"]["CONTEXT_MAX"], "786432", "the recipe's single-Spark maximum bounds every try")
+        # the largest window auto-fits: the recipe tries 768K and, refused for memory, the largest that fits
+        self.assertEqual(m["contexts"][0]["env"]["CONTEXT"], "auto")
+        self.assertIn("auto-fit", m["contexts"][0]["detail"])
+        for c in m["contexts"][1:]:
+            self.assertEqual(c["env"]["CONTEXT"], str(c["tokens"]), "the smaller windows are fixed")
+        self.assertEqual(m["env"]["CONTEXT_RETRY"], "1", "a refused window is retried at one that fits")
 
     def test_the_switches(self):
         names = [s["name"] for s in CARD["switches"]]
-        self.assertEqual(sorted(names), ["dflash2", "thinking"])
+        self.assertEqual(sorted(names), ["dflash2", "thinking", "toolguard"])
         by = {s["name"]: s for s in CARD["switches"]}
         # thinking: off by default (the recipe's THINKING=0), on sets THINKING=1
         th = by["thinking"]
@@ -95,6 +104,10 @@ class GlmCardTests(unittest.TestCase):
         self.assertEqual((df["on"], df["off"]), ({"DRAFTER": "dflash2"}, {"DRAFTER": "none"}))
         self.assertEqual(df["memory"], {"draft_gib": 2.0})
         self.assertGreaterEqual(min(df["speed_model"]["drafts"][k] for k in ("chat", "code")), 1)
+        # the tool-call guard: the recipe's fix for raw <tool_call> text, on for agents
+        tg = by["toolguard"]
+        self.assertIs(tg["default"], True)
+        self.assertEqual((tg["on"], tg["off"]), ({"TF_TOOL_CALL_GUARD": "1"}, {"TF_TOOL_CALL_GUARD": "0"}))
         for s in CARD["switches"]:
             self.assertEqual(set(s["on"]), set(s["off"]), "on and off set the same keys")
 
@@ -106,6 +119,9 @@ class GlmCardTests(unittest.TestCase):
         self.assertEqual(steps[0]["do"], "git")
         self.assertEqual(steps[0]["url"], REPO + ".git")
         self.assertEqual(steps[0]["dir"], DIR)
+        # pinned: the engine image's tag hashes the recipe's patches, so a checkout that moved would rebuild the
+        # engine (about an hour) inside a switch
+        self.assertEqual(steps[0]["ref"], REV)
         snaps = {s["repo"]: s["revision"] for s in steps if s["do"] == "hf_snapshot"}
         self.assertEqual(snaps, {CKPT_REPO: CKPT_REV, DRAFT_REPO: DRAFT_REV})
         # the link step: hard-links the cache snapshots into the recipe's MODEL_DIR / DFLASH2_DIR and writes
@@ -120,20 +136,32 @@ class GlmCardTests(unittest.TestCase):
         self.assertNotIn("{{", script, "the step runs as the user: $HOME, no placeholder left to fill")
         self.assertIn(".revision", script)
         self.assertIn("ln -f", script, "hard links: real files, no extra disk")
-        # the recipe's own prepare builds the image and verifies the (linked) weights
-        prep = next(s for s in steps if s["do"] == "run" and s.get("model_env"))
-        self.assertEqual(prep["cmd"], ["bash", "scripts/prepare.sh"])
-        self.assertEqual(prep["cwd"], DIR)
-        self.assertEqual(prep["as"], "user")
-        # ready: the recipe checkout and the linked weights are present
+        # the recipe's own prepare builds the image, then verifies the (linked) weights, at install — never in a start
+        preps = [s for s in steps if s["do"] == "run" and s.get("model_env")]
+        self.assertEqual([p["cmd"] for p in preps], [["bash", "scripts/prepare.sh", "--image"],
+                                                     ["bash", "scripts/prepare.sh", "--weights"]])
+        for prep in preps:
+            self.assertEqual((prep["cwd"], prep["as"]), (DIR, "user"))
+        # an old engine image (another patch hash) is removed; the pinned one stays
+        clean = steps[-1]
+        self.assertIn("prepare.sh --label", clean["cmd"][-1])
+        self.assertIn("docker image rm", clean["cmd"][-1])
+        self.assertTrue(clean["cmd"][-1].rstrip().endswith("exit 0"), "a cleanup never fails the install")
+        # ready: the recipe checkout, the linked weights, and the engine image the pinned recipe runs
         ready_files = {r["file"] for r in inst["ready"] if "file" in r}
         self.assertEqual(ready_files, {DIR + "/start.sh", DATA + "/model/config.json",
                                        DATA + "/dflash2/config.json"})
+        img = next(r for r in inst["ready"] if "recipe_image" in r)
+        self.assertEqual((img["recipe_image"], img["dir"], img["label"]), ("tensorfold-glm53-spark", DIR, "tf.patches"))
+        self.assertEqual(img["label_cmd"], ["bash", "scripts/prepare.sh", "--label"])
+        # Delete frees the old checkout too
+        self.assertIn(OLD_DIR, CARD["footprint"]["dirs"])
 
     def test_the_figures_the_memory_and_speed_views_show(self):
         m = CARD
         mem = m["memory"]
-        self.assertEqual(mem["weights_gib"], 100.17, "the recipe's ~100.17 GiB in memory for the 2.5bpw EXL3")
+        self.assertEqual(mem["weights_gib"], 100.29, "the 1210 recipe's ~100.29 GiB in memory for the 2.5bpw EXL3")
+        self.assertEqual(mem["state_mib"], 638, "the recipe table's fixed state a stream")
         self.assertEqual(mem["kv_basis"], "one chat")
         self.assertEqual(mem["streams"], 1)
         self.assertEqual(mem["kv_bytes_per_token"], 6963, "the FP8 page pool's 6.80 KiB a token")
@@ -141,8 +169,8 @@ class GlmCardTests(unittest.TestCase):
         self.assertIn("one full 768K chat", mem["source"])
         self.assertEqual(m["speed_model"], {"read_gb_per_token": 2.0, "efficiency": 0.5})
         perf = m["perf"]
-        self.assertEqual((perf["decode"], perf["decode_concurrent"], perf["concurrency"]), (43.7, 74.5, 4))
-        self.assertEqual(perf["prefill"], 1297.0)
+        self.assertEqual((perf["decode"], perf["decode_concurrent"], perf["concurrency"]), (44.7, 76.0, 4))
+        self.assertEqual(perf["prefill"], 1865.0)
         self.assertIs(perf["estimate"], False)
         self.assertIn("sparkDash", perf["source"])
         # the memory plan fits the gate at the default window, with the drafter on
@@ -183,7 +211,7 @@ class GlmCardTests(unittest.TestCase):
         self.assertEqual(m["context"], 786432)
         self.assertIs(m["own_key"], True)
         # the default choices: thinking off, DFlash2 on
-        self.assertEqual(m["switches_on"], {"thinking": False, "dflash2": True})
+        self.assertEqual(m["switches_on"], {"thinking": False, "dflash2": True, "toolguard": True})
         # the env the recipe is started with carries the key and the tuned settings
         self.assertEqual(m["env"]["TENSORFOLD_API_KEY"], "sk-test")
         self.assertEqual(m["env"]["DATA_DIR"], "/home/pat/.cache/glm53-single-spark",
@@ -196,6 +224,8 @@ class GlmCardTests(unittest.TestCase):
         w = eng.preview("glm53", 262144, {})
         self.assertEqual(w["env"]["CONTEXT"], "262144")
         self.assertEqual(w["context"], 262144)
+        self.assertEqual(m["env"]["CONTEXT"], "auto", "the default window auto-fits")
+        self.assertEqual(m["env"]["TF_TOOL_CALL_GUARD"], "1")
         # turning the drafter off serves without it
         off = eng.preview("glm53", None, {"dflash2": False})
         self.assertEqual(off["env"]["DRAFTER"], "none")
@@ -208,6 +238,9 @@ class GlmCardTests(unittest.TestCase):
         self.assertIn("768K", notes)
         self.assertIn("TENSORFOLD_API_KEY", notes)
         self.assertIn("100 GiB", notes, "the recipe's own start floor")
+        self.assertIn("ccfc2be6", notes, "the pinned recipe commit")
+        self.assertIn("96 engine patches", notes)
+        self.assertIn("auto-fits", notes)
 
 
 if __name__ == "__main__":

@@ -111,7 +111,56 @@ def is_root() -> bool:
     return hasattr(os, "geteuid") and os.geteuid() == 0
 
 
+def parked_bytes(zoneinfo: str | None = None, page: int | None = None) -> int:
+    """Free pages parked on the kernel's per-CPU lists, which MemAvailable and MemFree both leave out.
+
+    A bulk free (a model server's exit, an image build, a copy) leaves 2–9 GiB there for a minute or two. GB10 engines
+    that budget from the host's memory (TensorFold's cuda_memory.zig, the GLM recipe's scripts/memavail.sh) add them
+    to MemAvailable, so a start gate that read MemAvailable alone would wait for memory the engine already counts.
+    The rule is theirs: under each zone's `pagesets` line, sum every `count:` and every `high_min:`; parked = count -
+    high_min pages (count less 512 MiB when the kernel prints no high_min, before 6.7), never below 0; any unreadable
+    number counts nothing."""
+    if zoneinfo is None:
+        try:
+            zoneinfo = Path("/proc/zoneinfo").read_text(errors="replace")
+        except OSError:
+            return 0
+    if page is None:
+        try:
+            page = os.sysconf("SC_PAGE_SIZE")
+        except (AttributeError, OSError, ValueError):
+            page = 4096
+    count = rest = 0
+    listed = False
+    for row in zoneinfo.splitlines():
+        t = row.replace("\r", " ").strip()
+        if t == "pagesets":
+            listed = True
+            continue
+        if listed and not (row.startswith("    ") or row.startswith("  vm stats")):
+            listed = False
+            continue
+        if not listed:
+            continue
+        w = t.split()
+        if not w or w[0] not in ("count:", "high_min:"):
+            continue
+        if len(w) < 2 or not w[1].isdigit():
+            return 0
+        if w[0] == "count:":
+            count += int(w[1])
+        else:
+            rest += int(w[1])
+    if count <= 0:
+        return 0
+    resting = rest * page if rest > 0 else 512 * 2 ** 20
+    return max(0, count * page - resting)
+
+
 def meminfo() -> dict:
+    """The box's memory in GiB: total, available (MemAvailable plus the parked per-CPU pages, as GB10 engines count
+    it, at most the total), free (MemFree), and what the available figure is made of (mem_available, parked), with
+    the page cache and swap for the Memory tab."""
     if winplat.ON_WINDOWS:
         return winplat.meminfo()
     out = {}
@@ -121,9 +170,20 @@ def meminfo() -> dict:
             out[k] = int(v.split()[0]) / 1048576  # kB -> GiB
     except OSError:
         pass
-    return {"total": round(out.get("MemTotal", 0), 1),
-            "available": round(out.get("MemAvailable", 0), 1),
-            "free": round(out.get("MemFree", 0), 1)}
+    total = out.get("MemTotal", 0)
+    parked = parked_bytes() / 2 ** 30 if out else 0.0
+    avail = out.get("MemAvailable", 0)
+    if total:
+        avail_all = min(total, avail + parked)
+    else:
+        avail_all = avail
+    return {"total": round(total, 1),
+            "available": round(avail_all, 1),
+            "free": round(out.get("MemFree", 0), 1),
+            "mem_available": round(avail, 1),
+            "parked": round(parked, 1),
+            "cached": round(out.get("Cached", 0) + out.get("Buffers", 0), 1),
+            "swap_used": round(max(0.0, out.get("SwapTotal", 0) - out.get("SwapFree", 0)), 1)}
 
 
 # The demo (SWAPPER_DEMO=1) has no memory to read, so it makes up a box's: 128 GiB, of which what its tenants hold now
@@ -350,6 +410,7 @@ class Engine:
         self._state_lock = threading.Lock()
         self._status_cache: tuple[float, dict] | None = None
         self._install_cache: dict[str, tuple[float, dict]] = {}
+        self._label_cache: dict[tuple[str, str], str] = {}   # (recipe dir, git HEAD) -> the image tag it runs
         self._mtp_cache: dict[str, bool] = {}
         self._need_memo: dict[tuple, dict] = {}       # _row_needs, until the config is loaded again
         self._need_base: dict | None = None
@@ -362,6 +423,10 @@ class Engine:
         import media as media_mod              # the Images and Video tabs (the same)
         self.images = media_mod.Media(self, "images")
         self.videos = media_mod.Media(self, "videos")
+        self.music = media_mod.Media(self, "music")          # the Music tab (DGX Spark: vLLM-Omni, ACE-Step 1.5)
+        self.threed = media_mod.Media(self, "threed")        # the 3D tab (DGX Spark: Sandflow's Dust on vLLM)
+        import memwatch as memwatch_mod        # the Memory tab's sampler (started by the app, or the first read)
+        self.memwatch = memwatch_mod.MemWatch(self)
 
     # ── persistent state ──
     @property
@@ -423,7 +488,7 @@ class Engine:
                          if v.get("kind") in ("builtin", "hf-transducer")}
         cfg["profiles"] = {k: p for k, p in (cfg.get("profiles") or {}).items()
                            if (p.get("entry") or {}).get("kind") == "llamacpp"}
-        for section in ("images", "videos"):   # stable-diffusion.cpp's sd-server only: there's no Docker here
+        for section in ("images", "videos", "music", "threed"):   # stable-diffusion.cpp's sd-server only: no Docker here
             cfg[section] = {k: e for k, e in (cfg.get(section) or {}).items() if e.get("kind") == "sdcpp"}
         return cfg
 
@@ -984,8 +1049,55 @@ class Engine:
             return args[args.index(flag) + 1] if flag in args and args.index(flag) + 1 < len(args) else None
         return val("--api-key") in (None, self.key) and val("--port") in (None, str(self.api_port))
 
+    def memory_holders(self, limit: int = 6) -> list[dict]:
+        """What holds the most memory now (containers, then processes outside one): [{"name", "gib"}]. Never raises."""
+        try:
+            return self.memwatch.holders(limit)
+        except Exception:  # noqa: BLE001
+            return []
+
     def image_exists(self, name: str) -> bool:
         return sh(["docker", "image", "inspect", name], timeout=15)[0] == 0
+
+    def recipe_image_ready(self, check: dict, m: dict | None = None) -> tuple[bool, str]:
+        """A recipe whose engine image is tagged with a hash of its own inputs (the GLM recipe's
+        tensorfold-glm53-spark:<patch hash>): the recipe says which tag it would run ("label_cmd", run in its folder,
+        prints the hash) and the image must exist with that tag and that label. Without it a switch would build the
+        engine — about an hour — inside the start. The recipe's answer is kept per checkout (its git HEAD)."""
+        repo = check["recipe_image"]
+        d = Path(check.get("dir") or "")
+        if not (d / ".git").exists() and not d.is_dir():
+            return False, f"recipe not at {d}"
+        head = ""
+        try:
+            head_ref = (d / ".git" / "HEAD").read_text().strip()
+            if head_ref.startswith("ref: "):
+                head = (d / ".git" / head_ref[5:]).read_text().strip()
+            else:
+                head = head_ref
+        except OSError:
+            pass
+        key = (str(d), head)
+        tag = self._label_cache.get(key)
+        if tag is None:
+            # as the recipe's own user (it sources the recipe's config, and local.sh if there is one)
+            argv, env = self.run_cmd(m or {}, [str(x) for x in check.get("label_cmd") or []],
+                                     (m or {}).get("env") or {})
+            rc, out = sh(argv, timeout=60, cwd=str(d), env=env)
+            lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
+            tag = lines[-1] if rc == 0 and lines and re.fullmatch(r"[0-9a-f]{8,64}", lines[-1]) else ""
+            if tag:
+                self._label_cache[key] = tag
+        if not tag:
+            return False, f"can't tell which {repo} image the recipe runs"
+        image = f"{repo}:{tag}"
+        rc, out = sh(["docker", "image", "inspect", "-f",
+                      "{{index .Config.Labels \"%s\"}}" % (check.get("label") or "tf.patches"), image], timeout=15)
+        if rc != 0:
+            return False, f"engine image {image} not built yet"
+        if check.get("label") and out.strip() != tag:
+            return False, f"engine image {image} carries another label"
+        return True, ""
 
     def model_running(self, key: str, containers: set[str], units: set[str]) -> bool:
         m = self.models[key]
@@ -1002,6 +1114,13 @@ class Engine:
         # (its --ctx-size). meta.n_ctx_train beside it is only the model's training length, and meta is null while
         # llama.cpp loads the model.
         ctx = m.get("max_model_len")
+        if ctx is None:
+            # ds4-server and OpenRouter-style lists: context_length
+            for name in ("context_length", "max_context_length"):
+                v = m.get(name)
+                if isinstance(v, int) and not isinstance(v, bool) and v > 0:
+                    ctx = v
+                    break
         if ctx is None:
             meta = m.get("meta") if isinstance(m.get("meta"), dict) else {}
             n_ctx = meta.get("n_ctx")
@@ -1096,6 +1215,8 @@ class Engine:
             ok = self.image_exists(check["docker_image_or_container"]) or \
                  (bool(check.get("container")) and self.container_exists(check["container"]))
             return ok, "" if ok else f"image {check['docker_image_or_container']} not pulled"
+        if "recipe_image" in check:
+            return self.recipe_image_ready(check, m)
         if "hf_files" in check:
             missing = [f["path"] for f in m.get("files", []) if not self.file_verified(f["repo"], f["path"])]
             if missing:
@@ -1115,7 +1236,8 @@ class Engine:
         if DEMO:
             demo_missing = {"nemotron", "halo27b-q8", "haloflash", "flash", "bolt", "laguna", "ornith",
                             "vllmfp4", "qwen4", "qwen4nvfp4", "qwen4vllm", "haloqwen4",
-                            "ripple", "haloripple", "deepseek", "glm53"} | self._demo_removed \
+                            "ripple", "haloripple", "deepseek", "glm53",
+                            "deepseek1214", "youngai"} | self._demo_removed \
                 | {k for k, x in self.models.items() if x.get("source") == "custom"}
             st = {"installed": key not in demo_missing, "detail": "" if key not in demo_missing else "not downloaded"}
         elif m["kind"] == "flash-vllm":
@@ -1183,6 +1305,8 @@ class Engine:
             "repo": m.get("repo"),
             "anthropic_api": bool(m.get("anthropic_api")),
             "experimental": bool(m.get("experimental")),
+            # what kind of model it is beyond a general chat model, shown as a label on its card ("medical")
+            "category": m.get("category") if isinstance(m.get("category"), str) else None,
             "custom": m.get("source") == "custom",
             "hf_repos": self.model_hf_repos(m),
             "disk_bytes": self.disk_sizes.get(key),
@@ -1293,12 +1417,12 @@ class Engine:
                 add("pictures", "pictures", "Pictures (Qwen-Image)", PICTURES_HOLD_GIB)
         except Exception:  # noqa: BLE001
             pass
-        for attr, kind in (("images", "image"), ("videos", "video")):
+        for attr, kind in (("images", "image"), ("videos", "video"), ("music", "music"), ("threed", "threed")):
             try:
                 media = getattr(self, attr, None)
                 for p in (media.memory_parts() if callable(getattr(media, "memory_parts", None)) else None) or []:
                     if isinstance(p, dict):
-                        add(p["kind"] if p.get("kind") in ("image", "video") else kind, p.get("key"),
+                        add(p["kind"] if p.get("kind") in ("image", "video", "music", "threed") else kind, p.get("key"),
                             p.get("label") or p.get("key") or kind, p.get("gib"))
             except Exception:  # noqa: BLE001
                 pass
@@ -1344,8 +1468,8 @@ class Engine:
         return {"active": key, "models": {key: {"title": m["title"], "memory": plan}}}
 
     def _demo_runs_instead(self) -> bool:
-        """A picture or video model runs instead of the chat model in the demo, whose chat model never stops."""
-        for section in ("images", "videos"):
+        """A picture, video or music model runs instead of the chat model in the demo, whose chat model never stops."""
+        for section in ("images", "videos", "music", "threed"):
             try:
                 if getattr(self, section).instead_alive():
                     return True
@@ -1597,6 +1721,14 @@ class Engine:
     def openclaw_point_to(self, key: str, job: Job):
         m = self.models[key]
         ref = self.openclaw_ref(key)
+        window = m.get("openclaw_context", m["context"])
+        # a recipe that fits its window to the memory it finds (GLM's CONTEXT=auto) may serve less than it was asked
+        # for: OpenClaw is told what the server reports, so it compacts before a request would be refused
+        served = self.served() if not DEMO else None
+        sctx = (served or {}).get("context") if self.serves(m, served) else None
+        if isinstance(sctx, int) and 8192 <= sctx < window:
+            job.say(f"The server fitted its window to {sctx:,} tokens; OpenClaw is told that.")
+            window = sctx
         provider = {
             "baseUrl": f"http://127.0.0.1:{self.api_port}/v1",
             "apiKey": self.key,
@@ -1609,8 +1741,8 @@ class Engine:
                 "reasoning": True,
                 "input": ["text", "image"] if m.get("vision") else ["text"],
                 "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
-                "contextWindow": m.get("openclaw_context", m["context"]),
-                "contextTokens": m.get("openclaw_context", m["context"]),
+                "contextWindow": window,
+                "contextTokens": window,
                 "maxTokens": 32768,
                 "compat": {"supportsTools": True, "supportsUsageInStreaming": True},
             }],
@@ -1774,6 +1906,10 @@ class Engine:
                 last = mem["available"]
             if time.time() > deadline:
                 job.say(f"Only {mem['available']:.0f} GiB free after 3 minutes — something else is using memory. Trying anyway.")
+                holders = self.memory_holders(limit=6)
+                if holders:
+                    job.say("What holds the most memory now: " + "; ".join(
+                        f"{h['name']} {h['gib']:.1f} GiB" for h in holders) + " (the Memory tab shows the rest).")
                 return
             time.sleep(3)
 
@@ -1804,6 +1940,13 @@ class Engine:
         elif kind == "recipe-script":
             if not (Path(m["dir"]) / "start.sh").is_file():
                 raise SwapFailed(f"{m['title']} isn't installed (no recipe at {m['dir']}). Install it from the Models tab.")
+            # a recipe that would have to build or download in the middle of a start (its engine image missing, a
+            # pinned checkout moved, weights not linked) is refused here, before the running model is stopped
+            if any("recipe_image" in c for c in (m.get("install") or {}).get("ready", [])):
+                st = self.install_state(key, fresh=True)
+                if not st["installed"]:
+                    raise SwapFailed(f"{m['title']} isn't ready to start: {st['detail']}. Press Install (or Update) on "
+                                     "its card first — the engine is built there once, not during a switch.")
             if m.get("run_as") == "user":
                 self.ensure_docker_group(job)
         if not self.own_key(m) and self.key and not self.cfg.get("allow_open_front"):
@@ -2271,14 +2414,14 @@ class Engine:
     def _media(self, what: str, job: Job):
         """The same for the Images and Video tabs' servers (media.py): paused before the voice NIM, started again
         after it. A picture or video problem is said in the log and never fails or holds up the switch."""
-        for section in ("images", "videos"):
+        for section in ("images", "videos", "music", "threed"):
             media = getattr(self, section, None)
             if media is None:
                 continue
             try:
                 getattr(media, what)(job)
             except Exception as e:  # noqa: BLE001
-                job.say(f"⚠ {'Images' if section == 'images' else 'Video'}: {e}")
+                job.say(f"⚠ {media.tab}: {e}")
 
     @staticmethod
     def check_cancel(job: Job | None):
@@ -2841,7 +2984,7 @@ class Engine:
     def _reconcile_media(self):
         """The Images and Video tabs' servers (media.Media.at_start): one that ran instead of the chat model is
         forgotten, one that ran beside it starts again if there's room."""
-        for section in ("images", "videos"):
+        for section in ("images", "videos", "music", "threed"):
             media = getattr(self, section, None)
             if media is None:
                 continue
@@ -2876,7 +3019,7 @@ class Engine:
             return
         # a picture or video model runs instead of the chat model (the Swapper restarted meanwhile): leave it be
         try:
-            instead = any(getattr(self, s).instead_alive() for s in ("images", "videos") if hasattr(self, s))
+            instead = any(getattr(self, s).instead_alive() for s in ("images", "videos", "music", "threed") if hasattr(self, s))
         except Exception:  # noqa: BLE001 — a picture or video problem never keeps the chat model away
             instead = False
         if instead:

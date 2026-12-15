@@ -1,5 +1,89 @@
 # Changelog
 
+## 2026.12.15
+
+- **GLM-5.3-Flash, hardened for the DGX Spark.** The card now follows the recipe's 1210 release
+  ([MiaAI-Lab/GLM-5.3-Flash-1210-DGX-Spark](https://github.com/MiaAI-Lab/GLM-5.3-Flash-1210-DGX-Spark),
+  which the Single-DGX-Spark repository now redirects to), **pinned at `ccfc2be6`**: TensorFold 1.3.0
+  (`81de26f6`) with 96 engine patches. What made it struggle, and what changed:
+  - *An unpinned checkout rebuilt the engine in the middle of a switch.* The recipe's image tag is a hash of
+    its patches, and the install used to clone the recipe's moving `main` and fast-forward it on every update:
+    once the patches changed (58 → 96), the next switch started a one-hour engine build inside a 45-minute
+    start. The checkout is pinned now, the install builds the image (`prepare.sh --image`) and checks the
+    weights (`prepare.sh --weights`) itself, removes engine images an older recipe built (~40 GiB each), and
+    a new **recipe-image check** asks the recipe which image it runs (`prepare.sh --label`): a switch refuses
+    to start, before the running model is stopped, until that image is built.
+  - *768K didn't always fit.* The default window now **auto-fits** (`CONTEXT=auto`, up to 768K): when the
+    engine refuses the window for memory, the recipe starts once more at the largest window that fits and
+    remembers it for the boot, and OpenClaw is told the window the server reports. 256K and 128K stay fixed.
+  - *The memory gate undercounted.* Spark Swapper's start gate read MemAvailable alone, while GB10 engines
+    also count the free pages parked on the kernel's per-CPU lists (2–9 GiB after a model stops): it now
+    counts them the same way (`meminfo()`'s `available`, with `mem_available` and `parked` beside it), so a
+    switch no longer waits three minutes for memory the engine already has. When it does run out of time,
+    the log names what holds the most memory.
+  - A **Tool-call guard** switch (on) sets the recipe's `TF_TOOL_CALL_GUARD=1`, its fix for replies that
+    carry raw `<tool_call>` text. The figures are the 1210 recipe's: 44.7 tok/s alone, 76.0 across four,
+    1,865 prefill at 32K; ~100.29 GiB of weights, ~638 MiB of state a stream. The start waits for 110 GiB.
+- **DeepSeek V4.1 Flash 1214** (*experimental*): DeepSeek's December release in Unsloth's UD-IQ1_S dynamic
+  GGUF, run as [Unsloth's guide](https://unsloth.ai/docs/models/deepseek-v4.1-flash) runs it on mainline
+  llama.cpp — b12973, the build Qwen4 and Ripple already use, which has the `deepseek41` architecture, the
+  Engram flags (`--load-mode mmap --lazy-mode on`, `per_layer_token_embd` on the CPU) and DSpark drafts. The
+  routed experts (~114 GiB at 1 bit) are memory-mapped on the CPU side (`--cpu-moe`), so the page cache keeps
+  the ones in use; the 111 GB Engram table is read from the SSD row by row. Images in, parallel tool calls,
+  windows of 128K, 256K or 1M, and an experimental **DSpark drafts** switch (Unsloth's 1214 drafter). About
+  242 GB of download at a pinned revision.
+- **YoungAi DeepSeek V4.1 Flash** (*experimental*): wenzhouwu's
+  [YoungAi build](https://huggingface.co/wenzhouwu/YoungAi-DeepSeek-V4.1-Flash) — a ~1.6-bit vector-quantized
+  V4.1 Flash base (113.6 GB, MTP built in) with the official n-gram tables read from the SSD and a coding
+  sidecar that brings its next token closer to the full model's (a switch). It runs the release's own
+  `ds4-server` (pinned by sha256) inside NVIDIA's CUDA 13 runtime image (pinned by digest); nothing is
+  installed on the host. The install downloads ~318 GB with a new self-contained fetcher
+  (`swapper/recipes/youngai_fetch.py`, whose text the catalog carries): every file checked against the
+  repository's hashes, the base's 40 parts joined and deleted one at a time, resumable, and official n-gram
+  shards already in the Hugging Face cache linked rather than downloaded again. 45.5 tok/s decode on the
+  author's Spark. `served()` now also reads a server's window from `context_length`.
+- **Music tab** (DGX Spark): music models as their own server on 127.0.0.1:8897, one at a time, beside the
+  chat model or instead of it, with Install, Start, Stop and a Try it panel that plays and downloads the song.
+  - **ACE-Step 1.5** (MIT): whole songs with vocals in 50+ languages, up to 10 minutes — about 8 s a song on a
+    Spark. Its published image is amd64 only, so the install builds one on the box from the project's own
+    lockfile (torch 2.10.0+cu130 for aarch64, the PyTorch LM backend).
+  - **MiniMax Music 3** and **YuE2 3B** on vLLM-Omni's `/v1/audio/speech` (they run instead of the chat
+    model: their deploy configs reserve most of the GPU), and **Stable Audio Open 1.0** on `/v1/audio/generate`
+    (instrumental, gated).
+  - A song is a job, like a video: followed in the background and kept until it's one of the newest 20.
+    Media installs can now build an image (`docker_build`) as well as pull one.
+- **Unload one model to load another.** When a picture, video, music or 3D model doesn't fit beside the chat model,
+  the refusal names the other tabs' models whose unloading would make room ("Unloading MiniMax Music 3 (Music tab)
+  would make room") and offers **Unload … and start**, which stops them and starts this one (`/api/media/start`
+  with `make_room`). A model running instead of the chat model is never unloaded this way. The Memory tab lists
+  what's **loaded now** beside the chat model, each with an **Unload** button.
+- **MedGemma 2** (*experimental*), under a new **Medical** heading below the general chat models: Google's medical
+  Gemma 4 in Unsloth's GGUFs on llama.cpp b12973 (which has the gemma4 architecture and its vision projector) —
+  medical text and images (chest X-rays, CT and MRI slices, dermatology, pathology, ophthalmology), tool calling,
+  thinking on request (a switch). **Options…** picks 26B-A4B UD-Q8_K_XL (the default), UD-Q4_K_XL or BF16, or the
+  small E4B, and a 64K or 128K window (128K is what Google validated). Not for clinical use; Google's Health AI
+  Developer Foundations terms apply. A chat card's `category` shows as a label on it.
+- **3D tab** (DGX Spark): Sandflow's **Dust** models (9B, 4B, 2B; CC BY-NC 4.0) on vLLM write a Sand3D program
+  from a description or one to four pictures, and the Swapper builds it into a GLB in a sealed executor container
+  (no network, no capabilities, an 8 GB cap), retrying a program that fails at a warmer temperature as the card
+  advises. The page shows the GLB turning on a canvas (drag to turn it), with the program and a download.
+  Blender's `bpy` has no Linux Arm build, so the executor is an x86-64 image (Python 3.13, the hash-pinned
+  lockfile of comfyui-dust's `execute` package) run under QEMU: a new Provisioning item, **x86-64 emulation**,
+  installs Ubuntu's `qemu-user-static`.
+- **More music**: **ACE-Step 1.5 XL base** (the 4B base DiT at 50 guided steps) and **Stable Audio 3 medium**
+  (instrumental, up to 380 s, gated; served from a prepared folder, the only way vLLM-Omni v0.34.0 can).
+  **ACE-Step fix:** its container now builds a writable `/app/checkpoints` of links at start, with the DiT's model
+  code copied from the checkout, and puts remote code in `HF_MODULES_CACHE=/tmp` — ACE-Step writes both into
+  folders the read-only cache can't take, and a folder it found missing would have sent it to ModelScope.
+- The process tests that read `/proc` or the Windows API are skipped on a Mac, where neither exists (CI runs them
+  on Linux and Windows).
+- **Memory tab**: what holds the box's memory and how that changed, sampled every 2 seconds with an hour kept.
+  A map of the whole memory by kind (GPU and driver allocations — on a Spark, the models' weights and KV
+  caches —, programs, shared memory, the kernel, the page cache, parked free pages, free), the same by who
+  holds it, a chart over 5, 15 or 60 minutes by kind or by container with every switch, container start and
+  stop and big jump marked, a "what changed" table, and every container's and the largest processes' memory
+  (their cgroup's own pages and page cache, and the GPU's figure where it gives one). `GET /api/memory`.
+
 ## 2026.12.9.2
 
 - **The TensorFold servers answer through the HTTPS front again.** The engine refuses a request whose `Host`
