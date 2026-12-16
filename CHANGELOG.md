@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- **GLM-5.3-Flash: an Abliterated switch on one Spark** (*experimental*, admins only, off by default). The
+  recipe's abliterated weights (`ABLIT=1`, Mia-AiLab/GLM-5.3-Flash-EXL3-4bpw-TensorFold-Ablit, pinned at
+  `57edefd2`) are a ~164 GiB 4bpw tree for two Sparks, and its `graft.py` only moves tensors between trees of one
+  layout. The switch builds a single-Spark overlay instead (`swapper/recipes/glm53_ablit.py`, which the catalog
+  carries): the 2.5bpw checkpoint with layers 15–43's EXL3 `o_proj` replaced by the Ablit weights' 29 BF16 ones,
+  served as `MODEL_SOURCE=local`. It downloads only those tensors (2.3 GiB of byte ranges out of the gated
+  repository), checks each against `ABLIT_META.json`'s sha256 (and that file against a pinned git blob id), and
+  copies the 10 shards that held the old tensors with same-length headers that leave them out, so every other
+  tensor keeps its bytes and offset; the rest are hard links (~70 GB of disk in all). TensorFold picks each
+  projection's format from what's stored and packs BF16 to 8 bits at load: ~0.5 GiB more memory, and the 768K
+  window still fits. The overlay is built once, before the first start with the switch on, as the recipe's user;
+  it needs a saved Hugging Face token whose account accepted the repository's terms. Not yet run on a Spark: the
+  recipe measured refusals and quality on the 4bpw tree, not this overlay.
+- A switch's `fetch` (the step that gets a switch's own weights before a start) now runs for recipe-script
+  cards too, as the user the recipe runs as, and can name a `done` file instead of a Hugging Face snapshot.
+
 ## 2026.12.15
 
 - **GLM-5.3-Flash, hardened for the DGX Spark.** The card now follows the recipe's 1210 release

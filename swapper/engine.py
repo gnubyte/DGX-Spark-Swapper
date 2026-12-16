@@ -733,15 +733,19 @@ class Engine:
 
     @staticmethod
     def _checkpoint_fetched(hub: Path, s: dict) -> bool:
-        """A switch's own checkpoint (its "fetch") is in the cache: a snapshot with its marker file (or config.json)."""
+        """A switch's own checkpoint (its "fetch") is ready: the file its "done" names (a weights overlay the fetch
+        builds), else a snapshot in the cache with its marker file (or config.json)."""
         f = s.get("fetch") or {}
+        if f.get("done"):
+            return Path(f["done"]).is_file()
         snaps = hub / f.get("checkpoint", "") / "snapshots"
         marker = f.get("marker") or "config.json"
         return bool(f.get("checkpoint")) and snaps.is_dir() and any((p / marker).is_file() for p in snaps.iterdir())
 
     def _fetch_switch_checkpoints(self, m: dict, home: str, env: dict, job: Job):
-        """A switch that is on and serves weights of its own (the vLLM recipe's ABLIT=1: a ~99 GiB gated checkpoint)
-        downloads them before the start, with the recipe's own download script, once."""
+        """A switch that is on and serves weights of its own (the vLLM recipe's ABLIT=1: a ~99 GiB gated checkpoint;
+        GLM-5.3-Flash's abliterated overlay) gets them before the start, once: its "fetch" command runs in the recipe's
+        folder, as the user the recipe runs as."""
         on = m.get("switches_on") or {}
         hub = Path(home) / ".cache/huggingface/hub"
         for s in self.switches_of(m):
@@ -750,11 +754,13 @@ class Engine:
                 continue
             if s.get("needs_hf_token") and not env.get("HF_TOKEN"):
                 raise SwapFailed(self.switch_blocker(m, s) or f"{s.get('label', s['name'])} needs a Hugging Face token.")
-            job.say(f"{s.get('label', s['name'])}: downloading its checkpoint first ({f.get('size', 'large')}, "
-                    "once) — this can take an hour")
+            job.say(f"{s.get('label', s['name'])}: " + (f.get("say") or f"downloading its checkpoint first "
+                    f"({f.get('size', 'large')}, once) — this can take an hour"))
             logfile = self.state_dir / f"fetch-{s['name']}-{job.id}.log"
+            argv, penv = (self.run_cmd(m, list(f["cmd"]), env) if m.get("kind") == "recipe-script"
+                          else (list(f["cmd"]), env))
             with open(logfile, "w") as fh:
-                proc = subprocess.Popen(list(f["cmd"]), cwd=m["dir"], env=env, stdout=fh, stderr=subprocess.STDOUT,
+                proc = subprocess.Popen(argv, cwd=m["dir"], env=penv, stdout=fh, stderr=subprocess.STDOUT,
                                         stdin=subprocess.DEVNULL, start_new_session=True)
                 deadline = time.time() + float(f.get("timeout", 21600))
                 while proc.poll() is None:
@@ -765,14 +771,15 @@ class Engine:
                             pass
                         proc.wait(timeout=30)
                         self.check_cancel(job)
-                        raise SwapFailed(f"{s.get('label', s['name'])}: the download timed out.")
-                    time.sleep(5)
+                        raise SwapFailed(f"{s.get('label', s['name'])}: the {f.get('what', 'download')} timed out.")
+                    time.sleep(1)
             if proc.returncode != 0 or not self._checkpoint_fetched(hub, s):
                 tail = logfile.read_text(errors="replace")[-600:]
                 gate = (f" Accept its terms at https://huggingface.co/{s['gated_repo']} (signed in to the account "
                         "whose token is saved)." if s.get("gated_repo") else "")
-                raise SwapFailed(f"{s.get('label', s['name'])}: the download failed (exit {proc.returncode}).{gate}\n{tail}")
-            job.say(f"{s.get('label', s['name'])}: checkpoint downloaded.")
+                raise SwapFailed(f"{s.get('label', s['name'])}: the {f.get('what', 'download')} failed "
+                                 f"(exit {proc.returncode}).{gate}\n{tail}")
+            job.say(f"{s.get('label', s['name'])}: " + (f.get("said") or "checkpoint downloaded."))
 
     def switch_blocker(self, m: dict, s: dict) -> str | None:
         """Why switch `s` of card `m` can't be turned on yet, or None."""
@@ -2059,6 +2066,8 @@ class Engine:
                 # a switch that is on downloads a gated file on its first start (the abliteration overlay); the
                 # token goes to the recipe's own Hugging Face download, and the log line hides it
                 env["HF_TOKEN"] = self.hf_token()
+            # a switch whose weights are built before the start (GLM-5.3-Flash's abliterated overlay) builds them now
+            self._fetch_switch_checkpoints(m, self.home, env, job)
             argv, penv = self.run_cmd(m, m.get("start") or ["bash", "./start.sh"], env)
             logfile = self.state_dir / f"start-{key}-{job.id}.log"
             job.say(f"{' '.join(m.get('start') or ['./start.sh'])} in {m['dir']}  ({shown_env(env)})")
