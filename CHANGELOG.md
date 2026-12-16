@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026.12.16
 
 - **GLM-5.3-Flash: an Abliterated switch on one Spark** (*experimental*, admins only, off by default). The
   recipe's abliterated weights (`ABLIT=1`, Mia-AiLab/GLM-5.3-Flash-EXL3-4bpw-TensorFold-Ablit, pinned at
