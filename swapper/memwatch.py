@@ -203,6 +203,7 @@ class MemWatch:
         self._containers: dict[str, dict] = {}       # name -> latest reading
         self._job: tuple[str, str] | None = None     # (job id, state) last seen
         self._last_avail: float | None = None
+        self._serving: dict | None = None            # {"key", "title", "window"} of the chat model running
 
     # ── the thread ──
     def start(self) -> "MemWatch":
@@ -249,10 +250,44 @@ class MemWatch:
             point = self._demo_point(now)
         else:
             point = self._box_point(now, slow)
+        if slow or self._serving is None:
+            self._serving = self._serving_now()
         self._events_for(point, now)
         with self._lock:
             self.points.append(point)
+        # the same point, with pressure, heat, fans and the GPU's clocks, goes to the ring on disk (crashlog.py), so
+        # the minutes before a hard crash outlive it; the hour in memory stays as it was
+        crash = getattr(self.engine, "crashlog", None)
+        if crash is not None:
+            crash.on_sample(point, self._serving)
         return point
+
+    def serving(self) -> dict | None:
+        """The chat model running (serving or loading) at the last slow sample: {"key", "title", "window"}, or None.
+        The low-memory guard reads it, so it never forks to find out."""
+        return self._serving
+
+    def _serving_now(self) -> dict | None:
+        """Which chat model runs: the status's answer when a poll left one (at most 30 s old), else the model whose
+        container is among those docker listed for this sample (the status itself costs commands and an HTTP call)."""
+        eng = self.engine
+        key = None
+        try:
+            cache = getattr(eng, "_status_cache", None)
+            if cache and time.time() - cache[0] < 30:
+                key = cache[1].get("active") or cache[1].get("loading")
+            elif engine_mod.DEMO:
+                st = eng.status()
+                key = st.get("active") or st.get("loading")
+            else:
+                running = set(self._names.values())
+                key = next((k for k, m in list(eng.models.items()) if m.get("container") in running), None)
+            m = eng.models.get(key) if key else None
+        except Exception:  # noqa: BLE001
+            return self._serving
+        if not m:
+            return None
+        return {"key": key, "title": m.get("title") or key, "window": m.get("context")}
 
     def _box_point(self, now: float, slow: bool) -> dict:
         mi = read_meminfo()

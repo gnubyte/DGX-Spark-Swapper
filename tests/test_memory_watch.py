@@ -1,6 +1,8 @@
 """Tests for the Memory tab's sampler (memwatch.py) and the memory-gate hardening around it: parked per-CPU pages
 counted as GB10 engines count them, the system map that adds up to MemTotal, containers and events over time, the
-demo's points, /api/memory, and the engine's recipe-image check, served-window fallbacks and preflight refusal.
+demo's points, /api/memory, and the engine's recipe-image check, served-window fallbacks and preflight refusal; the
+crash log's ring fed by every sample, and the last-resort low-memory guard (lowmem.py) against fake /proc and cgroup
+trees.
 
     python3 -m unittest discover -s tests -v
 """
@@ -19,7 +21,9 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "swapper"))
 
+import crashlog  # noqa: E402
 import engine as engine_mod  # noqa: E402
+import lowmem  # noqa: E402
 import memwatch  # noqa: E402
 from engine import Engine, Job, SwapFailed  # noqa: E402
 
@@ -272,6 +276,254 @@ class RobustnessTests(WatchBase):
             self.assertIn("amd64", ins.infra_actions)
             rep = ins.report()          # raised KeyError before the demo listed it
         self.assertIn("amd64", str(rep))
+
+
+def fake_proc(base: Path, avail_gib: float = 60.0, psi_full: float = 0.0, psi_some: float = 0.5,
+              fans=(2100, 2150), temp_milli: int = 66000) -> Path:
+    """A /proc and /sys tree for the ring's probes and the guard: meminfo, PSI, vmstat, a thermal zone, two fans."""
+    r = base / "root"
+    files = {
+        "proc/meminfo": f"MemTotal:       {128 * 2 ** 20} kB\nMemFree:  1000 kB\nMemAvailable:   {int(avail_gib * 2 ** 20)} kB\n",
+        "proc/pressure/memory": f"some avg10={psi_some:.2f} avg60=0.20 avg300=0.10 total=1\n"
+                                f"full avg10={psi_full:.2f} avg60=0.00 avg300=0.00 total=1\n",
+        "proc/vmstat": "oom_kill 0\nallocstall_normal 3\nallocstall_movable 4\npgscan_direct 10\n",
+        "proc/sys/kernel/random/boot_id": "11111111-2222-3333-4444-555555555555\n",
+        "sys/class/thermal/thermal_zone0/type": "soc\n",
+        "sys/class/thermal/thermal_zone0/temp": f"{temp_milli}\n",
+    }
+    for i, rpm in enumerate(fans):
+        files[f"sys/bus/acpi/devices/PNP0C0B:0{i}/fan_speed_rpm"] = f"{rpm}\n"
+    for rel, text in files.items():
+        (r / rel).parent.mkdir(parents=True, exist_ok=True)
+        (r / rel).write_text(text)
+    return r
+
+
+class StubRunner:
+    """runner(cmd, timeout, env=None): the first (substring, (rc, out)) found in the command line answers."""
+
+    def __init__(self, answers=(), default=(127, "not here")):
+        self.answers, self.default, self.calls = list(answers), default, []
+
+    def __call__(self, cmd, timeout=15, env=None):
+        self.calls.append(list(cmd))
+        line = " ".join(cmd)
+        return next((a for k, a in self.answers if k in line), self.default)
+
+
+class RingHookTests(WatchBase):
+    box = WatchTests.box
+
+    def test_every_sample_reaches_the_ring_with_the_probes_and_the_serving_model(self):
+        root = fake_proc(self.tmp, psi_some=1.25)
+        run = StubRunner([("--query-gpu", (0, "63, 90.0, 140.00, 2405, 3003"))])
+        self.eng.crashlog = crashlog.CrashLog(self.eng.state_dir, runner=run, root=root, fsync=lambda fd: None)
+        w = self.box({"glm53-spark": 100.0}, 5.0)
+        p = w.sample(now=1000.0)
+        w.sample(now=1002.0)
+        self.assertNotIn("psi", p, "the hour in memory stays as it was")
+        self.assertEqual(w.serving(), {"key": "glm53", "title": "GLM-5.3-Flash",
+                                       "window": self.eng.models["glm53"].get("context")})
+        pts = self.eng.crashlog.ring.read()
+        self.assertEqual([q["t"] for q in pts], [1000.0, 1002.0])
+        q = pts[-1]
+        self.assertAlmostEqual(q["available"], 5.0, places=1)
+        self.assertEqual(q["containers"], {"glm53-spark": 100.0})
+        self.assertEqual((q["psi"]["some10"], q["temp_c"], q["fans"]), (1.25, 66.0, [2100, 2150]))
+        self.assertEqual(q["vm"]["allocstall"], 7)
+        self.assertEqual(q["serving"], "glm53")
+        self.assertEqual(q["boot_id"], "11111111-2222-3333-4444-555555555555")
+        self.assertEqual(q["gpu"]["sm_clock_mhz"], 2405.0, "the last GPU reading rides along")
+        self.assertEqual(sum(1 for c in run.calls if c[0] == "nvidia-smi"), 1, "nvidia-smi at most every 30 s")
+        self.assertEqual(self.eng.crashlog.boots.boots()[-1]["serving"]["key"], "glm53")
+        self.assertGreaterEqual(self.eng.crashlog.ring.syncs, 2, "under 12 GiB available, every sample is fsync'd")
+
+    def test_a_broken_crash_log_never_stops_the_sample(self):
+        w = self.box({}, 60.0)
+        self.eng.crashlog = types.SimpleNamespace(on_sample=lambda *a: 1 / 0)
+        with self.assertRaises(ZeroDivisionError):
+            w.sample(now=10.0)     # memwatch's own loop catches it ...
+        real = crashlog.CrashLog(self.eng.state_dir, runner=StubRunner(), root=fake_proc(self.tmp),
+                                 fsync=lambda fd: None)
+        real.probe = lambda gpu=False: 1 / 0
+        self.eng.crashlog = real
+        self.assertIn("available", w.sample(now=12.0), "... and on_sample itself never raises")
+
+
+class GuardTests(WatchBase):
+    CID = "c" * 64
+
+    def setUp(self):
+        super().setUp()
+        self.cg_root = self.tmp / "cgroup"
+        self.scope = self.cg_root / "system.slice" / f"docker-{self.CID}.scope"
+        self.scope.mkdir(parents=True)
+        (self.scope / "cgroup.kill").write_text("")
+        p = mock.patch.object(memwatch, "CGROUP_ROOT", self.cg_root)
+        p.start()
+        self.addCleanup(p.stop)
+        self.run_ = StubRunner([("{{.Id}}", (0, self.CID + " true\n")), ("{{.State.Running}}", (0, "false")),
+                                ("docker update", (0, "glm53-spark"))])
+        self.eng.crashlog = crashlog.CrashLog(self.eng.state_dir, runner=self.run_, root=fake_proc(self.tmp),
+                                              fsync=lambda fd: None)
+        self.eng.save_state(desired="glm53")
+        self.serving = {"key": "glm53"}
+
+    def guard(self, **proc) -> lowmem.LowMemGuard:
+        root = fake_proc(self.tmp, **proc)
+        return lowmem.LowMemGuard(self.eng, root=root, runner=self.run_, serving_fn=lambda: self.serving)
+
+    def test_it_kills_the_serving_container_through_its_cgroup_when_memory_runs_out(self):
+        g = self.guard(avail_gib=1.0)
+        self.assertIsNone(g.tick(now=100.0), "one low sample isn't enough")
+        rec = g.tick(now=100.5)
+        self.assertIsNotNone(rec)
+        self.assertEqual((self.scope / "cgroup.kill").read_text(), "1")
+        self.assertEqual(rec["method"], "cgroup.kill")
+        self.assertEqual(rec["text"], "Spark Swapper stopped GLM-5.3-Flash: 1.0 GiB available, PSI full 0%")
+        self.assertIn(["docker", "update", "--restart", "no", "glm53-spark"], self.run_.calls,
+                      "docker mustn't revive it by its restart policy")
+        self.assertFalse(any(c[:2] == ["docker", "kill"] for c in self.run_.calls))
+        self.assertEqual(sum(1 for c in self.run_.calls if "{{.Id}}" in " ".join(c)), 1, "resolved once")
+        st = self.eng.load_state()
+        self.assertEqual(st["guard_stop"]["key"], "glm53")
+        self.assertIsNone(st["desired"], "it isn't brought back by itself")
+        self.assertIn("Spark Swapper stopped GLM-5.3-Flash: 1.0 GiB available", "\n".join(self.eng.activity_tail()))
+        self.assertEqual(self.eng.crash_status()["guard_stop"]["key"], "glm53")
+        self.assertEqual(len(list((self.eng.state_dir / "crashes").glob("guard-*.json"))), 1)
+        self.assertTrue(any(p.get("guard") for p in self.eng.crashlog.ring.read()), "the ring has the moment")
+        self.assertIn("guard", [e["kind"] for e in self.eng.memwatch.events_since(0)])
+        (self.scope / "cgroup.kill").write_text("")
+        self.assertIsNone(g.tick(now=101.0))
+        self.assertIsNone(g.tick(now=101.5), "never twice for one container")
+        self.assertEqual((self.scope / "cgroup.kill").read_text(), "")
+        self.serving = None             # gone; started again (docker start keeps the id), it's watched again
+        self.assertIsNone(g.tick(now=110.0))
+        self.serving = {"key": "glm53"}
+        g.tick(now=120.0)
+        self.assertIsNotNone(g.tick(now=120.5))
+        self.assertEqual((self.scope / "cgroup.kill").read_text(), "1")
+        self.assertTrue(self.eng.ack_crash("guard"))
+        self.assertIsNone(self.eng.crash_status()["guard_stop"])
+
+    def test_it_fires_on_sustained_memory_pressure(self):
+        g = self.guard(avail_gib=50.0, psi_full=55.0)
+        for t in (0.0, 0.5, 1.0, 2.0, 2.5):
+            self.assertIsNone(g.tick(now=t))
+        rec = g.tick(now=3.0)
+        self.assertIn("PSI full", rec["reason"])
+        self.assertEqual((self.scope / "cgroup.kill").read_text(), "1")
+
+    def test_it_does_nothing_when_no_model_serves_or_memory_is_above_its_floor(self):
+        g = self.guard(avail_gib=1.0, psi_full=90.0)
+        self.serving = None
+        for i in range(10):
+            self.assertIsNone(g.tick(now=i * 6.0))
+        self.assertEqual((self.scope / "cgroup.kill").read_text(), "")
+        self.assertEqual(self.run_.calls, [], "nothing to resolve, nothing run")
+        self.serving = {"key": "glm53"}
+        g = self.guard(avail_gib=4.0, psi_full=10.0)
+        for i in range(10):
+            self.assertIsNone(g.tick(now=100 + i * 0.5))
+        self.assertEqual((self.scope / "cgroup.kill").read_text(), "")
+        self.assertIsNone(self.eng.load_state().get("guard_stop"))
+
+    def test_without_a_cgroup_it_falls_back_to_docker_kill(self):
+        (self.scope / "cgroup.kill").unlink()
+        g = self.guard(avail_gib=0.8)
+        g.tick(now=1.0)
+        rec = g.tick(now=1.5)
+        self.assertEqual(rec["method"], "docker kill")
+        self.assertIn(["docker", "kill", "-s", "KILL", "glm53-spark"], self.run_.calls)
+
+    def scope_of(self, cid):
+        scope = self.cg_root / "system.slice" / f"docker-{cid}.scope"
+        scope.mkdir(parents=True, exist_ok=True)
+        (scope / "cgroup.kill").write_text("")
+        return scope
+
+    def inspect_says(self, said):
+        self.run_.answers[0] = ("{{.Id}}", (0, said))
+
+    def test_an_exited_container_is_no_target_and_a_new_one_under_its_name_is_found(self):
+        # the first start of a boot: CONTEXT=auto refuses the window and the container exits before start.sh retries;
+        # the serving list (up to 10 s old) still names the model
+        old, new = "a" * 64, "b" * 64
+        self.inspect_says(f"{old} false\n")
+        g = self.guard(avail_gib=1.0)
+        for t in (0.0, 0.5, 1.0):
+            self.assertIsNone(g.tick(now=t), "an exited container is nothing to kill")
+        self.assertIsNone(g._target)
+        # the retry's container runs under the same name, with its own scope: found at the next refresh
+        scope = self.scope_of(new)
+        self.inspect_says(f"{new} true\n")
+        self.assertIsNone(g.tick(now=6.0))
+        rec = g.tick(now=6.5)
+        self.assertEqual(rec["method"], "cgroup.kill", "the fast path, not docker kill at near-OOM")
+        self.assertEqual((scope / "cgroup.kill").read_text(), "1")
+        self.assertFalse(any(c[:2] == ["docker", "kill"] for c in self.run_.calls))
+
+    def test_a_running_container_without_a_scope_is_looked_up_again(self):
+        new = "d" * 64
+        self.inspect_says(f"{new} true\n")       # running, but its scope isn't there yet
+        g = self.guard(avail_gib=1.0)
+        self.assertIsNone(g.tick(now=0.0))
+        self.assertIsNone(g._target)
+        scope = self.scope_of(new)
+        g.tick(now=6.0)
+        self.assertIsNotNone(g.tick(now=6.5))
+        self.assertEqual((scope / "cgroup.kill").read_text(), "1")
+
+    def test_the_cached_target_is_checked_against_the_running_container_at_each_refresh(self):
+        g = self.guard(avail_gib=50.0)
+        g.tick(now=0.0)
+        self.assertEqual(g._target["id"], self.CID)
+        other = "e" * 64
+        self.scope_of(other)                        # recreated under the same name, the old scope still there
+        self.inspect_says(f"{other} true\n")
+        g.tick(now=6.0)
+        self.assertEqual(g._target["id"], other)
+
+    def test_the_killed_container_isnt_armed_on_again_while_its_scope_goes(self):
+        g = self.guard(avail_gib=1.0, psi_full=95.0)
+        g.tick(now=0.0)
+        self.assertIsNotNone(g.tick(now=0.5))
+        # the kill: its scope goes, docker says it exited, but a stale serving list still names the model
+        shutil.rmtree(self.scope)
+        self.inspect_says(f"{self.CID} false\n")
+        for i in range(1, 60):
+            self.assertIsNone(g.tick(now=0.5 + i * 0.5), "never a second firing for the same container")
+        self.assertEqual(len(list((self.eng.state_dir / "crashes").glob("guard-*.json"))), 1)
+        self.assertEqual(g._fired_for, self.CID, "kept through the empty ticks")
+        # a container with another id is a new run: watched again
+        other = "f" * 64
+        scope = self.scope_of(other)
+        self.inspect_says(f"{other} true\n")
+        g.tick(now=40.0)
+        self.assertIsNotNone(g.tick(now=40.5))
+        self.assertEqual((scope / "cgroup.kill").read_text(), "1")
+
+    def test_the_site_config_sets_it_and_the_demo_never_starts_it(self):
+        self.assertEqual(lowmem.settings({}), {"enabled": True, "gib": 1.5, "psi_full": 40.0})
+        self.assertEqual(lowmem.settings({"low_memory_guard": {"enabled": False, "gib": "2", "psi_full": 500}}),
+                         {"enabled": False, "gib": 2.0, "psi_full": 100.0})
+        self.eng.cfg["low_memory_guard"] = {"gib": 0.5}
+        g = self.guard(avail_gib=1.0)
+        g.tick(now=1.0)
+        self.assertIsNone(g.tick(now=1.5), "1.0 GiB is above a 0.5 GiB floor")
+        self.eng.cfg["low_memory_guard"] = {"enabled": False}
+        self.assertFalse(self.guard().start().running)
+        self.eng.cfg.pop("low_memory_guard")
+        with mock.patch.object(engine_mod, "DEMO", True):
+            self.assertFalse(self.guard().start().running)
+        if engine_mod.winplat.IS_WINDOWS:
+            self.assertFalse(self.guard().start().running, "never on Windows")
+            return
+        g = self.guard()
+        g.interval = 0.01
+        self.assertTrue(g.start().running, "a box with /proc/meminfo runs it")
+        g.stop()
+        g._thread.join(2)
 
 
 class ApiTests(unittest.TestCase):

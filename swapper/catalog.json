@@ -2486,7 +2486,7 @@
       ],
       "family": "glm-5.3-flash",
       "title": "GLM-5.3-Flash",
-      "tagline": "Z.AI's GLM-5.3-Flash mixture of experts in Mia's AI Lab's EXL3 quantization (2.5 bpw routed experts, native 5/6-bit dense), on TensorFold 1.3.0's native Zig/CUDA server — the 1210 release, pinned: images and video in, tool calls, thinking on request, the DFlash2 drafter, and the largest window up to 768K that fits one Spark.",
+      "tagline": "Z.AI's GLM-5.3-Flash mixture of experts in Mia's AI Lab's EXL3 quantization (2.5 bpw routed experts, native 5/6-bit dense), on TensorFold 1.3.0's native Zig/CUDA server — the 1210 release in Spark Swapper's stability fork, pinned: images and video in, tool calls, thinking on request, the DFlash2 drafter, and an auto-fitted window up to 320K that leaves the host real headroom.",
       "engine": "TensorFold 1.3.0 native (Zig) 81de26f6 + 96 patches · EXL3 2.5bpw · DFlash2 drafts",
       "experimental": true,
       "kind": "recipe-script",
@@ -2507,7 +2507,7 @@
         "DATA_DIR": "{{HOME}}/.cache/glm53-single-spark",
         "MODEL_SOURCE": "download",
         "QUANT": "2.5bpw",
-        "MEMORY_RESERVE_GIB": "4.5",
+        "MEMORY_RESERVE_GIB": "7",
         "PARALLEL": "4",
         "VISION": "1",
         "DRAFTER": "dflash2",
@@ -2520,36 +2520,36 @@
       "own_key": true,
       "container": "glm53-spark",
       "served_id": "GLM-5.3-Flash",
-      "context": 786432,
+      "context": 327680,
       "contexts": [
         {
-          "tokens": 786432,
-          "label": "768K",
+          "tokens": 327680,
+          "label": "320K",
           "pictures": false,
-          "detail": "auto-fit: the recipe tries its tuned single-Spark maximum (768K) first and, if the engine's memory check refuses it, starts once more with the largest window the memory allows and remembers it until the next reboot — four chats share one FP8 page pool",
+          "detail": "auto-fit: the recipe asks for 320K and, if the engine's memory check still refuses it, starts once more with the largest window the memory allows and remembers it until the next reboot. With Spark Swapper's fork the engine leaves the host 7 GiB instead of the recipe's 4.5, and the page pool holds about 420K tokens, so 320K usually fits the first time with room to spare (the recipe's 768K needed the thin 4.5 GiB reserve that froze a box) — four chats share one FP8 page pool",
           "env": {
             "CONTEXT": "auto",
-            "CONTEXT_MAX": "786432"
+            "CONTEXT_MAX": "327680"
           }
         },
         {
           "tokens": 262144,
           "label": "256K",
           "pictures": false,
-          "detail": "a fixed 256K window: roomier for the prompt cache and whatever else the Spark runs",
+          "detail": "a fixed 256K cap a chat: one long chat can't take the whole page pool (the pool itself still takes the memory the reserve leaves)",
           "env": {
             "CONTEXT": "262144",
-            "CONTEXT_MAX": "786432"
+            "CONTEXT_MAX": "327680"
           }
         },
         {
           "tokens": 131072,
           "label": "128K",
           "pictures": false,
-          "detail": "a fixed 128K window: the lightest — the page pool and prompt cache have the most room",
+          "detail": "a fixed 128K cap a chat: the lightest — four 128K chats fit the pool together, and the prompt cache has the most room",
           "env": {
             "CONTEXT": "131072",
-            "CONTEXT_MAX": "786432"
+            "CONTEXT_MAX": "327680"
           }
         }
       ],
@@ -2656,8 +2656,8 @@
       "start_timeout_s": 3600,
       "eta": "a few minutes once the image is built (it loads ~100 GiB of weights; the first start also hashes the checkpoint once, and an auto-fit retry adds one more load)",
       "openclaw_provider": "glm53",
-      "openclaw_model_name": "GLM-5.3-Flash (TensorFold 1210, EXL3 2.5bpw, DFlash2, 768K ctx)",
-      "openclaw_context": 786432,
+      "openclaw_model_name": "GLM-5.3-Flash (TensorFold 1210, EXL3 2.5bpw, DFlash2, 320K ctx)",
+      "openclaw_context": 327680,
       "perf": {
         "decode": 44.7,
         "decode_concurrent": 76.0,
@@ -2673,20 +2673,20 @@
         "state_mib": 638,
         "streams": 1,
         "kv_basis": "one chat",
-        "source": "the 1210 recipe's figure for the 2.5bpw EXL3 checkpoint at TP=1: 94.76 GiB on disk, ~100.29 GiB in memory. The KV cache is one shared pool of 512-row FP8 pages (3.40 MiB a page, 6.80 KiB a token) that the engine sizes from the memory it has (MemAvailable plus parked pages, less MEMORY_RESERVE_GIB 4.5); this counts one full 768K chat at 6.80 KiB a token, the rest of the pool (~806K tokens, 5.22 GiB) being the engine's. Each stream carries ~638 MiB of fixed state (KDA, rings; the recipe's table); the recipe runs four. The DFlash2 drafter adds ~2 GiB and the prompt cache 1 GiB (KV_SHARE=2)"
+        "source": "the 1210 recipe's figure for the 2.5bpw EXL3 checkpoint at TP=1: 94.76 GiB on disk, ~100.29 GiB in memory. The KV cache is one shared pool of 512-row FP8 pages (3.40 MiB a page, 6.80 KiB a token) that the engine sizes from the memory it has (MemAvailable plus parked pages, less MEMORY_RESERVE_GIB: 7 GiB with Spark Swapper's fork, which leaves a pool of about 2.7 GiB, ~420K tokens); this counts one full 320K chat at 6.80 KiB a token. Each stream carries ~638 MiB of fixed state (KDA, rings; the recipe's table); the recipe runs four. The DFlash2 drafter adds ~2 GiB and the prompt cache 1 GiB (KV_SHARE=2)"
       },
       "speed_model": {
         "read_gb_per_token": 2.0,
         "efficiency": 0.5
       },
-      "repo": "https://github.com/MiaAI-Lab/GLM-5.3-Flash-1210-DGX-Spark",
+      "repo": "https://github.com/gnubyte/GLM-5.3-Flash-1210-DGX-Spark",
       "notes": [
-        "Experimental. The card follows MiaAI-Lab/GLM-5.3-Flash-1210-DGX-Spark (the Single-DGX-Spark recipe, renamed for its 1210 release) pinned at ccfc2be6: TensorFold 1.3.0 (81de26f6) with 96 engine patches. The pin matters: the engine image's tag is a hash of the patches, so an unpinned checkout that moved would rebuild the engine (about an hour) in the middle of a switch. Install builds it once (~40 GiB of image) and a switch refuses to start until the pinned image is there.",
+        "Experimental. The card follows Spark Swapper's fork of MiaAI-Lab/GLM-5.3-Flash-1210-DGX-Spark (github.com/gnubyte/GLM-5.3-Flash-1210-DGX-Spark), pinned: the 1210 recipe at ccfc2be6 \u2014 TensorFold 1.3.0 (81de26f6) with 96 engine patches \u2014 plus the fork's stability changes to its scripts only (more memory headroom, a memory guard that acts within a second and kills the engine, a heat wait, caps on video tokens and queued requests). The engine image is the same as the upstream recipe's (its tag hashes only the patches and the Dockerfile), so no rebuild. The pin matters: an unpinned checkout that moved would rebuild the engine (about an hour) in the middle of a switch. Install builds it once (~40 GiB of image), a switch refuses to start until the pinned image is there, and a box with the older checkout is asked to Update first.",
         "The checkpoint is Mia's AI Lab's EXL3 2.5bpw quantization of zai-org/GLM-5.3-Flash (~95 GiB on disk, ~100 GiB in memory). The DFlash2 drafter (incoai/GLM-5.3-Flash-DFlash2) is CC BY-NC-ND 4.0 — non-commercial; turn the DFlash2 drafts switch off (DRAFTER=none) to serve without it. The 2.5bpw checkpoint has no MTP layer, so DRAFTER=mtp is not an option here.",
-        "One Spark, one rank (TP=1). The recipe's two- and four-Spark modes, its 4bpw and block-FP8 checkpoints need more than this box, so they aren't offered. Its gated abliterated weights are the 4bpw tree too, so the Abliterated switch (admins only, experimental) builds a single-Spark overlay instead: the 2.5bpw checkpoint with the Ablit weights' 29 edited o_proj tensors in place of its own (see the switch). The 768K choice auto-fits: if the engine refuses 768K for memory, the recipe starts once more at the largest window that fits and remembers it for this boot (OpenClaw is then told the window the server reports).",
-        "Nothing else fits beside it: the engine sizes its KV pool from whatever memory is free when it starts, keeping only MEMORY_RESERVE_GIB (4.5 GiB). The recipe refuses to start with under 100 GiB available (MemAvailable plus parked pages) and its memory guard stops the server if available memory stays under 2.5 GiB for 4 s — so pictures, video, music and the voice NIM are paused while it serves.",
+        "One Spark, one rank (TP=1). The recipe's two- and four-Spark modes, its 4bpw and block-FP8 checkpoints need more than this box, so they aren't offered. Its gated abliterated weights are the 4bpw tree too, so the Abliterated switch (admins only, experimental) builds a single-Spark overlay instead: the 2.5bpw checkpoint with the Ablit weights' 29 edited o_proj tensors in place of its own (see the switch). The 320K choice auto-fits: if the engine refuses it for memory, the recipe starts once more at the largest window that fits and remembers it for this boot (OpenClaw is then told the window the server reports). The recipe's own 768K maximum isn't offered: it fits only with the 4.5 GiB reserve, and that thin margin is what let a box run out of memory and freeze.",
+        "Nothing else fits beside it: the engine sizes its KV pool from whatever memory is free when it starts, keeping MEMORY_RESERVE_GIB (7 GiB with the fork, up from the recipe's 4.5: on GB10's unified memory the host's own programs and the engine's later allocations — image scratch, request bodies — all come out of that reserve, and too little froze a box). The recipe refuses to start with under 100 GiB available (MemAvailable plus parked pages). The fork's memory guard checks every second without starting other programs and kills the engine outright when available memory falls under 2 GiB, or stays under 3.5 GiB (or the kernel reports a 25% memory stall) for 2 s; the container is the kernel OOM killer's first choice; and Spark Swapper's own low-memory guard kills it at 1.5 GiB. Pictures, video, music and the voice NIM are paused while it serves.",
         "The server checks the API key (TENSORFOLD_API_KEY, which Spark Swapper sets). It binds to 127.0.0.1; other machines reach it through the HTTPS front, whose proxied Host is the box's public address — the card passes that address as --allowed-host so the engine's loopback Host guard (a DNS-rebinding check) accepts it instead of answering 403. Thinking is off by default. Images go in as image_url parts and video as video_url parts (the image is built with FFmpeg). The tool-call guard (on) turns stray <tool_call> text into real tool calls.",
-        "Logs: the recipe keeps the running server's log in logs/current/rank0.log (and memguard.log) in its folder, and archives the newest ten on stop."
+        "Logs: the recipe keeps the running server's log in logs/current/rank0.log (and memguard.log) in its folder and archives the newest ten on stop; the fork also keeps logs/memguard-samples.log (available memory, memory stall and temperature every 5 s, every second when memory runs low), which survives a crash. Settings \u25b8 Diagnostics \u25b8 Export crash log collects these with the kernel log and Spark Swapper's own on-disk samples."
       ],
       "install": {
         "requires": [
@@ -2699,9 +2699,9 @@
         "steps": [
           {
             "do": "git",
-            "url": "https://github.com/MiaAI-Lab/GLM-5.3-Flash-1210-DGX-Spark.git",
+            "url": "https://github.com/gnubyte/GLM-5.3-Flash-1210-DGX-Spark.git",
             "dir": "{{HOME}}/GLM-5.3-Flash-1210-DGX-Spark",
-            "ref": "ccfc2be6681f76d3dcd9bc1e83865cccc8ec5a00"
+            "ref": "3a75d82dd7894bf791267c45649dcb899125a688"
           },
           {
             "do": "hf_snapshot",
@@ -2766,6 +2766,10 @@
         "ready": [
           {
             "file": "{{HOME}}/GLM-5.3-Flash-1210-DGX-Spark/start.sh"
+          },
+          {
+            "git_head": "{{HOME}}/GLM-5.3-Flash-1210-DGX-Spark",
+            "ref": "3a75d82dd7894bf791267c45649dcb899125a688"
           },
           {
             "file": "{{HOME}}/.cache/glm53-single-spark/model/config.json"

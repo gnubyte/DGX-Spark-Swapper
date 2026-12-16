@@ -139,7 +139,7 @@ class AblitSwitchCatalogTests(unittest.TestCase):
         self.assertFalse(eng.needs_hf_token(eng.models["glm53"]))
         off = eng.preview("glm53", None, {"ablit": False})
         self.assertEqual(off["env"]["MODEL_DIR"], "/home/pat/.cache/glm53-single-spark/model")
-        # memory: a little more weight, and the default 768K window still fits the gate
+        # memory: a little more weight, and the default window still fits the gate
         self.assertEqual(on["memory"]["weights_gib"], 100.76)
         self.assertEqual(off["memory"]["weights_gib"], 100.29)
         plan = memplan.memory_plan(on, hardware.NVIDIA_GB10, on["context"])

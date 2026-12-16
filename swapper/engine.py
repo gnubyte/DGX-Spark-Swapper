@@ -427,6 +427,11 @@ class Engine:
         self.threed = media_mod.Media(self, "threed")        # the 3D tab (DGX Spark: Sandflow's Dust on vLLM)
         import memwatch as memwatch_mod        # the Memory tab's sampler (started by the app, or the first read)
         self.memwatch = memwatch_mod.MemWatch(self)
+        import crashlog as crashlog_mod        # its ring on disk, the boot record and the crash-log bundle
+        self.crashlog = crashlog_mod.CrashLog(self.state_dir)
+        import lowmem as lowmem_mod            # the last-resort low-memory guard (started by the app beside memwatch)
+        self.lowmem = lowmem_mod.LowMemGuard(self)
+        self.last_crash: dict | None = None    # the previous boot's unclean end (check_previous_boot), for the banner
 
     # ── persistent state ──
     @property
@@ -1066,6 +1071,36 @@ class Engine:
     def image_exists(self, name: str) -> bool:
         return sh(["docker", "image", "inspect", name], timeout=15)[0] == 0
 
+    @staticmethod
+    def git_head(d: Path) -> str:
+        """The commit a checkout has out (read from .git, so no git runs as root in the box user's repository)."""
+        try:
+            head = (d / ".git" / "HEAD").read_text().strip()
+            if head.startswith("ref: "):
+                ref = head[5:]
+                p = d / ".git" / ref
+                if p.is_file():
+                    return p.read_text().strip()
+                for line in (d / ".git" / "packed-refs").read_text().splitlines():
+                    if line.endswith(" " + ref):
+                        return line.split()[0]
+                return ""
+            return head
+        except OSError:
+            return ""
+
+    def git_head_ready(self, check: dict) -> tuple[bool, str]:
+        """A recipe the card pins to a commit whose scripts changed but whose engine image didn't (so the image check
+        alone would pass): the checkout must have that commit out, or an Update is asked for before the next start."""
+        d = Path(check.get("git_head") or "")
+        want = str(check.get("ref") or "")
+        have = self.git_head(d)
+        if not have:
+            return False, f"recipe not at {d}"
+        if want and not have.startswith(want) and not want.startswith(have):
+            return False, f"the recipe is at {have[:8]}, the card pins {want[:8]} — press Update"
+        return True, ""
+
     def recipe_image_ready(self, check: dict, m: dict | None = None) -> tuple[bool, str]:
         """A recipe whose engine image is tagged with a hash of its own inputs (the GLM recipe's
         tensorfold-glm53-spark:<patch hash>): the recipe says which tag it would run ("label_cmd", run in its folder,
@@ -1224,6 +1259,8 @@ class Engine:
             return ok, "" if ok else f"image {check['docker_image_or_container']} not pulled"
         if "recipe_image" in check:
             return self.recipe_image_ready(check, m)
+        if "git_head" in check:
+            return self.git_head_ready(check)
         if "hf_files" in check:
             missing = [f["path"] for f in m.get("files", []) if not self.file_verified(f["repo"], f["path"])]
             if missing:
@@ -1628,6 +1665,8 @@ class Engine:
         }
         if self.platform == hardware.AMD_STRIX_HALO:
             out["gpu"] = {"vram_gib": 0.5, "gtt_gib": 108.0, "total_gib": 108.5} if DEMO else hardware.amd_gpu_memory()
+        # a hard crash of the boot before this one, the low-memory guard's last stop and a latched GPU: the banners
+        out.update(self.crash_status(st))
         # the memory and bandwidth views: what bounds the decode speed, and what holds the memory now (estimates)
         out["bandwidth"] = self.bandwidth()
         try:
@@ -2061,6 +2100,7 @@ class Engine:
                                         stdin=subprocess.DEVNULL, start_new_session=True)
             self._wait_healthy(key, job, timeout + 120, proc=proc, logfile=logfile)
         elif kind == "recipe-script":
+            self.keep_crashed_run(key)
             env = {"PORT": self.api_port, **(m.get("env") or {}), **PRIVACY_ENV}
             if self.needs_hf_token(m) and self.hf_token():
                 # a switch that is on downloads a gated file on its first start (the abliteration overlay); the
@@ -2960,11 +3000,96 @@ class Engine:
         self.activity(f"Pictures turned {'on' if enabled else 'off'} ({by})")
         return self.pictures_status()
 
+    # ── crashes: the boot before this one, the low-memory guard ──
+    def check_previous_boot(self) -> dict | None:
+        """Judge how the boot before this one ended (crashlog.Boots.previous_boot; journalctl the first time, then
+        its kept verdict) and keep the banner's summary in last_crash when it ended without a shutdown."""
+        try:
+            v = self.crashlog.previous_boot()
+        except Exception as e:  # noqa: BLE001 — never stops the service
+            self.activity(f"Couldn't judge how the last boot ended: {e}")
+            return None
+        import crashlog as crashlog_mod
+        summary = crashlog_mod.crash_summary(v)
+        if summary and summary.get("key") in self.models and not summary.get("title"):
+            summary["title"] = self.models[summary["key"]]["title"]
+        self.last_crash = summary
+        return summary
+
+    def crash_status(self, st: dict | None = None) -> dict:
+        """The status's "last_crash" (until dismissed), "guard_stop" (the low-memory guard's last stop, until
+        dismissed) and "critical" (a latched GPU or a chip at 100 °C, from the last memory sample). Never raises."""
+        st = self.load_state() if st is None else st
+        out = {"last_crash": None, "guard_stop": None, "critical": []}
+        try:
+            if DEMO and self.last_crash is None:
+                self.check_previous_boot()
+            lc = self.last_crash
+            if lc and st.get("crash_ack") != lc.get("boot_id"):
+                out["last_crash"] = lc
+            gs = st.get("guard_stop")
+            if isinstance(gs, dict) and st.get("guard_ack") != gs.get("t"):
+                out["guard_stop"] = gs
+            out["critical"] = self.crashlog.critical()
+        except Exception:  # noqa: BLE001 — the banners never break the status poll
+            pass
+        return out
+
+    def ack_crash(self, what: str = "crash") -> bool:
+        """Dismiss the banner of the previous boot's crash ("crash") or of the guard's last stop ("guard")."""
+        st = self.load_state()
+        if what == "guard":
+            gs = st.get("guard_stop")
+            if not isinstance(gs, dict):
+                return False
+            self.save_state(guard_ack=gs.get("t"))
+        else:
+            if not self.last_crash:
+                return False
+            self.save_state(crash_ack=self.last_crash.get("boot_id"))
+        self._status_cache = None
+        return True
+
+    def note_guard_stop(self, rec: dict):
+        """The low-memory guard killed the serving model: say so, keep it from coming back by itself (a restart of
+        the Swapper would bring the last chosen model back) and let the next status poll see it gone."""
+        self.activity(rec.get("text") or f"Spark Swapper stopped {rec.get('title')}: memory ran out")
+        try:
+            self.memwatch._add("guard", rec.get("text") or "low-memory guard", rec.get("t") or time.time())
+        except Exception:  # noqa: BLE001
+            pass
+        st = self.load_state()
+        self.save_state(guard_stop={k: rec.get(k) for k in ("t", "key", "title", "available_gib", "psi_full",
+                                                            "reason", "method", "text")},
+                        **({"desired": None} if st.get("desired") == rec.get("key") else {}))
+        self._status_cache = None
+
+    def keep_crashed_run(self, key: str) -> list[str]:
+        """Before a recipe card starts again: its container's log and inspect, if the last run exited without the
+        Swapper stopping it (a crash, a kill, the box going down) — the recipe's own cleanup would remove them."""
+        m = self.models.get(key) or {}
+        if not m.get("container") or DEMO:
+            return []
+        import crashlog as crashlog_mod
+        try:
+            prev = self.crashlog.boots._verdict_for or (self.last_crash or {}).get("boot_id")
+            got = crashlog_mod.keep_exited_run(self.state_dir, m["container"], self.crashlog.boots.current,
+                                               secrets=crashlog_mod.secrets_of(self), prev_boot=prev,
+                                               boot_start=crashlog_mod.boot_started(self.crashlog.root))
+        except Exception:  # noqa: BLE001 — never holds up a start
+            return []
+        if got:
+            self.activity(f"Kept the log of {m['title']}'s last run (its container had exited) in "
+                          f"{Path(got[0]).parent}")
+        return got
+
     # ── boot reconcile ──
     def reconcile_at_boot(self):
         """Bring the last chosen model back (see _reconcile_model), then the voice NIM Vision Server was using, then
         the picture and video servers that ran beside it: after the model, so a loading model always gets its memory
-        first. Downloads whose pin moved to a new commit are linked into it first (carry_pins)."""
+        first. Downloads whose pin moved to a new commit are linked into it first (carry_pins). How the last boot
+        ended is judged first: a model that served when the box went down isn't started again by itself."""
+        self.check_previous_boot()
         try:
             self.carry_pins()
         except Exception as e:  # noqa: BLE001 — never stops the service
@@ -3004,6 +3129,30 @@ class Engine:
             except Exception as e:  # noqa: BLE001 — never stops the service
                 self.activity(f"{media.tab}: couldn't start it at boot: {e}")
 
+    def _hold_docker_after_crash(self, keys: list) -> str:
+        """The boot breaker for docker-kind models: dockerd starts their containers by itself at boot (restart=
+        unless-stopped), before the Swapper runs. Turn that policy off and stop the container if it already runs, so
+        the model the box went down with stays off. What was done, as a clause for the activity line ("" when none
+        of `keys` is a docker-kind model)."""
+        said = []
+        for key in dict.fromkeys(k for k in keys if k):
+            m = self.models.get(key) or {}
+            if m.get("kind") not in DOCKER_KINDS or not m.get("container"):
+                continue
+            c = m["container"]
+            rc, out = sh(["docker", "update", "--restart", "no", c], timeout=20)
+            if c in self.running_containers():
+                rc2, out2 = sh(["docker", "stop", "-t", "60", c], timeout=90)
+                said.append(f"docker had started {m.get('title') or key} again by itself at boot: stopped it"
+                            + ("" if rc2 == 0 else f" (docker stop failed: {out2.strip()[-200:]})")
+                            + " and turned off its restart policy" + ("" if rc == 0 else " (that failed)"))
+            elif rc == 0:
+                said.append(f"turned off docker's restart policy for {m.get('title') or key}, so it stays stopped")
+            else:
+                said.append(f"couldn't turn off docker's restart policy for {m.get('title') or key}: "
+                            f"{out.strip()[-200:]}")
+        return "; " + "; ".join(said) if said else ""
+
     def _reconcile_model(self):
         """If nothing is serving a few minutes after the service starts, bring
         up the model that was last chosen. Docker already revives SGLang on its
@@ -3019,6 +3168,17 @@ class Engine:
             return
         desired = self.load_state().get("desired")
         if desired not in self.models:
+            return
+        crash = self.last_crash
+        if crash and crash.get("key") and not self.cfg.get("boot_autostart_after_crash", False):
+            # the box went down hard while a model served: starting it again could take it down again, unwatched
+            crash["autostart_blocked"] = desired
+            title = crash.get("title") or self.models.get(crash["key"], {}).get("title") or crash["key"]
+            import crashlog as crashlog_mod
+            said = self._hold_docker_after_crash([crash["key"], desired])
+            self.activity(f"The box went down at {crashlog_mod._when(crash.get('t'))} while {title} was serving; "
+                          f"not starting {self.models[desired]['title']} again by itself{said} (start it on the "
+                          "Models tab, or set boot_autostart_after_crash)")
             return
         time.sleep(120)
         if self.job and self.job.state == "running":
