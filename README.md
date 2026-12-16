@@ -300,8 +300,23 @@ free first. The server checks the API key (`TENSORFOLD_API_KEY`, which Spark Swa
 127.0.0.1; other machines reach it through the HTTPS front, which proxies the request under the box's public
 address as its `Host`. The engine refuses a `Host` it doesn't recognise on a loopback bind (a DNS-rebinding
 check), so the card passes that address as `--allowed-host` — without it the first request from another
-machine comes back a 403. The recipe's two-Spark and four-Spark modes, its block-FP8 and 4bpw checkpoints
-and its gated abliterated weights need more than this box or a gated download, so they aren't offered here.
+machine comes back a 403. The recipe's two-Spark and four-Spark modes and its block-FP8 and 4bpw checkpoints
+need more than this box, so they aren't offered here.
+
+**Abliterated** (off; *experimental*, admins only): the recipe's own abliterated weights (`ABLIT=1`,
+[Mia-AiLab/GLM-5.3-Flash-EXL3-4bpw-TensorFold-Ablit](https://huggingface.co/Mia-AiLab/GLM-5.3-Flash-EXL3-4bpw-TensorFold-Ablit):
+drowzeys's Keys tensors, layers 15–43's attention output projections with the refusal direction projected out)
+are a ~164 GiB 4bpw tree that needs two Sparks. The switch serves them on one instead: before the first start
+it builds an overlay of the 2.5bpw checkpoint in `~/.cache/glm53-single-spark/model-ablit` with those 29 BF16
+`o_proj` tensors in place of its own 5-bit EXL3 ones, and the recipe serves it as `MODEL_SOURCE=local`. Only the 29
+tensors are downloaded (2.3 GiB of byte ranges, never the whole repository), each checked against the sha256 the
+repository's `ABLIT_META.json` records for it (that file against a pinned git blob id). The 10 shards that held
+those layers are copied with headers that leave the old tensors out, their data unchanged; the rest are hard
+links, so the overlay costs ~70 GB of disk. TensorFold reads each projection in the format it's stored in, and
+packs BF16 ones to 8 bits at load, so it takes ~0.5 GiB more memory (~100.8 GiB). *The model has had its safety
+refusals removed.* The weights are gated: accept their Responsible Use Agreement on Hugging Face while signed in,
+and save a read token on **Settings ▸ Hugging Face**. The recipe measured its refusal and quality numbers on the
+4bpw tree across two Sparks, not on this overlay.
 
 Weights live in the shared Hugging Face cache (`~/.cache/huggingface/hub`), so two models
 that use the same checkpoint — the Flash Next recipe and the vLLM FP4 card — take the disk

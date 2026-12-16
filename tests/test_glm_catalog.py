@@ -91,7 +91,7 @@ class GlmCardTests(unittest.TestCase):
 
     def test_the_switches(self):
         names = [s["name"] for s in CARD["switches"]]
-        self.assertEqual(sorted(names), ["dflash2", "thinking", "toolguard"])
+        self.assertEqual(sorted(names), ["ablit", "dflash2", "thinking", "toolguard"])  # ablit: test_glm_ablit.py
         by = {s["name"]: s for s in CARD["switches"]}
         # thinking: off by default (the recipe's THINKING=0), on sets THINKING=1
         th = by["thinking"]
@@ -211,7 +211,7 @@ class GlmCardTests(unittest.TestCase):
         self.assertEqual(m["context"], 786432)
         self.assertIs(m["own_key"], True)
         # the default choices: thinking off, DFlash2 on
-        self.assertEqual(m["switches_on"], {"thinking": False, "dflash2": True, "toolguard": True})
+        self.assertEqual(m["switches_on"], {"thinking": False, "dflash2": True, "toolguard": True, "ablit": False})
         # the env the recipe is started with carries the key and the tuned settings
         self.assertEqual(m["env"]["TENSORFOLD_API_KEY"], "sk-test")
         self.assertEqual(m["env"]["DATA_DIR"], "/home/pat/.cache/glm53-single-spark",
