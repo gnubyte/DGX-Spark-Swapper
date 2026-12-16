@@ -11,12 +11,58 @@
   repository), checks each against `ABLIT_META.json`'s sha256 (and that file against a pinned git blob id), and
   copies the 10 shards that held the old tensors with same-length headers that leave them out, so every other
   tensor keeps its bytes and offset; the rest are hard links (~70 GB of disk in all). TensorFold picks each
-  projection's format from what's stored and packs BF16 to 8 bits at load: ~0.5 GiB more memory, and the 768K
+  projection's format from what's stored and packs BF16 to 8 bits at load: ~0.5 GiB more memory, and the default
   window still fits. The overlay is built once, before the first start with the switch on, as the recipe's user;
   it needs a saved Hugging Face token whose account accepted the repository's terms. Not yet run on a Spark: the
   recipe measured refusals and quality on the 4bpw tree, not this overlay.
+- **GLM-5.3-Flash: a host that kept freezing.** A Spark serving it froze hard (powered, unresponsive) after about
+  30 minutes of agent use, with ~5.8 GB available and the recipe's memory guard silent. The card now runs
+  [Spark Swapper's stability fork](https://github.com/gnubyte/GLM-5.3-Flash-1210-DGX-Spark) of the recipe, pinned
+  at `3a75d82d` (the 1210 recipe at `ccfc2be6` plus script-only changes; the engine image is the same, so nothing
+  rebuilds):
+  - the engine leaves the host 7 GiB instead of 4.5 (`MEMORY_RESERVE_GIB`), so the window is now an auto-fitted
+    **320K** (the page pool holds ~420K tokens); the recipe's 768K fits only with the thin reserve that froze it;
+  - a memory guard that checks every second without starting other programs, and kills the engine outright under
+    2 GiB, or under 3.5 GiB for 2 s, or at a sustained memory stall (it used to wait 4 s under 2.5 GiB, then stop
+    gracefully for up to a minute); its samples (memory, stall, temperature) survive a crash;
+  - the container is the kernel OOM killer's first choice; video tokens and queued requests are capped; prompt
+    passes wait while the chip is over 90 °C; the engine's memory-pressure governor is on;
+  - `CONTEXT=auto` now retries the engine's "other streams' fixed parts" refusal instead of exiting silently.
+  A box on the older checkout is asked to **Update** before its next start (a new `git_head` ready check), and the
+  installer points the checkout's origin at the fork.
+- **Provisioning ▸ Crash safety** (optional, on a Spark): earlier memory reclaim (`vm.min_free_kbytes` 512 MiB,
+  `vm.watermark_scale_factor` 20; about 1 GiB less for model KV pools), a panic after a task hung for 5 minutes with
+  a reboot 3 minutes later (`kernel.hung_task_panic`, `kernel.panic=180`: the chip cools first), the journal kept
+  and synced every 15 s, and chrony without `rtcsync` in place of systemd-timesyncd (servers carried over), so the
+  kernel never writes the hardware clock — a write that can latch a GB10's GPU near 611 MHz until AC power is
+  removed.
+- **The GB10 latch, seen without fans.** Diagnostics flags it when the GPU is busy but stays under 900 MHz for
+  about a minute and a half (nvidia-smi now also reads utilisation), for boxes whose firmware exposes no fan
+  readings; the fan check stays for those that do.
 - A switch's `fetch` (the step that gets a switch's own weights before a start) now runs for recipe-script
   cards too, as the user the recipe runs as, and can name a `done` file instead of a Hugging Face snapshot.
+- **Crash logs and diagnostics.** A box that goes down hard (unified memory exhausted, a thermal or power-off by
+  the embedded controller, a GB10 firmware fault) now leaves decisive evidence, and the memory side is guarded:
+  - every Memory-tab sample also goes to a ring on disk (`state_dir/memring`, 48 h), with memory pressure (PSI),
+    OOM-kill and reclaim-stall counters, the hottest thermal zone, the fans and (every 30 s) the GPU's
+    temperature, power and clocks; it's fsync'd every 10 s, and on every sample while memory is short, under
+    pressure or hot. The Memory tab can show the last hour of the boot before this one.
+  - the boot record (`boots.json`) and a verdict on the previous boot (`crashes/<boot id>.json`, from the record,
+    the ring and that boot's journal); a boot is clean only when the host shuts down (SIGTERM while
+    `systemctl is-system-running` says `stopping`), never on a service restart.
+  - after an unclean end while a model served, that model isn't started again at boot
+    (`boot_autostart_after_crash`, off by default); the Models and Memory tabs show a banner with Export crash log,
+    Start it anyway and Dismiss, and `/api/status` carries `last_crash`.
+  - a last-resort low-memory guard (`lowmem.py`): every 0.5 s, from `/proc` alone; under 1.5 GiB available for
+    two looks, or PSI full ≥ 40 % for 3 s, while a model serves, it kills the serving container's cgroup at once
+    (`cgroup.kill`, else `docker kill -s KILL`), keeps Docker from reviving it and records why
+    (`low_memory_guard` in the site config).
+  - a recipe card's exited container has its `docker logs --timestamps` and redacted `docker inspect` copied to
+    `crashes/<boot id>/` before the next start, so the recipe's cleanup can't erase the crashed run's log.
+  - Settings ▸ Diagnostics: health findings with fixes (a GPU latched at its fail-safe clock, a journal that isn't
+    kept or syncs every 5 minutes, thin headroom, heat, an unclean last boot), **Keep the last minutes before a
+    crash** (journald `Storage=persistent`, `SyncIntervalSec=15s`) and **Export crash log**, a redacted
+    `.tar.gz` of all of it (`GET /api/diagnostics/export`, admins signed in to the page only).
 
 ## 2026.12.15
 

@@ -6,6 +6,8 @@
   "nginx_port": 11443,
   "public_host": "{{PUBLIC_HOST}}",
   "boot_autostart": true,
+  "boot_autostart_after_crash": false,
+  "low_memory_guard": {"enabled": true, "gib": 1.5, "psi_full": 40},
   "platform": "auto",
   "hidden_models": [],
 

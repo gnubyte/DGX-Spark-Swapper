@@ -351,7 +351,7 @@ function switchTab(name, anchor) {
   if (name === "connect") loadConnect(anchor);
   if (name === "provision") pollProvisioning();
   if (name === "users" && me.role === "admin") loadUsers();
-  if (name === "settings" && me.role === "admin") { loadUpdates(); loadHfToken(); loadNgcKey(); }
+  if (name === "settings" && me.role === "admin") { loadUpdates(); loadHfToken(); loadNgcKey(); loadDiagnostics(); }
 }
 
 document.querySelectorAll(".tab").forEach((t) =>
@@ -541,6 +541,7 @@ function render() {
   $("mem-text").textContent = `${(mem.total - mem.available).toFixed(0)} / ${mem.total.toFixed(0)} GiB`;
   renderMemoryUse(s);   // what holds it, when the status says (else the plain bar above)
   insteadBanner($("models-instead"), s);
+  crashBanners($("models-crash"), s, s);
   const front = s.front || { up: s.nginx, enforces_key: false };
   $("h-nginx").className = `dot ${front.up ? (front.enforces_key ? "ok" : "warn") : "bad"}`;
   $("h-nginx-label").textContent = isWin()
@@ -2104,6 +2105,135 @@ function renderProvJob(job) {
   if (job.state === "failed") $("prov-log-wrap").open = true;
 }
 
+/* ───────────── settings: diagnostics (GET /api/diagnostics, crashlog.py) ───────────── */
+
+const DIAG_LEVEL = { critical: "bad", warn: "warn", info: "" };
+
+async function loadDiagnostics() {
+  if (activeTab !== "settings" || isWin()) return;
+  let d;
+  try { d = await api("/api/diagnostics"); } catch (e) {
+    if (e.status === 401) return boot();
+    $("diag-sub").textContent = e.message;
+    return;
+  }
+  renderDiagnostics(d);
+}
+
+function renderDiagnostics(d) {
+  const list = $("diag-findings");
+  list.replaceChildren();
+  const findings = d.health || [];
+  $("diag-sub").textContent = findings.some((f) => f.level === "critical") ? "needs attention"
+    : findings.some((f) => f.level === "warn") ? "something to look at" : "all clear";
+  if (!findings.length) list.append(el("li", "muted small", "Nothing looks wrong: the journal is kept, the fans spin, the GPU runs at full clock and there's memory to spare."));
+  for (const f of findings) {
+    const li = el("li", `note slim ${DIAG_LEVEL[f.level] || ""}`);
+    li.append(el("strong", "", f.title), el("p", "small", f.detail));
+    if (f.fix) li.append(el("p", "small crash-fix", f.fix));
+    if (f.action === "journald") {
+      const b = el("button", "btn ghost small", "Keep the last minutes before a crash");
+      b.type = "button";
+      b.addEventListener("click", fixJournal);
+      li.append(b);
+    }
+    list.append(li);
+  }
+  const j = d.journal;
+  if (j) {
+    const sync = j.sync_s >= 120 ? `${+(j.sync_s / 60).toFixed(1)} minutes` : `${+j.sync_s.toFixed(1)} seconds`;
+    $("diag-journal").textContent = `System journal: ${j.persistent ? "kept across reboots" : "lost at every reboot"} ` +
+      `(Storage=${j.storage}), written to the disk every ${sync}.`;
+    $("btn-diag-journal").hidden = j.persistent && j.sync_s < 60;
+  } else {
+    $("diag-journal").textContent = "";
+    $("btn-diag-journal").hidden = true;
+  }
+  const r = d.ring || {};
+  $("diag-ring").textContent = r.first_t
+    ? `Memory samples on disk from ${new Date(r.first_t * 1000).toLocaleString()} to ${fmtClock(r.last_t)} ` +
+      `(${r.segments} hour file${r.segments === 1 ? "" : "s"}, ${fmtBytes(r.bytes)}).`
+    : "No memory samples on disk yet.";
+  const g = d.guard;
+  $("diag-guard").textContent = !g ? "" : !g.enabled ? "The low-memory guard is off (low_memory_guard in the site config)."
+    : `Low-memory guard: ${g.running ? "on" : d.demo ? "off in the demo" : "not running"} — it stops the serving model when ` +
+      `under ${fmtGib(g.gib)} GiB is available, or memory pressure stays at ${Math.round(g.psi_full)}% or more.` +
+      (g.last ? ` Last: ${g.last.text || g.last.reason} (${fmtWhen(g.last.t)}).` : "");
+  const ex = (d.exports || [])[0];
+  const last = $("diag-last-export");
+  last.replaceChildren();
+  if (ex) {
+    last.append(`Last crash log: ${fmtWhen(ex.t)}, ${fmtBytes(ex.bytes)} — `);
+    const a = el("a", "", "download it again");
+    a.href = `/api/diagnostics/export?name=${encodeURIComponent(ex.name)}`;
+    a.setAttribute("download", "");
+    last.append(a, ".");
+  }
+}
+
+$("diag-hours").addEventListener("change", () => {
+  $("diag-export").href = `/api/diagnostics/export?hours=${encodeURIComponent($("diag-hours").value)}`;
+});
+
+/* The crash log is built and sent by one GET. It's fetched rather than followed as a download link, so a refusal —
+   one being made already (409), a build that failed (500), a session that ran out — is said on the page instead of
+   lost in the browser's download handling; the file is then saved through an object URL under the server's name. */
+async function exportCrashLog(hours, note) {
+  const say = (msg) => { if (note) note.textContent = msg; else toast(msg); };   // the banner has no note
+  if (exportCrashLog.busy) { toast("A crash log is being made already."); return; }
+  exportCrashLog.busy = true;
+  say("Collecting the logs — this takes up to a minute; the file is saved when it's ready.");
+  try {
+    const r = await fetch(`/api/diagnostics/export?hours=${encodeURIComponent(hours)}`, { credentials: "same-origin" });
+    if (!r.ok) {
+      let msg = `The crash log couldn't be made (HTTP ${r.status}).`;
+      try { const d = await r.json(); if (d && d.error) msg = d.error; } catch (_) { /* not JSON */ }
+      say(msg);
+      if (note) toast(msg);
+      return;
+    }
+    const blob = await r.blob();
+    const m = /filename="?([^";]+)"?/i.exec(r.headers.get("Content-Disposition") || "");
+    const name = (m ? m[1] : "").replace(/[^A-Za-z0-9._-]/g, "_") || "spark-swapper-crashlog.tar.gz";
+    const url = URL.createObjectURL(blob);
+    const a = el("a");
+    a.href = url;
+    a.download = name;
+    a.hidden = true;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    say(`Saved ${name} (${fmtBytes(blob.size)}).`);
+  } catch (e) {
+    const msg = `The crash log couldn't be fetched: ${e.message}`;
+    say(msg);
+    if (note) toast(msg);
+  } finally {
+    exportCrashLog.busy = false;
+    loadDiagnostics();
+  }
+}
+
+$("diag-export").addEventListener("click", (ev) => {
+  ev.preventDefault();
+  exportCrashLog($("diag-hours").value, $("diag-export-note"));
+});
+
+async function fixJournal() {
+  const ok = await ask("Keep the last minutes before a crash?",
+    "Spark Swapper sets the system journal to be kept on disk across reboots and written every 15 seconds " +
+    "(/etc/systemd/journald.conf.d/50-spark-swapper.conf), then restarts the journal service. Nothing else restarts.",
+    "Change it");
+  if (!ok) return;
+  try {
+    await api("/api/diagnostics/journal", {});
+    toast("The journal now keeps the minutes before a crash.");
+  } catch (e) { toast(e.message); }
+  loadDiagnostics();
+}
+$("btn-diag-journal").addEventListener("click", fixJournal);
+
 /* ───────────── settings: updates ───────────── */
 
 let updTimer = null;
@@ -3071,6 +3201,100 @@ async function switchBack(m, what) {
   } catch (e) { toast(e.message); }
 }
 
+/* ───────────── crash banners: the last boot's hard end, the low-memory guard's stop, a latched GPU ───────────── */
+/* From /api/status (the Models tab) or /api/memory (the Memory tab): "last_crash", "guard_stop" and "critical"
+   (crashlog.py, lowmem.py). `st` is the latest status, for the model to start again. */
+const fmtHm = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+function crashBanners(box, info, st) {
+  if (!box || !info) return;
+  const crash = info.last_crash, guard = info.guard_stop, critical = info.critical || [];
+  const admin = !!(me && me.role === "admin");
+  const models = (st && st.models) || {};
+  const active = st ? st.active || st.loading : null;
+  const busy = !!(st && (st.busy || (st.job && st.job.state === "running")));
+  const sig = JSON.stringify([crash && crash.boot_id, guard && guard.t, critical.map((f) => f.code), active, busy,
+    Object.keys(models).length > 0]);
+  box.hidden = !crash && !guard && !critical.length;
+  if (box.dataset.sig === sig) return;     // unchanged: its buttons keep the focus
+  box.dataset.sig = sig;
+  box.replaceChildren();
+  for (const f of critical) {
+    const b = el("div", "media-banner crash");
+    const text = el("div");
+    text.append(el("strong", "", `${f.title}.`), ` ${f.detail} `, el("span", "crash-fix", f.fix));
+    b.append(text);
+    box.append(b);
+  }
+  const startBtn = (key, label, ack) => {
+    const m = models[key];
+    if (!m || !m.installed || active === key) return null;
+    const btn = el("button", "btn ghost small", label);
+    btn.type = "button";
+    btn.disabled = busy;
+    btn.addEventListener("click", () => startAfterCrash(m, ack));
+    return btn;
+  };
+  const dismiss = (what) => {
+    if (!admin) return null;
+    const btn = el("button", "btn ghost small", "Dismiss");
+    btn.type = "button";
+    btn.addEventListener("click", async () => {
+      try { await api("/api/diagnostics/ack", { what }); box.dataset.sig = ""; box.hidden = true; poll(); }
+      catch (e) { toast(e.message); }
+    });
+    return btn;
+  };
+  if (crash) {
+    const b = el("div", "media-banner crash");
+    const title = crash.title || (models[crash.key] || {}).title || crash.key;
+    const at = crash.t ? ` at ${fmtHm(crash.t)}` : "";
+    const facts = [gibOf(crash.available_gib) != null ? `${fmtGib(crash.available_gib)} GiB available` : "",
+      crash.temp_c != null ? `hottest ${Math.round(crash.temp_c)} °C` : ""].filter(Boolean).join(", ");
+    const text = el("div");
+    text.append(el("strong", "", `The box went down${at}${title ? ` while ${title} was serving` : ""}`),
+      facts ? ` — ${facts} at the last sample.` : ".",
+      el("span", "crash-fix", ` Kernel log: ${crash.kernel || "nothing"}.` +
+        (crash.autostart_blocked ? " It wasn't started again by itself." : "")));
+    const acts = el("span", "row wrap crash-acts");
+    if (admin) {
+      const a = el("a", "btn primary small", "Export crash log");
+      a.href = "/api/diagnostics/export?hours=6";
+      a.addEventListener("click", (ev) => { ev.preventDefault(); exportCrashLog(6, null); });
+      acts.append(a);
+    }
+    for (const x of [crash.key ? startBtn(crash.key, "Start it anyway", "crash") : null, dismiss("crash")]) if (x) acts.append(x);
+    b.append(text, acts);
+    box.append(b);
+  }
+  if (guard) {
+    const b = el("div", "media-banner crash");
+    const text = el("div");
+    text.append(el("strong", "", `${guard.text || "Spark Swapper stopped the model"}${guard.t ? ` (${fmtHm(guard.t)})` : ""}.`),
+      ` Memory was about to run out — ${guard.reason || "below the low-memory guard's floor"} — so the low-memory guard ` +
+      "stopped the model before it could take the box down. It isn't started again by itself.");
+    const acts = el("span", "row wrap crash-acts");
+    for (const x of [guard.key ? startBtn(guard.key, "Start it again", "guard") : null, dismiss("guard")]) if (x) acts.append(x);
+    b.append(text, acts);
+    box.append(b);
+  }
+}
+
+async function startAfterCrash(m, ack) {
+  const ok = await ask(`Start ${m.title}?`,
+    ack === "guard" ? "It used up the box's memory last time. Serve a smaller window, or stop what runs beside it, if it happens again."
+      : "The box went down while it served. If the memory or the heat was the cause it can happen again; export the crash log first if you haven't.",
+    "Start it");
+  if (!ok) return;
+  try {
+    await api("/api/swap", { target: m.key });
+    if (me && me.role === "admin") { try { await api("/api/diagnostics/ack", { what: ack }); } catch (_) { /* the banner stays */ } }
+    lastLogLen = -1;
+    toast(`Starting ${m.title}…`);
+    switchTab("models");
+  } catch (e) { toast(e.message); }
+}
+
 // A POST from a card: the answer, or null after the error was said on the tab
 async function mediaAct(section, path, body, e) {
   try {
@@ -3881,7 +4105,7 @@ async function followVideo(t) {
 const MM_KEEP_S = 3600;            // what the server keeps; the chart shows the last 5, 15 or 60 minutes of it
 const MM_SERIES_MAX = 7;           // containers drawn on their own in "By container"; the rest are added up
 const mm = { points: [], events: [], since: 0, now: null, range: 900, view: "map", timer: null, seq: 0, hoverT: null,
-  live: true };
+  live: true, boot: "this", prev: null };
 const fmtClock = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 const fmtDelta = (d) => `${d > 0 ? "+" : d < 0 ? "−" : "±"}${fmtGib(Math.abs(d))} GiB`;
 
@@ -3920,6 +4144,8 @@ async function loadMemory() {
   mm.events = mm.events.filter((e) => e.t >= cut).slice(-200);
   if (mm.points.length) mm.since = mm.points[mm.points.length - 1].t;
   mm.now = r.now;
+  crashBanners($("memory-crash"), r, status);
+  $("mm-boot").hidden = !r.previous_boot;
   renderMemoryTab();
   if (!document.hidden) mm.timer = setTimeout(loadMemory, Math.max(1000, (r.interval || 2) * 1000));
 }
@@ -3949,6 +4175,36 @@ for (const b of document.querySelectorAll("#mm-view .seg-btn")) {
   });
 }
 
+/* The boot before this one (GET /api/memory?boot=prev): the last hour of the ring on disk, up to its end — the
+   minutes before a crash. Drawn as this boot's points are; the map, containers and processes stay this boot's. */
+for (const b of document.querySelectorAll("#mm-boot .seg-btn")) {
+  b.addEventListener("click", async () => {
+    for (const x of document.querySelectorAll("#mm-boot .seg-btn")) {
+      x.classList.toggle("on", x === b);
+      x.setAttribute("aria-pressed", x === b ? "true" : "false");
+    }
+    mm.boot = b.dataset.boot;
+    const note = $("mm-prev-note");
+    if (mm.boot === "prev") {
+      try {
+        const r = await api("/api/memory?boot=prev");
+        mm.prev = r.history || [];
+        note.hidden = false;
+        note.textContent = !mm.prev.length ? "No samples of the boot before this one are kept (the ring holds 48 hours)."
+          : `The last hour before the boot ended${r.end_t ? ` at ${fmtClock(r.end_t)} on ${new Date(r.end_t * 1000).toLocaleDateString()}` : ""}` +
+            "." + (r.reason ? ` ${r.reason}` : "");
+      } catch (e) { mm.prev = []; note.hidden = false; note.textContent = e.message; }
+    } else {
+      note.hidden = true;
+    }
+    renderMemoryTab();
+  });
+}
+
+// The points the chart and the changes read: this boot's, or the boot before's
+const memPoints = () => (mm.boot === "prev" ? mm.prev || [] : mm.points);
+const memEvents = () => (mm.boot === "prev" ? [] : mm.events);
+
 function renderMemoryTab() {
   const now = mm.now;
   if (!now) return;
@@ -3967,10 +4223,11 @@ function renderMemoryTab() {
 
 // The points in the chosen window (at least the last two, so a change can be read)
 function memWindow() {
-  if (!mm.points.length) return [];
-  const end = mm.points[mm.points.length - 1].t;
-  const w = mm.points.filter((p) => p.t >= end - mm.range);
-  return w.length >= 2 ? w : mm.points.slice(-2);
+  const pts = memPoints();
+  if (!pts.length) return [];
+  const end = pts[pts.length - 1].t;
+  const w = pts.filter((p) => p.t >= end - mm.range);
+  return w.length >= 2 ? w : pts.slice(-2);
 }
 
 /* Loaded now: the picture, video, music and 3D servers running, each with an Unload button that frees its memory
@@ -4122,7 +4379,7 @@ function renderMemChart(win, total) {
   svg.append(svgEl("polyline", { points: used, class: "mm-used" }));
   legend.append(el("span", "mml mm-used-key", `In use ${fmtGib(win[win.length - 1].total - win[win.length - 1].available)}`));
   const marks = el("div", "mm-marks");
-  for (const e of mm.events.filter((x) => x.t >= t0 && x.t <= t1)) {
+  for (const e of memEvents().filter((x) => x.t >= t0 && x.t <= t1)) {
     svg.append(svgEl("line", { x1: X(e.t), x2: X(e.t), y1: 0, y2: H, class: `mm-ev mm-ev-${e.kind}` }));
     const m = el("span", `mm-mark mm-ev-${e.kind}`);
     m.style.left = `${(X(e.t) / W) * 100}%`;
@@ -4187,7 +4444,7 @@ function renderMemChanges(win) {
     body.append(tr);
   }
   tbl.append(thead, body);
-  const evs = mm.events.filter((e) => e.t >= a.t).slice(-40).reverse();
+  const evs = memEvents().filter((e) => e.t >= a.t).slice(-40).reverse();
   if (!evs.length) list.append(el("li", "muted small", "No events in this window: no switch, no container came or went, no jump."));
   for (const e of evs) {
     const li = el("li", `mm-ev-${e.kind}`);

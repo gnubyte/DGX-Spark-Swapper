@@ -17,6 +17,7 @@ import mimetypes
 import os
 import re
 import secrets
+import signal
 import ssl
 import sys
 import threading
@@ -26,6 +27,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import crashlog  # noqa: E402
 import engine  # noqa: E402
 import hardware  # noqa: E402
 import hfmodels  # noqa: E402
@@ -91,11 +93,14 @@ TOKENS = tokens_mod.TokenStore(CONF_DIR / "tokens.json", persist=not DEMO)
 # launch arguments or remote code (TOKEN_UNSAFE_HF), and it can't set the Hugging Face token.
 TOKEN_FORBIDDEN = ("/api/users", "/api/tokens", "/api/updates", "/api/password", "/api/setup",
                    "/api/hf/token", "/api/models/delete", "/api/storage", "/api/ngc/token", "/api/voice/remove",
-                   "/api/media/install", "/api/media/remove")
+                   "/api/media/install", "/api/media/remove", "/api/diagnostics")
 # POST /api/media/generate may carry a picture to start a video from (a data URL): read after sign-in, up to this
 MEDIA_BODY_MAX = 32 * 1024 * 1024
 _MEDIA_JOB = re.compile(r"/api/media/jobs/([0-9a-f]{12})(/content)?")
 NGC_KEY = re.compile(r"[A-Za-z0-9_\-=+/.:]{20,400}")
+# a crash log kept in state_dir/exports: only these names are ever served (from crashlog.list_exports), never a path
+_EXPORT_NAME = re.compile(r"spark-swapper-crashlog-[A-Za-z0-9.-]+-\d{8}T\d{6}Z\.tar\.gz")
+_export_lock = threading.Lock()     # one bundle at a time: each runs journalctl and docker for tens of seconds
 TOKEN_UNSAFE_HF = ("extra_args", "trust_remote_code")
 
 
@@ -442,13 +447,30 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/memory":
             # the Memory tab: the map, the containers, the processes, an hour of points after ?since= and the events
             q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            if (q.get("boot") or [""])[0] == "prev":
+                # the boot before this one, from the ring on disk: its last hour, up to the end
+                return self._json(200, crashlog.previous_boot_memory(self.engine))
             try:
                 since = float((q.get("since") or ["0"])[0])
             except ValueError:
                 since = 0.0
-            return self._json(200, self.engine.memwatch.start().report(since))
+            report = self.engine.memwatch.start().report(since)
+            crash = self.engine.crash_status()
+            return self._json(200, {**report, "last_crash": crash["last_crash"], "guard_stop": crash["guard_stop"],
+                                    "critical": crash["critical"],
+                                    "previous_boot": bool(self.engine.crashlog.boots._verdict_for or
+                                                          self.engine.last_crash or DEMO)})
         if path == "/api/activity":
             return self._json(200, {"lines": self.engine.activity_tail(200)})
+        if path.startswith("/api/diagnostics"):
+            # Settings ▸ Diagnostics: an admin signed in to the page (app tokens are refused above, TOKEN_FORBIDDEN)
+            if not is_admin or user.get("via") != "cookie":
+                return self._json(403, {"error": "Admin only."})
+            if path == "/api/diagnostics":
+                return self._json(200, crashlog.diagnostics(self.engine))
+            if path == "/api/diagnostics/export":
+                return self._export(user["username"])
+            return self._json(404, {"error": "not found"})
         if path == "/api/credentials":
             return self._json(200, self.engine.credentials(self._host()))
         if path == "/api/connect":
@@ -556,6 +578,44 @@ class Handler(BaseHTTPRequestHandler):
         with fh:
             self._headers(200, mime, size,
                           {"Content-Disposition": f'inline; filename="{"song" if mime.startswith("audio/") else "model" if mime.startswith("model/") else "video"}-{jid}{f.suffix}"'})
+            while True:
+                chunk = fh.read(1 << 20)
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+
+    def _export(self, who: str):
+        """GET /api/diagnostics/export?hours=6 builds a crash log into state_dir/exports and sends it; ?name= sends
+        one kept there (a name crashlog.list_exports gives, never a path)."""
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        name = (q.get("name") or [""])[0]
+        if name:
+            kept = {e["name"] for e in crashlog.list_exports(self.engine.state_dir)}
+            if not _EXPORT_NAME.fullmatch(name) or name not in kept:
+                return self._json(404, {"error": "No such crash log."})
+            f = Path(self.engine.state_dir) / "exports" / name
+        else:
+            try:
+                hours = min(48.0, max(0.25, float((q.get("hours") or ["6"])[0])))
+            except ValueError:
+                return self._json(400, {"error": "hours is a number (1, 6 or 24)."})
+            if not _export_lock.acquire(blocking=False):
+                return self._json(409, {"error": "A crash log is being made already; try again in a minute."})
+            try:
+                made = crashlog.build_bundle(self.engine, hours=hours)
+            except Exception as e:  # noqa: BLE001 — say why, never a half-written file
+                return self._json(500, {"error": f"Couldn't make the crash log: {type(e).__name__}: {e}"})
+            finally:
+                _export_lock.release()
+            f = Path(made["path"])
+            self.engine.activity(f"{who} exported a crash log ({f.name}, the last {hours:g} h)")
+        try:
+            size = f.stat().st_size
+            fh = open(f, "rb")
+        except OSError:
+            return self._json(404, {"error": "That crash log is gone."})
+        with fh:
+            self._headers(200, "application/gzip", size, {"Content-Disposition": f'attachment; filename="{f.name}"'})
             while True:
                 chunk = fh.read(1 << 20)
                 if not chunk:
@@ -845,6 +905,24 @@ class Handler(BaseHTTPRequestHandler):
         if role != "admin":
             return self._json(403, {"error": "Admin only."})
 
+        if path.startswith("/api/diagnostics/") and user.get("via") != "cookie":
+            return self._json(403, {"error": "Admin only."})
+
+        if path == "/api/diagnostics/ack":
+            # dismiss the banner of the last boot's crash ({"what": "crash"}) or of the low-memory guard's stop
+            what = "guard" if body.get("what") == "guard" else "crash"
+            return self._json(200, {"ok": self.engine.ack_crash(what)})
+
+        if path == "/api/diagnostics/journal":
+            # keep the journal across reboots and sync it every 15 s (crashlog.fix_journald)
+            if DEMO or WINDOWS:
+                return self._json(409, {"error": "The demo doesn't change the host's journal settings." if DEMO else
+                                        "The Windows edition has no systemd journal."})
+            ok, said = crashlog.fix_journald()
+            self.engine.activity(f"{me} set the journal to keep the minutes before a crash: {said}")
+            self.engine.crashlog._health = None
+            return self._json(200 if ok else 500, {"ok": ok, "detail": said} if ok else {"error": said})
+
         if path == "/api/updates/check":
             return self._json(200, self.updater.check())
 
@@ -1110,10 +1188,14 @@ def _make_httpd():
     Handler.engine = eng
     Handler.installer = ins
     Handler.updater = upd
+    if not WINDOWS:
+        eng.crashlog.note_boot()        # this boot in boots.json; reconcile_at_boot judges the one before
     if not DEMO:
         threading.Thread(target=eng.reconcile_at_boot, daemon=True).start()
         threading.Thread(target=upd.loop, daemon=True).start()
     eng.memwatch.start()        # the Memory tab's hour of history starts with the service
+    if not DEMO and not WINDOWS:
+        eng.lowmem.start()      # the last-resort low-memory guard, beside it
 
     httpd = TLSServer((BIND, PORT), Handler)
     if PLAIN_HTTP:
@@ -1129,6 +1211,24 @@ def _make_httpd():
     return httpd, eng
 
 
+def sigterm_handler(eng):
+    """What SIGTERM does: note in the boot record that the service stopped (every time: a boot whose journal is lost
+    and whose service was stopped before it ended isn't judged a crash), mark this boot clean when the host itself is
+    going down, then exit. A service restart (an update, `systemctl restart spark-swapper`) leaves the boot running
+    (the next start clears the stop), so a later hard crash is still judged unclean."""
+    def on_sigterm(_signum, _frame):
+        try:
+            try:
+                eng.crashlog.mark_stopped()
+            except Exception:  # noqa: BLE001 — never keeps the service from stopping
+                pass
+            if crashlog.shutting_down():
+                eng.crashlog.mark_clean()
+        finally:
+            raise SystemExit(0)
+    return on_sigterm
+
+
 def main():
     if WINDOWS and not DEMO:
         return main_windows()
@@ -1137,6 +1237,7 @@ def main():
     scheme = "http" if PLAIN_HTTP else "https"
     print(f"Spark Swapper {VERSION} listening on {scheme}://{BIND}:{PORT}  ({eng.platform_label}: "
           f"{eng.platform_evidence}; config {eng.config_path}, demo={DEMO})", flush=True)
+    signal.signal(signal.SIGTERM, sigterm_handler(eng))
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

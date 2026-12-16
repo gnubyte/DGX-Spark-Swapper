@@ -74,6 +74,7 @@
       <div id="pane-models">
         <p class="note slim" id="upd-note" hidden></p>
         <div class="media-banner" id="models-instead" hidden></div>
+        <div class="crash-banners" id="models-crash" hidden></div>
 
         <div class="now" id="now">
           <span class="pulse" id="now-dot"></span>
@@ -363,6 +364,7 @@
 
       <!-- ── Memory tab: what holds the memory, over time (memwatch.py) ── -->
       <div id="pane-memory" hidden>
+        <div class="crash-banners" id="memory-crash" hidden></div>
         <section class="panel">
           <div class="panel-head">
             <h2>Memory</h2>
@@ -384,6 +386,10 @@
                 <button class="seg-btn on" type="button" data-view="map" aria-pressed="true">By kind</button>
                 <button class="seg-btn" type="button" data-view="containers" aria-pressed="false">By container</button>
               </span>
+              <span class="seg" id="mm-boot" role="group" aria-label="Which boot" hidden>
+                <button class="seg-btn on" type="button" data-boot="this" aria-pressed="true">This boot</button>
+                <button class="seg-btn" type="button" data-boot="prev" aria-pressed="false">Before the last boot</button>
+              </span>
               <span class="seg" id="mm-range" role="group" aria-label="How far back">
                 <button class="seg-btn" type="button" data-range="300" aria-pressed="false">5 min</button>
                 <button class="seg-btn on" type="button" data-range="900" aria-pressed="true">15 min</button>
@@ -391,6 +397,7 @@
               </span>
             </span>
           </div>
+          <p class="note slim warn" id="mm-prev-note" hidden></p>
           <div id="mm-chart" class="mm-chart"></div>
           <div id="mm-legend" class="mm-legend"></div>
           <p class="muted small" id="mm-hover" aria-live="polite"></p>
@@ -601,6 +608,35 @@
           <p class="note slim" id="upd-result" hidden></p>
           <details id="upd-notes-wrap" hidden><summary>What's new</summary><pre class="log notes" id="upd-notes"></pre></details>
           <details id="upd-log-wrap"><summary>Update log</summary><pre class="log" id="upd-log"></pre></details>
+        </section>
+        <section class="panel linux-only" id="diag">
+          <div class="panel-head">
+            <h2>Diagnostics</h2>
+            <span class="muted small" id="diag-sub"></span>
+          </div>
+          <p class="muted small">What this box looks like now, and what a hard crash leaves behind. Spark Swapper keeps
+            the last 48 hours of memory, memory pressure, temperatures, fan speeds and GPU clocks on disk (every 2
+            seconds), so the minutes before a crash survive it. A crash log bundles them with the logs of the models,
+            the kernel and the host, with every key, token and password taken out.</p>
+          <ul class="diag-list" id="diag-findings"></ul>
+          <div class="row wrap diag-export">
+            <label class="diag-hours">Export the last
+              <select id="diag-hours">
+                <option value="1">hour</option>
+                <option value="6" selected>6 hours</option>
+                <option value="24">24 hours</option>
+              </select>
+            </label>
+            <a class="btn primary" id="diag-export" href="/api/diagnostics/export?hours=6" download>Export crash log</a>
+            <span class="muted small" id="diag-export-note"></span>
+          </div>
+          <p class="small" id="diag-journal"></p>
+          <div class="row">
+            <button class="btn ghost" id="btn-diag-journal" hidden>Keep the last minutes before a crash</button>
+          </div>
+          <p class="muted small" id="diag-ring"></p>
+          <p class="muted small" id="diag-guard"></p>
+          <p class="muted small" id="diag-last-export"></p>
         </section>
         <section class="panel">
           <div class="panel-head"><h2>Hugging Face</h2></div>

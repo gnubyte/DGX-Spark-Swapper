@@ -138,7 +138,7 @@ also shows what it holds in memory and the fastest the box's memory bandwidth le
 | **DeepSeek V4.1 Flash 1214** (llama.cpp b12973 CUDA, Unsloth UD-IQ1_S GGUF, experts memory-mapped on the CPU side, DSpark drafts optional) — images, parallel tool calls · *experimental* | [unsloth/DeepSeek-V4.1-Flash-1214-GGUF](https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1214-GGUF) · [Unsloth's guide](https://unsloth.ai/docs/models/deepseek-v4.1-flash) | 131,072, 262,144 or 1,048,576 | not published — measured on your box · 114 GiB of experts kept in the page cache as they fit + a 111 GB Engram table read from the SSD |
 | **YoungAi DeepSeek V4.1 Flash** (YoungAi ds4-server, VQ-GGUF vq8sh14 + q4_K, MTP, coding sidecar) — images, tool calls · *experimental* | [wenzhouwu/YoungAi-DeepSeek-V4.1-Flash](https://huggingface.co/wenzhouwu/YoungAi-DeepSeek-V4.1-Flash) | 1,048,576 (the model's own) | 45.5 decode · 1,055 prefill (the author's Spark figures); measured on your box · 105.8 GiB of weights in memory + 203 GB of n-gram tables read from the SSD |
 | **MedGemma 2** 26B-A4B UD-Q8_K_XL (llama.cpp b12973 CUDA; UD-Q4_K_XL, BF16 or E4B in Options…) — *Medical*, images, tool calls · *experimental* | [unsloth/medgemma-2-26B-A4B-it-GGUF](https://huggingface.co/unsloth/medgemma-2-26B-A4B-it-GGUF) · [Unsloth's guide](https://unsloth.ai/docs/models/medgemma-2) | 131,072 or 65,536 | not published — measured on your box · 25.7 GiB of weights + a 1.1 GiB vision projector · not for clinical use |
-| **GLM-5.3-Flash** (TensorFold 1.3.0 native Zig engine, 1210 release pinned, EXL3 2.5bpw, DFlash2) — images and video, tool calls · *experimental* | [MiaAI-Lab/GLM-5.3-Flash-1210-DGX-Spark](https://github.com/MiaAI-Lab/GLM-5.3-Flash-1210-DGX-Spark) · [Mia-AiLab/GLM-5.3-Flash-EXL3-2.5bpw](https://huggingface.co/Mia-AiLab/GLM-5.3-Flash-EXL3-2.5bpw) | 786,432 auto-fitted (the largest that fits, up to the recipe's single-Spark maximum), or a fixed 262,144 or 131,072 | 44.7 decode · 76.0 across 4 · 1,865 prefill at 32K (the recipe's sparkDash figures); measured on your box · ~100.3 GiB of weights in memory + a ~2 GiB DFlash2 drafter |
+| **GLM-5.3-Flash** (TensorFold 1.3.0 native Zig engine, 1210 release pinned, EXL3 2.5bpw, DFlash2) — images and video, tool calls · *experimental* | [gnubyte/GLM-5.3-Flash-1210-DGX-Spark](https://github.com/gnubyte/GLM-5.3-Flash-1210-DGX-Spark) (Spark Swapper's stability fork of [MiaAI-Lab's](https://github.com/MiaAI-Lab/GLM-5.3-Flash-1210-DGX-Spark)) · [Mia-AiLab/GLM-5.3-Flash-EXL3-2.5bpw](https://huggingface.co/Mia-AiLab/GLM-5.3-Flash-EXL3-2.5bpw) | 327,680 auto-fitted (the largest that fits, up to 320K), or a fixed 262,144 or 131,072 | 44.7 decode · 76.0 across 4 · 1,865 prefill at 32K (the recipe's sparkDash figures); measured on your box · ~100.3 GiB of weights in memory + a ~2 GiB DFlash2 drafter |
 | **Nemotron 3.5 Bolt** 74B-A9B (TensorFold Zig engine, IQ2_XXS + NVFP4, LiLiCorr drafts) | [MiaAI-Lab/Nemotron-3.5-Bolt-TensorFold-DGX-Spark](https://github.com/MiaAI-Lab/Nemotron-3.5-Bolt-TensorFold-DGX-Spark) | 262,144 | 73.7 prose · 137.3 code · 240.3 across 8 · 16 streams, 23 GB of weights |
 | **Nemotron 3.5 Lightning** 30B-A3B (SGLang, DSpark) | [MiaAI-Lab/Nemotron3.5-Lightning-DGX-Spark-RTX-5090-6000-PRO](https://github.com/MiaAI-Lab/Nemotron3.5-Lightning-DGX-Spark-RTX-5090-6000-PRO) | 1,048,576 | ≈124 · ≈355 across 8 (community measurement with vLLM; the recipe publishes none) |
 | **Laguna S 2.1** 118B (vLLM 0.25.1, NVFP4, DFlash) | [MiaAI-Lab/Laguna-S-2.1-DGX-Spark-RTX-6000-PRO](https://github.com/MiaAI-Lab/Laguna-S-2.1-DGX-Spark-RTX-6000-PRO) | 262,144 | 76.7 · 139.6 across 4 (the recipe's chart) |
@@ -282,20 +282,24 @@ ones load without an error and quietly run a mismatched model.
 **GLM-5.3-Flash** (Z.AI's mixture of experts, MIT) runs from Mia's AI Lab's EXL3 quantization — routed
 experts at 2.5 bpw, the dense, attention and output weights at their native 5/6-bit EXL3 — on TensorFold's
 native Zig/CUDA server — TensorFold 1.3.0 (`81de26f6`) with the 96 engine patches of the recipe's 1210
-release, which the card pins at `ccfc2be6` (an unpinned checkout that moved would change the engine image's hash
+release (`ccfc2be6`), from Spark Swapper's stability fork of the recipe, which the card pins (an unpinned checkout that moved would change the engine image's hash
 and rebuild the engine, about an hour, inside a switch), built on the box for the GB10 at install. A switch
 refuses to start until the image the pinned recipe runs (`prepare.sh --label`) is built. One Spark, one rank (TP=1): about 100 GiB of weights in memory, images and video in, tool calls,
-thinking on request, and the recipe's tuned 768K window, auto-fitted: if the engine refuses it for memory, the
-recipe starts once more at the largest window that fits (the model's native 1M needs its four-Spark build).
-**Options…** picks the auto-fitted 768K (the default) or a fixed 256K or 128K, a **Tool-call guard** switch (on:
+thinking on request, and a 320K window, auto-fitted: if the engine refuses it for memory, the recipe starts
+once more at the largest window that fits. The recipe's own 768K fits only with its 4.5 GiB reserve, and that
+thin margin let a box run out of memory and freeze, so the fork keeps 7 GiB for the host (the page pool then
+holds about 420K tokens; the model's native 1M needs its four-Spark build).
+**Options…** picks the auto-fitted 320K (the default) or a fixed 256K or 128K, a **Tool-call guard** switch (on:
 the recipe's `TF_TOOL_CALL_GUARD=1`, its fix for raw `<tool_call>` text in replies), and two more switches: **Thinking by
 default** (off — a request asks for thinking with a top-level `thinking` field or `reasoning_effort`) and
 **DFlash2 drafts** (on — incoai's drafter, ~2 GiB, **CC BY-NC-ND 4.0, non-commercial**; off serves without
 it, slower, and keeps no non-commercial weights on the box). The install downloads the ~95 GiB checkpoint
 and the drafter with Spark Swapper's own resumable, checksum-verified downloader and hard-links them into
 the recipe's cache, so the recipe never needs the host's `hf` CLI; it then builds the engine image (~40 GiB,
-about an hour). The recipe guards its own memory: it refuses to start with under 100 GiB available and a
-memory guard stops the server if available memory stays under 2.5 GiB. The card's start waits for 110 GiB
+about an hour). The recipe guards its own memory: it refuses to start with under 100 GiB available, and the
+fork's memory guard checks every second, without starting other programs, and kills the engine outright when
+available memory falls under 2 GiB or stays under 3.5 GiB for 2 s (the engine container is also the kernel OOM
+killer's first choice, and Spark Swapper's own low-memory guard stops it at 1.5 GiB). The card's start waits for 110 GiB
 free first. The server checks the API key (`TENSORFOLD_API_KEY`, which Spark Swapper sets) and binds to
 127.0.0.1; other machines reach it through the HTTPS front, which proxies the request under the box's public
 address as its `Host`. The engine refuses a `Host` it doesn't recognise on a loopback bind (a DNS-rebinding
@@ -764,6 +768,67 @@ the last hour kept (`GET /api/memory?since=<time>`):
 
 The start gates count available memory as GB10 engines do: MemAvailable plus the parked pages.
 
+### Crash logs and diagnostics
+
+A DGX Spark that runs out of unified memory, overheats or hits a firmware fault can go down hard, and leaves almost
+nothing behind: the journal reaches the disk only every 5 minutes by default, and sysstat samples every 10. Spark
+Swapper keeps the evidence itself (`swapper/crashlog.py`, `swapper/lowmem.py`):
+
+- **The memory ring.** Every Memory-tab sample (every 2 s) also goes to `state_dir/memring/mem-<UTC hour>.jsonl`,
+  with memory pressure (PSI some and full), the kernel's OOM-kill and reclaim-stall counters, the hottest thermal
+  zone, both fans' RPM and, every 30 s, the GPU's temperature, power, power limit and clocks. It's written to the
+  disk (fsync) every 10 s, and on every sample while under 12 GiB is available, memory pressure is above 5 % or the
+  chip is at 90 °C or more: those are the minutes before a crash. 48 hours are kept. The Memory tab's **Before the
+  last boot** shows the last hour of the boot before this one from it.
+- **The boot record.** `state_dir/boots.json` notes each boot, what served and the last sample's time; a boot ends
+  cleanly only when systemd shuts the host down (a restart of the Swapper doesn't count). At start the Swapper judges
+  the boot before from that record, the ring and that boot's journal (`journalctl -b <its id>`), and keeps the verdict
+  in `state_dir/crashes/<boot id>.json`. NVRM's "Out of memory [NV_ERR_NO_MEMORY]" lines are reported as GPU-driver
+  messages, not as an OOM kill.
+- **No autostart after a crash.** When the last boot ended without a shutdown while a model was serving, that model
+  isn't started again by itself (`"boot_autostart_after_crash": false` in the site config, the default): the Models
+  and Memory tabs show a banner ("The box went down at 20:20 while GLM-5.3-Flash was serving — 5.8 GiB available,
+  hottest 71 °C at the last sample") with **Export crash log**, **Start it anyway** and **Dismiss**.
+- **The crashed run's log.** Before a recipe card starts again while its container sits exited, its `docker logs
+  --timestamps` (the last 100,000 lines) and its redacted `docker inspect` are copied to
+  `state_dir/crashes/<boot id>/`, so the recipe's own cleanup can't erase them.
+- **A last-resort low-memory guard.** A thread reads `/proc/meminfo`, `/proc/zoneinfo` and
+  `/proc/pressure/memory` every 0.5 s (no command per look). When a model serves and available memory (MemAvailable
+  plus the parked pages) stays under 1.5 GiB for two looks, or memory pressure ("full" avg10) stays at 40 % or more
+  for 3 s, it kills the serving container at once (`cgroup.kill`; `docker kill -s KILL` where there's none), stops
+  Docker from reviving it, writes `state_dir/crashes/guard-<time>.json` and an activity line, and the model isn't
+  started again by itself. Its floor is under the recipes' own guards (GLM-5.3-Flash's fork kills its engine under
+  2 GiB, or 3.5 GiB for 2 s), which act first. Site config: `"low_memory_guard": {"enabled": true, "gib": 1.5, "psi_full": 40}`.
+- **Settings ▸ Diagnostics** (admins on the page): what looks wrong now — a GPU stuck at its fail-safe clock (both
+  fans at 0 RPM, the clock capped under 1000 MHz, or, on a box whose firmware exposes no fans, the GPU busy but under
+  900 MHz for about a minute and a half: the GB10 firmware fault that only unplugging the power for 1–5
+  minutes clears; let the box idle a minute or two after heavy GPU work before rebooting, and use chrony without
+  `rtcsync`), a journal that isn't kept or syncs slowly, thin memory headroom, heat, an unclean end of the last boot
+  — with what to do about each. **Keep the last minutes before a crash** writes
+  `/etc/systemd/journald.conf.d/50-spark-swapper.conf` (`Storage=persistent`, `SyncIntervalSec=15s`), makes
+  `/var/log/journal` and restarts systemd-journald. A latched GPU also shows as a banner on the Models tab.
+- **Export crash log** (1, 6 or 24 hours) downloads `spark-swapper-crashlog-<host>-<UTC time>.tar.gz`: the ring,
+  the boot verdicts, the activity and start logs, the recipes' logs and memguard samples, `docker logs` and
+  inspects, the kernel's log of this boot and the one before, and the host's memory, sysctl, thermal and journald
+  settings. Every file goes through redaction (the API key, the Hugging Face and NGC tokens, every secret-named
+  setting and card env, and patterns for tokens, keys and passwords), and `secret.key`, `users.json`,
+  `tokens.json`, TLS keys, `.env` files and `local.sh` never enter it. The newest three are kept in
+  `state_dir/exports` (mode 0600).
+
+Routes (admin, signed in to the page; app tokens are refused): `GET /api/diagnostics`,
+`GET /api/diagnostics/export?hours=6` (or `?name=` for a kept one), `POST /api/diagnostics/ack`
+(`{"what": "crash"|"guard"}`), `POST /api/diagnostics/journal`. `GET /api/memory?boot=prev` (anyone signed in)
+returns the previous boot's last hour of ring points, and `/api/status` carries `last_crash`, `guard_stop` and
+`critical`.
+
+**Provisioning ▸ Crash safety** (optional, on a Spark) makes a box that runs out of memory recover and leave
+evidence instead of freezing: `/etc/sysctl.d/60-spark-swapper-crash.conf` has the kernel reclaim earlier
+(`vm.min_free_kbytes` 512 MiB or more, `vm.watermark_scale_factor` 20 — about 1 GiB less for model KV pools) and
+panic when a task has hung for 5 minutes, rebooting 3 minutes later so the chip cools first (`kernel.hung_task_panic`,
+`kernel.panic=180`); the journal is kept and synced every 15 s; and chrony without `rtcsync` replaces
+systemd-timesyncd (its NTP servers carried over), so the kernel never writes the hardware clock. Undo: delete that
+file and the journald drop-in, and run `sysctl --system`.
+
 ### Voice: what Vision Server speaks and hears with
 
 Vision Server (Sparkia's assistant, behind the Vision apps and Vision for Android) talks with two speech
@@ -1205,6 +1270,8 @@ check its fingerprint against the one the Connect tab shows
   `sd-server`), running them beside or instead of the chat model, and the `media` block of `/api/status`.
 - `swapper/memplan.py` — what a model holds in memory and the speed the memory bandwidth allows
   (estimates for the page).
+- `swapper/memwatch.py`, `crashlog.py`, `lowmem.py` — the Memory tab's sampler, the crash evidence (the memory
+  ring on disk, the boot record, health checks, the redacted crash-log bundle) and the last-resort low-memory guard.
 - `swapper/hfmodels.py` — Add from Hugging Face: inspect a repo, build a model entry from a profile.
 - `swapper/updater.py` — the weekly update check and self-install.
 - `swapper/hardware.py`, `config.py`, `fetch.py`, `tokens.py` — platform detection (with the
@@ -1249,3 +1316,5 @@ the demo a picture model runs and makes placeholder pictures; videos aren't made
 - Docker: `docker logs -f spark-swapper`
 - Each recipe launch log is kept under the state dir (`/var/lib/spark-swapper/` or
   the `/state` volume).
+- Crash evidence: the memory ring `/var/lib/spark-swapper/memring/`, the boot record `boots.json`, verdicts and
+  crashed runs' container logs `crashes/`, crash logs exported from Settings ▸ Diagnostics `exports/`

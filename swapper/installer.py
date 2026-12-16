@@ -50,6 +50,19 @@ INFRA = {
     "docker": ("Docker + NVIDIA GPU passthrough", "Hosts the model containers."),
     "amd64": ("x86-64 emulation (QEMU)", "Ubuntu's qemu-user-static, so a container built for x86-64 runs on the Spark's "
                                         "Arm cores: the 3D tab's Blender step (bpy has no Arm build for Linux). Optional."),
+    "crashsafety": ("Crash safety", "Optional. Makes a box that runs out of memory recover and leave evidence instead "
+                                    "of freezing: the kernel reclaims memory earlier (vm.min_free_kbytes raised to at "
+                                    "least 512 MiB, vm.watermark_scale_factor 20), a task stuck in the kernel for 5 "
+                                    "minutes panics (kernel.hung_task_panic, hung_task_timeout_secs 300) and the box "
+                                    "reboots 3 minutes later (kernel.panic 180: the SoC cools first, since a warm "
+                                    "reboot right after a heavy GPU load can latch the GPU), the journal is kept on "
+                                    "disk and synced every 15 s, and time is kept by chrony (it replaces "
+                                    "systemd-timesyncd, whose NTP servers are carried over) without rtcsync, so the "
+                                    "kernel never writes the hardware clock (a GB10 firmware fault can leave the GPU "
+                                    "stuck near 611 MHz after such a write). A soft lockup (a CPU busy in the kernel "
+                                    "for 20 s, as when ~110 GiB of GPU memory is torn down) still only logs a warning. "
+                                    "The cost: about 1 GiB less memory for the models' KV caches and pools. Undo: "
+                                    "delete /etc/sysctl.d/60-spark-swapper-crash.conf and the journald drop-in."),
     "sglang_recipe": ("Qwen3.8 27B (SGLang) recipe", "MiaAI-Lab/Qwen3.8-27B-SGLang-DGX-Spark"),
     "flash_recipe": ("Qwen3.8 Flash Next (vLLM) recipe", "MiaAI-Lab/Qwen3.8-Flash-Next-Single-DGX-Spark"),
     "vulkan": ("AMD GPU drivers (Vulkan)", "Mesa's RADV driver, which llama.cpp uses to run models on the Radeon 8060S."),
@@ -60,7 +73,7 @@ INFRA = {
     "ssl": ("HTTPS front for the model API", "nginx on :11443 with this page's certificate. It requires the API key, so models without a key of their own aren't open to the network."),
 }
 
-ORDER = ["git", "docker", "amd64", "vulkan", "llamacpp", "sdcpp", "gpumem", "sglang_recipe", "flash_recipe", "openclaw", "ssl"]
+ORDER = ["git", "docker", "amd64", "crashsafety", "vulkan", "llamacpp", "sdcpp", "gpumem", "sglang_recipe", "flash_recipe", "openclaw", "ssl"]
 
 # The Windows edition: what each of its actions is called on the Provisioning tab
 INFRA_WINDOWS = {
@@ -210,7 +223,7 @@ class Installer:
         if self.platform == hardware.AMD_STRIX_HALO:
             keep = {"git", "vulkan", "llamacpp", "sdcpp", "gpumem", "openclaw", "ssl"}
         else:
-            keep = {"git", "docker", "amd64", "sglang_recipe", "flash_recipe", "openclaw", "ssl"}
+            keep = {"git", "docker", "amd64", "crashsafety", "sglang_recipe", "flash_recipe", "openclaw", "ssl"}
         return [a for a in ORDER if a in keep]
 
     @property
@@ -239,6 +252,8 @@ class Installer:
                 "git": {"present": True, "detail": "git version 2.43.0"},
                 "docker": {"present": True, "detail": "26.1.0"},
                 "amd64": {"present": True, "detail": "qemu-x86_64 registered"},
+                "crashsafety": {"present": False, "detail": "not set up: the journal syncs every 5 minutes, "
+                                                            "systemd-timesyncd writes the hardware clock"},
                 "sglang_recipe": {"present": True, "dir": "/home/demo/Qwen3.8-27B-SGLang-DGX-Spark",
                                   "rev": "a1b2c3d", "git": True, "env": True,
                                   "detail": "cloned at /home/demo/Qwen3.8-27B-SGLang-DGX-Spark (rev a1b2c3d)"},
@@ -594,16 +609,17 @@ class Installer:
                     pass
         threading.Thread(target=killer, daemon=True).start()
         last_progress = 0.0
-        for line in proc.stdout:
-            line = line.rstrip()
-            if not line:
-                continue
-            if _PROGRESS.search(line):
-                now = time.time()
-                if now - last_progress < 10:
+        with proc.stdout:
+            for line in proc.stdout:
+                line = line.rstrip()
+                if not line:
                     continue
-                last_progress = now
-            job.say(line[-2000:])
+                if _PROGRESS.search(line):
+                    now = time.time()
+                    if now - last_progress < 10:
+                        continue
+                    last_progress = now
+                job.say(line[-2000:])
         rc = proc.wait()
         if timed_out.is_set():
             raise InstallFailed(f"{' '.join(argv[:3])} didn't finish within {int(timeout / 60)} minutes and was stopped.")
@@ -652,6 +668,186 @@ class Installer:
         if not st["present"]:
             raise InstallFailed(f"x86-64 emulation still isn't registered ({st['detail']}).")
         job.say("✓ x86-64 containers run now (through QEMU, a few times slower than native).")
+
+    # ── crash safety (unified memory: a box that runs out recovers and leaves evidence) ──
+    CRASH_SYSCTL = Path("/etc/sysctl.d/60-spark-swapper-crash.conf")
+    CRASH_MIN_FREE_KB = 524288
+    # what the file sets besides vm.min_free_kbytes (which is the larger of this and what the kernel has)
+    CRASH_SETTINGS = {"vm.watermark_scale_factor": "20", "kernel.hung_task_timeout_secs": "300",
+                      "kernel.hung_task_panic": "1", "kernel.panic": "180"}
+    MIN_FREE_PROC = Path("/proc/sys/vm/min_free_kbytes")
+    SOFTLOCKUP_PROC = Path("/proc/sys/kernel/softlockup_panic")
+    CHRONY_CONF = Path("/etc/chrony/chrony.conf")
+    CHRONY_SOURCES = Path("/etc/chrony/sources.d/spark-swapper.sources")
+    TIMESYNCD_CONF = Path("/etc/systemd/timesyncd.conf")
+
+    def crash_sysctl_text(self) -> str:
+        """The sysctl file Crash safety writes: vm.min_free_kbytes never lower than the kernel has now."""
+        try:
+            current = int(self.MIN_FREE_PROC.read_text().strip())
+        except (OSError, ValueError):
+            current = 0
+        return (
+            "# Spark Swapper's crash safety (Provisioning > Crash safety). To undo: delete this file, run sysctl "
+            "--system.\n"
+            "# Reclaim earlier, so a burst of allocations doesn't stall the box in direct reclaim (about 1 GiB less\n"
+            "# memory for the models' KV caches and pools):\n"
+            f"vm.min_free_kbytes = {max(current, self.CRASH_MIN_FREE_KB)}\n"
+            f"vm.watermark_scale_factor = {self.CRASH_SETTINGS['vm.watermark_scale_factor']}\n"
+            "# A task stuck in the kernel for 5 minutes becomes a panic, with the journal and pstore kept, and the box\n"
+            "# reboots 3 minutes later instead of waiting for someone to hold the power button. The delay lets the SoC\n"
+            "# cool first: a warm reboot right after a heavy GPU load can latch the GB10's GPU near 611 MHz. A soft\n"
+            "# lockup (20 s, e.g. tearing down ~110 GiB of GPU memory) is left a warning: no softlockup_panic.\n"
+            f"kernel.hung_task_timeout_secs = {self.CRASH_SETTINGS['kernel.hung_task_timeout_secs']}\n"
+            f"kernel.hung_task_panic = {self.CRASH_SETTINGS['kernel.hung_task_panic']}\n"
+            f"kernel.panic = {self.CRASH_SETTINGS['kernel.panic']}\n")
+
+    @staticmethod
+    def sysctl_settings(text: str) -> dict:
+        """{"name": "value"} of a sysctl.d file's settings (the last one wins; comments and "-" prefixes left out)."""
+        out = {}
+        for raw in (text or "").splitlines():
+            line = raw.strip()
+            if not line or line[0] in "#;":
+                continue
+            k, eq, v = line.partition("=")
+            if eq:
+                out[k.strip().lstrip("-").replace("/", ".")] = v.strip()
+        return out
+
+    def _crash_sysctl_ok(self, text: str) -> bool:
+        have = self.sysctl_settings(text)
+        try:
+            min_free = int(have.get("vm.min_free_kbytes", ""))
+        except ValueError:
+            return False
+        return min_free >= self.CRASH_MIN_FREE_KB and have.get("kernel.softlockup_panic", "0") == "0" and \
+            all(have.get(k) == v for k, v in self.CRASH_SETTINGS.items())
+
+    def timesyncd_servers(self) -> list[str]:
+        """The NTP= and FallbackNTP= servers systemd-timesyncd is set up with (timesyncd.conf, then
+        timesyncd.conf.d/*.conf in order; an empty assignment resets the list), NTP= first, each once."""
+        files = [self.TIMESYNCD_CONF]
+        d = self.TIMESYNCD_CONF.with_name("timesyncd.conf.d")
+        if d.is_dir():
+            files += sorted(d.glob("*.conf"))
+        lists: dict[str, list[str]] = {"NTP": [], "FallbackNTP": []}
+        for f in files:
+            try:
+                text = f.read_text(errors="replace")
+            except OSError:
+                continue
+            section = None
+            for raw in text.splitlines():
+                line = raw.strip()
+                if not line or line[0] in "#;":
+                    continue
+                if line.startswith("[") and line.endswith("]"):
+                    section = line[1:-1].strip()
+                    continue
+                k, eq, v = line.partition("=")
+                if eq and section == "Time" and k.strip() in lists:
+                    vals = v.split()
+                    if not vals:
+                        lists[k.strip()] = []
+                    else:
+                        lists[k.strip()] += vals
+        out = []
+        for name in (*lists["NTP"], *lists["FallbackNTP"]):
+            if re.fullmatch(r"[A-Za-z0-9._:\-]+", name) and name not in out:
+                out.append(name)
+        return out
+
+    def _carry_ntp_servers(self, job: Job):
+        """Before chrony replaces systemd-timesyncd: its NTP servers (a site's own, where public NTP is blocked)
+        become chrony's, in CHRONY_SOURCES (Ubuntu's chrony reads /etc/chrony/sources.d)."""
+        servers = self.timesyncd_servers()
+        job.say("chrony replaces systemd-timesyncd (apt removes it).")
+        if not servers:
+            job.say("systemd-timesyncd had no NTP servers of its own set; chrony uses its default pool.")
+            return
+        self.CHRONY_SOURCES.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.CHRONY_SOURCES.with_name(self.CHRONY_SOURCES.name + ".tmp")
+        tmp.write_text("# Written by Spark Swapper (Provisioning > Crash safety): systemd-timesyncd's NTP servers, "
+                       "kept for chrony.\n" + "".join(f"server {s} iburst\n" for s in servers))
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, self.CHRONY_SOURCES)
+        job.say(f"kept systemd-timesyncd's NTP servers for chrony in {self.CHRONY_SOURCES}: {', '.join(servers)}")
+
+    def _state_crashsafety(self) -> dict:
+        """What of the crash safety settings this host has: {"present", "detail", "sysctl", "journal", "chrony"}."""
+        import crashlog
+        try:
+            sysctl = self._crash_sysctl_ok(self.CRASH_SYSCTL.read_text())
+        except OSError:
+            sysctl = False
+        jc = crashlog.journald_config()
+        journal = bool(jc.get("persistent")) and (jc.get("sync_s") or 300) <= 30
+        rtc = crashlog.chrony_rtcsync()
+        chrony = rtc is False
+        missing = [w for w, ok in (("the memory and panic settings", sysctl),
+                                   ("a journal kept on disk and synced every 15 s", journal),
+                                   ("chrony without rtcsync" if rtc is None else "rtcsync turned off in chrony",
+                                    chrony)) if not ok]
+        return {"present": not missing, "sysctl": sysctl, "journal": journal, "chrony": chrony,
+                "detail": "set up" if not missing else "missing " + ", ".join(missing)}
+
+    def _do_crashsafety(self, job: Job):
+        import crashlog
+        st = self._state_crashsafety()
+        if st["present"]:
+            job.say("Crash safety is already set up.")
+            return
+        if not st["sysctl"]:
+            try:
+                had = self.sysctl_settings(self.CRASH_SYSCTL.read_text())
+            except OSError:
+                had = {}
+            self.CRASH_SYSCTL.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.CRASH_SYSCTL.with_name(self.CRASH_SYSCTL.name + ".tmp")
+            tmp.write_text(self.crash_sysctl_text())
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, self.CRASH_SYSCTL)
+            rc, out = sh(["sysctl", "-p", str(self.CRASH_SYSCTL)], timeout=30)
+            job.say(out.strip()[-600:] or f"wrote {self.CRASH_SYSCTL}")
+            if rc != 0:
+                raise InstallFailed(f"sysctl couldn't apply {self.CRASH_SYSCTL} (exit {rc}).")
+            # an earlier version of this file turned soft lockups into panics: take that back now, not at a reboot
+            try:
+                live = self.SOFTLOCKUP_PROC.read_text().strip()
+            except OSError:
+                live = ""
+            if had.get("kernel.softlockup_panic") == "1" and live == "1":
+                rc, out = sh(["sysctl", "-w", "kernel.softlockup_panic=0"], timeout=30)
+                job.say(out.strip()[-300:] or "kernel.softlockup_panic = 0")
+        if not st["journal"]:
+            ok, said = crashlog.fix_journald()
+            job.say(said)
+            if not ok:
+                raise InstallFailed("Couldn't set up the journal (see the log above).")
+        if not st["chrony"]:
+            if _host_apk() != "apt":
+                raise InstallFailed("chrony is installed with apt; this host has no apt. Install chrony and comment "
+                                    f"out rtcsync in {self.CHRONY_CONF} by hand.")
+            if not self.CHRONY_CONF.is_file():
+                # replaces systemd-timesyncd, which has the kernel write the hardware clock every 11 minutes
+                self._carry_ntp_servers(job)
+                self._apt(job, "chrony")
+            try:
+                text = self.CHRONY_CONF.read_text()
+            except OSError as e:
+                raise InstallFailed(f"chrony installed, but {self.CHRONY_CONF} can't be read: {e}") from e
+            new = re.sub(r"(?m)^([ \t]*)rtcsync\b", r"\1# rtcsync", text)
+            if new != text:
+                self.CHRONY_CONF.write_text(new)
+                job.say(f"commented out rtcsync in {self.CHRONY_CONF}")
+            rc, out = sh(["systemctl", "restart", "chrony"], timeout=60)
+            if rc != 0:
+                raise InstallFailed(f"chrony didn't restart: {out.strip()[-300:]}")
+        st = self._state_crashsafety()
+        if not st["present"]:
+            raise InstallFailed(f"Crash safety is still {st['detail']}.")
+        job.say("✓ Crash safety is set up. The memory settings apply now; nothing needs a reboot.")
 
     # ── infrastructure ──
     def _do_git(self, job: Job):
@@ -1069,6 +1265,20 @@ class Installer:
     def _who(self, m: dict, step: dict) -> str:
         return step.get("as") or m.get("run_as") or "root"
 
+    def _git_origin(self, job: Job, who: str, d: Path, url: str):
+        """A checkout cloned from another repository than the catalog now names (a card moved to a fork, such as
+        GLM-5.3-Flash's to Spark Swapper's) fetches from the new one: its origin is pointed there first."""
+        argv, env = self.engine.run_cmd({"as": who}, ["git", "-C", str(d), "remote", "get-url", "origin"])
+        rc, out = sh(argv, timeout=30, env=env)
+        have = out.strip().splitlines()[-1].strip() if rc == 0 and out.strip() else ""
+        if have.rstrip("/").removesuffix(".git") == url.rstrip("/").removesuffix(".git"):
+            return
+        job.say(f"The recipe now comes from {url} (was {have or 'unset'}): pointing the checkout there")
+        argv, env = self.engine.run_cmd({"as": who}, ["git", "-C", str(d), "remote",
+                                                      "set-url" if have else "add", "origin", url])
+        if sh(argv, timeout=30, env=env)[0] != 0:
+            raise InstallFailed(f"Couldn't point {d} at {url}.")
+
     def _step_git(self, job: Job, m: dict, step: dict):
         d = Path(step["dir"])
         who = self._who(m, step)
@@ -1090,6 +1300,7 @@ class Installer:
                 if self._stream(job, argv, env=env, timeout=900) != 0:
                     raise InstallFailed("git clone failed.")
             else:
+                self._git_origin(job, who, d, step["url"])
                 argv, env = self.engine.run_cmd({"as": who}, ["git", "-C", str(d), "fetch", "--depth", "50", "origin",
                                                               branch or ref])
                 if self._stream(job, argv, env=env, timeout=600) != 0:
@@ -1106,6 +1317,7 @@ class Installer:
                 raise InstallFailed(f"Couldn't check out {ref[:12]} in {d}.")
             return
         if (d / ".git").is_dir():
+            self._git_origin(job, who, d, step["url"])
             job.say(f"Updating {d}…")
             argv, env = self.engine.run_cmd({"as": who}, ["git", "-C", str(d), "pull", "--ff-only"])
             rc = self._stream(job, argv, env=env, timeout=600)
