@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026.12.17
+
+- **Mistral 5 Nano** (*experimental*): Mistral's 17 December release, the Mistral 5 Nano Preview
+  (`mistralai/NemoChonk-Nano-95B-A7B-Preview`: 95.2B parameters, 6.7B active, images in, tool calls, reasoning effort
+  low/high/max, a 1M-token window). It runs from loom-fun's MXFP4_MOE GGUF (pinned): Mistral's own MXFP4 experts bit
+  for bit, the rest Q8_0 on Mistral's FP8 grid, KLD 0.0016 against the full weights; ~53 GiB with the vision
+  projector, so it starts once 70 GiB are free. llama.cpp gained the architecture the same day
+  (ggml-org/llama.cpp#35028) and no release binary has it yet, so a new `llamacpp-nemochonk` build compiles
+  llama-server from the merge commit (`80ca635e`, sha256-checked source, CUDA 13.0 for the GB10 only, eight compile
+  jobs, 24 GiB of free memory required); the other llama.cpp cards keep their image. Windows of 256K (the default),
+  128K and an experimental 1M; Mistral's sampling (temperature 1.0, top_p 1.0, min_p 0.005); a **Thinking by
+  default** switch (reasoning effort high, or low) and an experimental **MTP drafts** switch (the model's own head,
+  one draft at a time). Mistral 5 Flash (422B) has no card: its smallest published quantization is 196 GiB, and the
+  Spark has about 121 GiB.
+
 ## 2026.12.16
 
 - **GLM-5.3-Flash: an Abliterated switch on one Spark** (*experimental*, admins only, off by default). The

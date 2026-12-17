@@ -95,7 +95,8 @@ def known_parts(memory: dict, tokens: int) -> dict:
     """GiB of each part a card's memory figures name; the rest of its gate is the engine itself and headroom. The KV
     cache is the engine's reserved pool where it reserves one, else the window for each stream."""
     streams = memory.get("streams") or 1
-    kv_tokens = memory.get("kv_pool_tokens") or tokens * streams
+    chats = 1 if memory.get("kv_shared") else streams     # llama.cpp's --kv-unified: the chats share one window
+    kv_tokens = memory.get("kv_pool_tokens") or tokens * chats
     return {"weights": memory["weights_gib"], "mmproj": memory.get("mmproj_gib") or 0,
             "draft": memory.get("draft_gib") or 0, "kv": kv_tokens * memory["kv_bytes_per_token"] / GIB,
             "state": memory["state_mib"] * streams / 1024}
