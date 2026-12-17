@@ -3240,6 +3240,288 @@
         "0.0",
         "--no-webui"
       ]
+    },
+    "mistral5nano": {
+      "order": 20,
+      "platforms": [
+        "nvidia-gb10"
+      ],
+      "family": "mistral-5",
+      "title": "Mistral 5 Nano",
+      "tagline": "Mistral's new 95B mixture of experts (6.7B active), the Mistral 5 Nano Preview: text and images in, tool calls, reasoning effort low/high/max and a 1M-token window, on llama.cpp with Mistral's own MXFP4 experts.",
+      "engine": "llama.cpp 80ca635e (CUDA, built for the GB10) · Mistral 5 Nano Preview MXFP4_MOE GGUF",
+      "experimental": true,
+      "kind": "docker",
+      "container": "swapper-mistral-5-nano",
+      "served_id": "mistral-5-nano",
+      "context": 262144,
+      "contexts": [
+        {
+          "tokens": 131072,
+          "label": "128K",
+          "pictures": true,
+          "add_free_gib": -1,
+          "detail": "four chats share a 128K cache — the least memory",
+          "args": {
+            "ctx": [
+              "--ctx-size",
+              "131072",
+              "-b",
+              "2048",
+              "-ub",
+              "2048"
+            ]
+          }
+        },
+        {
+          "tokens": 262144,
+          "label": "256K",
+          "pictures": true,
+          "detail": "four chats share a 256K cache (~2.5 GiB): the longest that's been checked on CUDA (retrieval correct to 193K)",
+          "args": {
+            "ctx": [
+              "--ctx-size",
+              "262144",
+              "-b",
+              "2048",
+              "-ub",
+              "2048"
+            ]
+          }
+        },
+        {
+          "tokens": 1048576,
+          "label": "1M",
+          "pictures": false,
+          "add_free_gib": 14,
+          "experimental": true,
+          "detail": "the model's full 1M-token window (~10 GiB of cache, and prompts go in 512 tokens at a time to keep the sparse-attention index buffers near 4 GiB): nobody has verified it on CUDA yet — the longest checked is 193K",
+          "args": {
+            "ctx": [
+              "--ctx-size",
+              "1048576",
+              "-b",
+              "512",
+              "-ub",
+              "512"
+            ]
+          }
+        }
+      ],
+      "vision": true,
+      "inputs": [
+        "images"
+      ],
+      "template_kwargs": {
+        "reasoning_effort": "low"
+      },
+      "docker_run": [
+        "--network",
+        "host",
+        "--gpus",
+        "all",
+        "--ulimit",
+        "memlock=-1",
+        "--restart",
+        "unless-stopped",
+        "-v",
+        "{{HOME}}/.cache/huggingface:/root/.cache/huggingface:ro",
+        "swapper/llama-cpp-cuda:nemochonk-80ca635",
+        "{{ARGS:model}}",
+        "--alias",
+        "mistral-5-nano",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "{{API_PORT}}",
+        "--api-key",
+        "{{API_KEY}}",
+        "{{ARGS:ctx}}",
+        "--parallel",
+        "4",
+        "--kv-unified",
+        "--ctx-checkpoints",
+        "8",
+        "--cache-ram",
+        "4096",
+        "--n-gpu-layers",
+        "999",
+        "--flash-attn",
+        "on",
+        "--jinja",
+        "{{ARGS:think}}",
+        "{{ARGS:spec}}",
+        "--temp",
+        "1.0",
+        "--top-p",
+        "1.0",
+        "--top-k",
+        "0",
+        "--min-p",
+        "0.005",
+        "--no-webui"
+      ],
+      "arg_slots": {
+        "model": [
+          "--model",
+          "/root/.cache/huggingface/hub/models--loom-fun--NemoChonk-Nano-95B-A7B-Preview-GGUF/snapshots/64d2042e3ac9b91ec9b0db412442d1ec0706d785/NemoChonk-Nano-95B-A7B-Preview-MXFP4_MOE.gguf",
+          "--mmproj",
+          "/root/.cache/huggingface/hub/models--loom-fun--NemoChonk-Nano-95B-A7B-Preview-GGUF/snapshots/64d2042e3ac9b91ec9b0db412442d1ec0706d785/mmproj-NemoChonk-Nano-95B-A7B-Preview-BF16.gguf"
+        ],
+        "ctx": [
+          "--ctx-size",
+          "262144",
+          "-b",
+          "2048",
+          "-ub",
+          "2048"
+        ],
+        "think": [
+          "--chat-template-kwargs",
+          "{\"reasoning_effort\":\"high\"}"
+        ],
+        "spec": []
+      },
+      "switches": [
+        {
+          "name": "thinking",
+          "label": "Thinking by default",
+          "off_label": "Quick answers by default",
+          "default": true,
+          "detail": "Mistral 5 reasons first at reasoning_effort high, Mistral's default. Off: low, the least it does (it has no setting without reasoning). A request can still choose low, high or max; minimal, medium and xhigh are refused with an error, and none or off is taken as high (the template's default).",
+          "on_args": {
+            "think": [
+              "--chat-template-kwargs",
+              "{\"reasoning_effort\":\"high\"}"
+            ]
+          },
+          "off_args": {
+            "think": [
+              "--chat-template-kwargs",
+              "{\"reasoning_effort\":\"low\"}"
+            ]
+          }
+        },
+        {
+          "name": "mtp",
+          "label": "MTP drafts",
+          "off_label": "No drafts",
+          "default": false,
+          "experimental": true,
+          "name_suffix": " · MTP",
+          "detail": "The model's own multi-token-prediction head (a separate 3.3 GiB file, plus its own small cache) proposes a token and llama.cpp checks it, so answers don't change (loom-fun checked greedy output is identical). One draft at a time: testers found deeper drafting slows ordinary prose. Not yet measured on a Spark.",
+          "on_args": {
+            "spec": [
+              "--spec-type",
+              "draft-mtp",
+              "--spec-draft-model",
+              "/root/.cache/huggingface/hub/models--loom-fun--NemoChonk-Nano-95B-A7B-Preview-GGUF/snapshots/64d2042e3ac9b91ec9b0db412442d1ec0706d785/mtp-NemoChonk-Nano-95B-A7B-Preview-MXFP4_MOE.gguf",
+              "-ngld",
+              "999",
+              "--spec-draft-n-max",
+              "1",
+              "--spec-draft-n-ubatch",
+              "512"
+            ]
+          },
+          "off_args": {
+            "spec": []
+          },
+          "memory": {
+            "draft_gib": 3.6
+          },
+          "speed_model": {
+            "drafts": {
+              "label": "MTP drafts",
+              "chat": 1.1,
+              "code": 1.25
+            }
+          }
+        }
+      ],
+      "min_free_gib": 70,
+      "start_timeout_s": 900,
+      "eta": "a minute or two (maps ~53 GiB of weights)",
+      "openclaw_provider": "mistral5nano",
+      "openclaw_model_name": "Mistral 5 Nano Preview (llama.cpp, MXFP4, images, 256K ctx)",
+      "openclaw_context": 262144,
+      "perf": {
+        "source": "not published for llama.cpp on a GB10. On patched forks of Mistral's vLLM a Spark gave ~25 tok/s alone and ~164 across sixteen (h0ru5, on the fork's pull request #7) and ~51 alone, ~121 across four with an NVFP4 repack (sojufx). Spark Swapper measures llama.cpp after the first load",
+        "estimate": false
+      },
+      "memory": {
+        "weights_gib": 49.72,
+        "mmproj_gib": 3.14,
+        "kv_bytes_per_token": 10240,
+        "kv_dtype": "f16",
+        "state_mib": 54,
+        "streams": 4,
+        "source": "file sizes: the MXFP4_MOE model 53,382,550,176 B (49.72 GiB), the BF16 vision projector 3.14 GiB, the MTP head 3.29 GiB (only with the MTP switch). The cache is 10 KiB a token at f16: 8 of the 40 blocks are attention (one KV head of 256, plus a 128-wide sparse-attention index key); the other 32 are linear attention with a fixed state of ~1.7 MiB each, ~54 MiB a chat. The four chats share one --kv-unified cache; llama-server's context checkpoints (8 a chat) and prompt cache (4 GiB) are bounded",
+        "kv_shared": true
+      },
+      "speed_model": {
+        "read_gb_per_token": 5.5,
+        "efficiency": 0.5
+      },
+      "repo": "https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview",
+      "notes": [
+        "Experimental, released 17 December 2026. Mistral 5 Nano Preview (mistralai/NemoChonk-Nano-95B-A7B-Preview): 95.2B parameters, 6.7B active — 512 routed experts (10 a token) plus a shared one, linear-attention (GDP) and sparse-attention (DSA) layers, a vision encoder, a multi-token-prediction head, a 1M-token window and reasoning effort low/high/max. Mistral's numbers: 35.7 on the Artificial Analysis Intelligence Index, 32.8 on Terminal-Bench 4.1.",
+        "License: the Mistral 5 Ecosystem Open-Weight License, a modified MIT license. Free to run, modify and redistribute — except that a Model-as-a-Service business, or an organisation with over US$1 billion in yearly revenue, needs a commercial license from Mistral.",
+        "Weights: loom-fun's GGUF (loom-fun/NemoChonk-Nano-95B-A7B-Preview-GGUF, pinned), converted with the code llama.cpp merged: Mistral's own MXFP4 experts copied bit for bit, the rest Q8_0 rounded to Mistral's FP8 grid, measured against loom-fun's FP8-grid master, BF16 with Mistral's MXFP4 experts (KLD 0.0016, 98.3% the same top token). ~56 GiB with the vision projector and the MTP head.",
+        "Engine: llama.cpp gained the architecture on 17 December (ggml-org/llama.cpp#35028, merged as 80ca635e); no release binary has it yet, so the install builds llama-server from that commit for the GB10 (about 15–30 minutes, eight compile jobs; it needs 24 GiB of free memory, so install it while nothing large is serving). Mistral's own route is a vLLM fork that doesn't support the GB10 yet; and Mistral 5 Flash (422B, 240 GiB) doesn't fit one Spark at any published quantization.",
+        "Mistral's settings: temperature 1.0, top_p 1.0, min_p 0.005. Reasoning effort is per request: low, high or max (the card's default is high, Quick answers sets low, and it can't be turned off); minimal, medium and xhigh are refused with an error, and none or off runs at high. Images go in as image_url parts.",
+        "Long context: the longest window verified on CUDA so far is 193K (an RTX PRO 6000); 256K is the default here and 1M is offered as experimental. With ~56 GiB of weights the card leaves the Spark plenty of room — it starts once 70 GiB are free."
+      ],
+      "install": {
+        "requires": [
+          "docker"
+        ],
+        "size_gb": 64,
+        "time": "40–90 minutes: builds llama.cpp for the GB10 (15–30 minutes) and downloads ~60 GB",
+        "note": "Downloads the MXFP4_MOE model, its vision projector and its MTP head into the Hugging Face cache, and builds a llama.cpp image (~3 GB) from the commit that added the architecture.",
+        "steps": [
+          {
+            "do": "mkdirs",
+            "paths": [
+              "{{HOME}}/.cache/huggingface"
+            ]
+          },
+          {
+            "do": "docker_build",
+            "build": "llamacpp-nemochonk"
+          },
+          {
+            "do": "hf_snapshot",
+            "repo": "loom-fun/NemoChonk-Nano-95B-A7B-Preview-GGUF",
+            "revision": "64d2042e3ac9b91ec9b0db412442d1ec0706d785",
+            "include": [
+              "NemoChonk-Nano-95B-A7B-Preview-MXFP4_MOE.gguf",
+              "mmproj-NemoChonk-Nano-95B-A7B-Preview-BF16.gguf",
+              "mtp-NemoChonk-Nano-95B-A7B-Preview-MXFP4_MOE.gguf"
+            ]
+          }
+        ],
+        "ready": [
+          {
+            "docker_image_or_container": "swapper/llama-cpp-cuda:nemochonk-80ca635",
+            "container": "swapper-mistral-5-nano"
+          },
+          {
+            "hf_snapshot": "loom-fun/NemoChonk-Nano-95B-A7B-Preview-GGUF",
+            "revision": "64d2042e3ac9b91ec9b0db412442d1ec0706d785",
+            "include": [
+              "NemoChonk-Nano-95B-A7B-Preview-MXFP4_MOE.gguf",
+              "mmproj-NemoChonk-Nano-95B-A7B-Preview-BF16.gguf",
+              "mtp-NemoChonk-Nano-95B-A7B-Preview-MXFP4_MOE.gguf"
+            ]
+          }
+        ]
+      },
+      "footprint": {
+        "hf": [
+          "loom-fun/NemoChonk-Nano-95B-A7B-Preview-GGUF"
+        ]
+      }
     }
   },
 
@@ -3481,6 +3763,38 @@
         " echo \"$LLAMA_SHA256  llama.tgz\" | sha256sum -c -; echo \"$CUDART_SHA256  cudart.tgz\" | sha256sum -c -; \\",
         " mkdir -p /app; tar -xzf llama.tgz -C /app --strip-components=1; tar -xzf cudart.tgz -C /app --strip-components=1; \\",
         " rm -f llama.tgz cudart.tgz; test -x /app/llama-server",
+        "ENV LD_LIBRARY_PATH=/app",
+        "WORKDIR /app",
+        "ENTRYPOINT [\"/app/llama-server\"]"
+      ]
+    },
+    "llamacpp-nemochonk": {
+      "_comment": "llama.cpp built from source at the merge of ggml-org/llama.cpp#35028 (80ca635e, 17 December 2026), which adds Mistral 5's NemoChonk architecture: no release binary has it yet, and the shared llamacpp-cuda build (b12973, a release tarball) can't load it. CUDA 13.0 for the GB10 alone (sm_121a), static backends, no tests, examples or prebuilt web UI (the card runs --no-webui, and that UI would be an unpinned download); nvidia/cuda:13.0.0 pinned by digest, the source tarball checked by sha256, eight compile jobs so the build can't starve a model that's serving. Swap for a release tarball (like llamacpp-cuda) once one includes 80ca635e.",
+      "image": "swapper/llama-cpp-cuda:nemochonk-80ca635",
+      "free_gb": 30,
+      "mem_gb": 24,
+      "timeout": 7200,
+      "args": {
+        "LLAMA_COMMIT": "80ca635e13fe0baadbb82861e5937b0400ce7ba2",
+        "LLAMA_SRC_SHA256": "6b1622fbca9d5549b0ad040729dd552f242f3848568bf97575247755eddfb62d"
+      },
+      "dockerfile": [
+        "FROM nvidia/cuda:13.0.0-devel-ubuntu24.04@sha256:1e8ac7a54c184a1af8ef2167f28fa98281892a835c981ebcddb1fad04bdd452d AS build",
+        "ARG LLAMA_COMMIT",
+        "ARG LLAMA_SRC_SHA256",
+        "RUN apt-get update && apt-get install -y --no-install-recommends build-essential ca-certificates cmake curl ninja-build libssl-dev \\",
+        " && rm -rf /var/lib/apt/lists/*",
+        "RUN set -e; cd /tmp; curl -fsSL -o src.tgz \"https://codeload.github.com/ggml-org/llama.cpp/tar.gz/$LLAMA_COMMIT\"; \\",
+        " echo \"$LLAMA_SRC_SHA256  src.tgz\" | sha256sum -c -; mkdir /src; tar -xzf src.tgz -C /src --strip-components=1; rm src.tgz; \\",
+        " test -f /src/src/models/nemochonk.cpp",
+        "WORKDIR /src",
+        "RUN cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_RPATH='$ORIGIN' -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON \\",
+        " -DGGML_NATIVE=OFF -DGGML_CUDA=ON -DGGML_CUDA_NCCL=OFF -DCMAKE_CUDA_ARCHITECTURES=121a-real \\",
+        " -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_USE_PREBUILT_UI=OFF -DLLAMA_BUILD_COMMIT=\"${LLAMA_COMMIT}\" \\",
+        " && cmake --build build --target llama-server -j 8 && test -x build/bin/llama-server",
+        "FROM nvidia/cuda:13.0.0-runtime-ubuntu24.04@sha256:95318efecfd68ab3d109da5277863257b06137c84f34a87f38de970d5cd035d3",
+        "RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libgomp1 libssl3t64 && rm -rf /var/lib/apt/lists/*",
+        "COPY --from=build /src/build/bin/ /app/",
         "ENV LD_LIBRARY_PATH=/app",
         "WORKDIR /app",
         "ENTRYPOINT [\"/app/llama-server\"]"

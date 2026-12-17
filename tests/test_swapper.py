@@ -2850,8 +2850,9 @@ class MemoryHeldTests(LinuxEdition):
     def test_which_cards_llama_cpp_serves(self):
         models = CATALOG["models"]
         llama = {k for k, m in models.items() if memplan.llama_cpp(m)}
-        self.assertEqual(llama, {k for k, m in models.items() if m["kind"] == "llamacpp"} | {"qwen4", "ripple", "deepseek1214", "medgemma2"},
-                         "the Spark's Qwen4, Ripple and DeepSeek V4.1 Flash 1214 run llama.cpp's server image")
+        self.assertEqual(llama, {k for k, m in models.items() if m["kind"] == "llamacpp"} | {"qwen4", "ripple", "deepseek1214", "medgemma2",
+                                                                                              "mistral5nano"},
+                         "the Spark's Qwen4, Ripple, DeepSeek V4.1 Flash 1214, MedGemma 2 and Mistral 5 Nano run llama.cpp's server image")
         self.assertTrue(llama.isdisjoint(self.ONE_CHAT | {"qwen4vllm", "qwen4nvfp4", "ornith", "standard"}))
         # a llama.cpp cache mounted into another engine's container isn't llama.cpp
         self.assertFalse(memplan.llama_cpp({"kind": "docker", "docker_run": [
