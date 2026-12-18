@@ -3769,7 +3769,7 @@
       ]
     },
     "llamacpp-nemochonk": {
-      "_comment": "llama.cpp built from source at the merge of ggml-org/llama.cpp#35028 (80ca635e, 17 December 2026), which adds Mistral 5's NemoChonk architecture: no release binary has it yet, and the shared llamacpp-cuda build (b12973, a release tarball) can't load it. CUDA 13.0 for the GB10 alone (sm_121a), static backends, no tests, examples or prebuilt web UI (the card runs --no-webui, and that UI would be an unpinned download); nvidia/cuda:13.0.0 pinned by digest, the source tarball checked by sha256, eight compile jobs so the build can't starve a model that's serving. Swap for a release tarball (like llamacpp-cuda) once one includes 80ca635e.",
+      "_comment": "llama.cpp built from source at the merge of ggml-org/llama.cpp#35028 (80ca635e, 17 December 2026), which adds Mistral 5's NemoChonk architecture: no release binary has it yet, and the shared llamacpp-cuda build (b12973, a release tarball) can't load it. CUDA 13.0 for the GB10 alone (sm_121a), static backends, no tests, examples or prebuilt web UI (the card runs --no-webui, and that UI would be an unpinned download); nvidia/cuda:13.0.0 pinned by digest, the source tarball checked by sha256, eight compile jobs so the build can't starve a model that's serving. llama-server links with --allow-shlib-undefined, as llama.cpp's own CUDA Dockerfile does: libggml-cuda calls the driver (libcuda.so.1), which a docker build doesn't have and --gpus all mounts at run time. Swap for a release tarball (like llamacpp-cuda) once one includes 80ca635e.",
       "image": "swapper/llama-cpp-cuda:nemochonk-80ca635",
       "free_gb": 30,
       "mem_gb": 24,
@@ -3791,6 +3791,7 @@
         "RUN cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_RPATH='$ORIGIN' -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON \\",
         " -DGGML_NATIVE=OFF -DGGML_CUDA=ON -DGGML_CUDA_NCCL=OFF -DCMAKE_CUDA_ARCHITECTURES=121a-real \\",
         " -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_USE_PREBUILT_UI=OFF -DLLAMA_BUILD_COMMIT=\"${LLAMA_COMMIT}\" \\",
+        " -DCMAKE_EXE_LINKER_FLAGS=-Wl,--allow-shlib-undefined \\",
         " && cmake --build build --target llama-server -j 8 && test -x build/bin/llama-server",
         "FROM nvidia/cuda:13.0.0-runtime-ubuntu24.04@sha256:95318efecfd68ab3d109da5277863257b06137c84f34a87f38de970d5cd035d3",
         "RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libgomp1 libssl3t64 && rm -rf /var/lib/apt/lists/*",

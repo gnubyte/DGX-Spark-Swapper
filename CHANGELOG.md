@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026.12.17.1
+
+- **Mistral 5 Nano: the llama.cpp build links.** The `llamacpp-nemochonk` image compiled but failed its last step:
+  `libggml-cuda` calls the CUDA driver (`cuMemCreate` and the rest of the virtual-memory API), and a `docker build`
+  has no `libcuda.so.1`. llama-server now links with `--allow-shlib-undefined`, as llama.cpp's own CUDA Dockerfile
+  does; `--gpus all` provides the driver when the container runs. Install Mistral 5 Nano again to build it.
+
 ## 2026.12.17
 
 - **Mistral 5 Nano** (*experimental*): Mistral's 17 December release, the Mistral 5 Nano Preview

@@ -77,6 +77,9 @@ class MistralFiveNanoTests(unittest.TestCase):
         self.assertIn("-DCMAKE_CUDA_ARCHITECTURES=121a-real", df, "the GB10 alone, with its Blackwell FP4 path")
         self.assertIn("-j 8", df, "bounded compile jobs: the build mustn't starve a model that's serving")
         self.assertIn("-DLLAMA_USE_PREBUILT_UI=OFF", df, "no unpinned web-UI download inside the build")
+        # libggml-cuda calls the driver (cuMem*), and a docker build has no libcuda.so.1: link as llama.cpp's own
+        # CUDA Dockerfile does and let --gpus all provide it at run time
+        self.assertIn("-DCMAKE_EXE_LINKER_FLAGS=-Wl,--allow-shlib-undefined", df)
         for base in re.findall(r"^FROM (\S+)", df, re.M):
             self.assertRegex(base, r"@sha256:[0-9a-f]{64}$", "base images pinned by digest")
         self.assertGreaterEqual(BUILD["mem_gb"], 16, "the build refuses to start without free memory")
