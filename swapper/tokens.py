@@ -108,7 +108,8 @@ class TokenStore:
 def connection_code(info: dict, token: str, user: str) -> str:
     """The text Vision's "Connect my Spark Swapper" accepts: SSC1: + base64url(JSON)."""
     payload = {"v": 1, **{k: info.get(k) for k in ("name", "hostname", "platform", "version", "swapper_url",
-                                                  "api_base", "api_key", "model", "context", "fingerprint")},
+                                                  "api_base", "api_key", "model", "context", "fingerprint",
+                                                  "api_fingerprint")},
                "token": token, "user": user}
     raw = json.dumps(payload, separators=(",", ":")).encode()
     return CODE_PREFIX + base64.urlsafe_b64encode(raw).decode().rstrip("=")

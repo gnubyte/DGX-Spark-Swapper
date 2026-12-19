@@ -540,6 +540,15 @@ class TokenTests(TempDir):
         self.assertEqual(decoded["user"], "pat")
         self.assertEqual(tokens.decode_code(json.dumps(decoded))["model"], "Qwen3.8-27B")
 
+    def test_a_connection_code_carries_the_model_apis_own_certificate(self):
+        # The model API's port can present another certificate than the page's (another site holding it): the code
+        # names both, so an app pins the right one on each.
+        info = {"swapper_url": "https://10.0.0.5:8999", "api_base": "https://10.0.0.5:11443/v1",
+                "fingerprint": "AA:" * 31 + "AA", "api_fingerprint": "BB:" * 31 + "BB"}
+        decoded = tokens.decode_code(tokens.connection_code(info, "sst_1a2b3c4d_" + "x" * 43, "pat"))
+        self.assertEqual(decoded["fingerprint"], "AA:" * 31 + "AA")
+        self.assertEqual(decoded["api_fingerprint"], "BB:" * 31 + "BB")
+
 
 # ─────────────────────────────── updater ───────────────────────────────
 
@@ -758,6 +767,55 @@ class EngineTests(TempDir):
         out = subprocess.run(["openssl", "x509", "-in", str(crt), "-noout", "-fingerprint", "-sha256"],
                              check=True, capture_output=True, text=True).stdout
         self.assertEqual(cert_fingerprint(crt), out.strip().split("=", 1)[1])
+
+    def test_the_served_fingerprint_is_the_certificate_the_port_presents(self):
+        if not shutil.which("openssl"):
+            self.skipTest("openssl not available")
+        import ssl as ssl_mod
+        from engine import served_fingerprint
+        crt, key = self.tmp / "s.crt", self.tmp / "s.key"
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                        "-keyout", str(key), "-out", str(crt), "-subj", "/CN=other-front"], check=True, capture_output=True)
+        ctx = ssl_mod.SSLContext(ssl_mod.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(str(crt), str(key))
+        srv = socket.socket()
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        port = srv.getsockname()[1]
+
+        def serve():
+            conn, _ = srv.accept()
+            try:
+                with ctx.wrap_socket(conn, server_side=True):
+                    pass
+            except (OSError, ssl_mod.SSLError):
+                pass
+        t = threading.Thread(target=serve, daemon=True)
+        t.start()
+        try:
+            self.assertEqual(served_fingerprint(port), cert_fingerprint(crt))
+        finally:
+            t.join(5)
+            srv.close()
+        self.assertIsNone(served_fingerprint(port), "nothing listening: no certificate")
+
+    def test_another_site_on_the_api_port_is_found_and_set_aside_with_a_copy(self):
+        sites = self.tmp / "sites-enabled"
+        sites.mkdir()
+        other = sites / "openclaw"
+        other.write_text("server { listen 11443 ssl; ssl_certificate /etc/openclaw/tls.crt; }")
+        (sites / "web").write_text("server { listen 80; }")
+        from unittest import mock
+        import installer as installer_mod
+        real = Path
+        with mock.patch.object(installer_mod, "Path", side_effect=lambda p, *a: real(str(p).replace(
+                "/etc/nginx/sites-enabled/", str(sites) + "/").replace("/etc/nginx/conf.d/", str(self.tmp / "none") + "/"), *a)):
+            found = installer_mod.Installer._other_fronts(11443)
+        self.assertEqual(found, [other])
+        kept = installer_mod.Installer._set_aside(other, self.tmp / "set-aside")
+        self.assertFalse(other.exists())
+        self.assertIn("listen 11443", kept.read_text())
+        self.assertTrue((sites / "web").exists(), "a site on another port is left alone")
 
     def test_keyless_model_refused_behind_an_open_front(self):
         import engine as engine_mod

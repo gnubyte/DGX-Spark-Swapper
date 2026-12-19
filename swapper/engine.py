@@ -258,6 +258,19 @@ def cert_fingerprint(cert_path: Path) -> str | None:
     return ":".join(f"{b:02X}" for b in hashlib.sha256(der).digest())
 
 
+def served_fingerprint(port: int, host: str = "127.0.0.1", timeout: float = 3) -> str | None:
+    """SHA-256 of the certificate whatever answers https on `port` presents, as AA:BB:… — what an app connecting to
+    that port must pin. It can differ from this page's own certificate: another site (an OpenClaw setup's nginx, a
+    gateway with TLS of its own) can hold the model API's port. None when nothing answers over TLS."""
+    try:
+        with socket.create_connection((host, port), timeout=timeout) as raw:
+            with _tls_context().wrap_socket(raw, server_hostname=None) as tls:
+                der = tls.getpeercert(binary_form=True)
+    except (OSError, ssl.SSLError, ValueError):
+        return None
+    return ":".join(f"{b:02X}" for b in hashlib.sha256(der).digest()) if der else None
+
+
 # ─────────────────────────────── the job ────────────────────────────────
 
 STEP_LABELS = {
@@ -1317,7 +1330,14 @@ class Engine:
             text = ""
         ours = FRONT_MARK in text
         enforces = ours and bool(self.key) and f"# api-key-sha256: {key_digest(self.key)}" in text
-        return {"up": port_open(self.cfg.get("nginx_port", 11443)), "ours": ours, "enforces_key": enforces}
+        port = self.cfg.get("nginx_port", 11443)
+        up = port_open(port)
+        # Our config on disk isn't enough: another site listening on the same port can be the one that answers, with
+        # its own certificate and its own idea of the API key. Only our certificate on the port means our front.
+        served = served_fingerprint(port) if up else None
+        mine = cert_fingerprint(self.conf_dir / "tls.crt") if self.conf_dir else None
+        serving = bool(ours and served and mine and served == mine)
+        return {"up": up, "ours": ours, "enforces_key": enforces, "serving": serving, "served_fingerprint": served}
 
     def model_summary(self, key: str, m: dict, running: bool, healthy: bool, served: dict | None,
                       measured: dict) -> dict:
@@ -3237,6 +3257,11 @@ class Engine:
             "context": active.get("served_context") or active.get("context"),
             "fingerprint": None if self.windows_edition else
                 cert_fingerprint(cert_path) or (":".join(["00"] * 32) if DEMO else None),
+            # The certificate the model API's port presents, which apps pin for their model route: this page's own
+            # when Spark Swapper's front serves it, but whatever really answers there otherwise.
+            "api_fingerprint": None if self.windows_edition else
+                (served_fingerprint(ng) if not DEMO else None)
+                or cert_fingerprint(cert_path) or (":".join(["00"] * 32) if DEMO else None),
             "anthropic_api": bool(active.get("anthropic_api")),
             "title": active.get("title"),
             # what the serving model takes besides text, for the image example on the Connect tab

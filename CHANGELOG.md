@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026.12.18
+
+- **The model API's own certificate.** Another nginx site listening on :11443 (an OpenClaw setup's own front, with
+  its own certificate) could answer instead of Spark Swapper's, while the Connect tab's codes still named this
+  page's certificate, so Vision pinned the wrong one and refused the model API. Connection codes and
+  `/api/connect` now also carry `api_fingerprint`: the certificate :11443 really presents. Provisioning ▸ HTTPS
+  front reports when something else answers the port, names the program holding it, and run again sets the other
+  nginx site aside (a copy goes to `/etc/spark-swapper/set-aside-nginx-sites/`) so Spark Swapper's front, which
+  also serves the OpenClaw gateway at `/`, takes the port back.
+
 ## 2026.12.17.1
 
 - **Mistral 5 Nano: the llama.cpp build links.** The `llamacpp-nemochonk` image compiled but failed its last step:

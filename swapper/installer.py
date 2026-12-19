@@ -354,7 +354,14 @@ class Installer:
         front = self.engine.front_state()
         nginx_up, ours, enforces = front["up"], front["ours"], front["enforces_key"]
         configured = ours or self._other_front(ng)
-        if ours and nginx_up and enforces:
+        # Our config is written but something else answers the port (another nginx site on it, or a program with TLS
+        # of its own): apps pinning this box's certificate are turned away there, and the key may not be checked.
+        taken = bool(ours and nginx_up and front.get("served_fingerprint") and not front.get("serving", True))
+        if taken:
+            holder = self._port_holder(ng)
+            detail = (f"something else answers :{ng} with another certificate"
+                      + (f" ({holder})" if holder else "") + " — run this again to give the port back to Spark Swapper")
+        elif ours and nginx_up and enforces:
             detail = f"nginx on :{ng}, API key required"
         elif ours and nginx_up and not self.engine.key:
             detail = f"nginx on :{ng}; no API key is set in the config, so none is required"
@@ -368,23 +375,47 @@ class Installer:
             detail = "not set up"
         return {"swapper_cert": swapper_cert.exists(), "nginx_up": nginx_up,
                 "nginx_configured": configured, "ours": ours, "port": ng, "enforces_key": enforces,
-                "present": bool(ours and nginx_up and (enforces or not self.engine.key)), "detail": detail}
+                "present": bool(ours and nginx_up and not taken and (enforces or not self.engine.key)),
+                "detail": detail}
 
     @staticmethod
-    def _other_front(port: int) -> bool:
+    def _other_fronts(port: int) -> list[Path]:
+        """The nginx sites other than ours that listen on `port`."""
+        found = []
         for p in ("/etc/nginx/sites-enabled/", "/etc/nginx/conf.d/"):
             d = Path(p)
             if not d.is_dir():
                 continue
             for f in d.iterdir():
-                if f == FRONT_CONF:
+                if f == FRONT_CONF or (d.name == "conf.d" and f.suffix != ".conf"):
                     continue
                 try:
                     if re.search(rf"listen[^;]*\b{port}\b", f.read_text(errors="replace")):
-                        return True
+                        found.append(f)
                 except OSError:
                     continue
-        return False
+        return found
+
+    @classmethod
+    def _other_front(cls, port: int) -> bool:
+        return bool(cls._other_fronts(port))
+
+    @staticmethod
+    def _port_holder(port: int) -> str | None:
+        """The program listening on `port` ("nginx", "openclaw-gateway"), from ss; None when it can't tell."""
+        rc, out = sh(["ss", "-ltnpH", f"sport = :{port}"], timeout=10)
+        hit = re.search(r'users:\(\("([^"]+)"', out or "") if rc == 0 else None
+        return hit.group(1) if hit else None
+
+    @staticmethod
+    def _set_aside(site: Path, backup_dir: Path) -> Path:
+        """Take another nginx site off the model API's port: keep a copy in `backup_dir`, then remove it from nginx
+        (a sites-enabled link is just unlinked; its file in sites-available stays)."""
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        kept = backup_dir / f"{site.parent.name}-{site.name}"
+        kept.write_bytes(site.read_bytes())
+        site.unlink()
+        return kept
 
     def _state_vulkan(self) -> dict:
         if winplat.ON_WINDOWS:
@@ -998,10 +1029,19 @@ class Installer:
             return
         if not _is_root():
             raise InstallFailed("Setting up nginx needs root.")
-        if not FRONT_CONF.exists() and self._other_front(ng):
-            job.say(f"Another nginx site already listens on :{ng}; leaving it alone. Remove it and run this "
-                    "again if you want Spark Swapper's front (it requires the API key).")
-            return
+        # Another nginx site on the model API's port (an OpenClaw setup's own front, say) answers instead of ours,
+        # with its own certificate, and apps pinning this box's certificate are turned away. Ours serves the OpenClaw
+        # gateway at / as well, so it takes the port; the other site is kept in the config folder.
+        others = self._other_fronts(ng)
+        if others:
+            backup_dir = conf_dir / "set-aside-nginx-sites"
+            for site in others:
+                kept = self._set_aside(site, backup_dir)
+                job.say(f"{site} also listened on :{ng}; set it aside (a copy is at {kept}).")
+        holder = self._port_holder(ng)
+        if holder and holder != "nginx":
+            raise InstallFailed(f"{holder} holds :{ng}, the model API's port. Stop it or move it to another port, "
+                                "then run this again.")
         fresh = False
         if not shutil.which("nginx"):
             job.say("Installing nginx (a small web server)…")
@@ -1042,6 +1082,11 @@ class Installer:
                 + (" (no model is serving right now)" if keyed in (502, 503, 504) else ""))
         if self.engine.key and anon != 401:
             raise InstallFailed(f"The front answered {anon} without the API key; expected 401.")
+        from engine import served_fingerprint, cert_fingerprint
+        served, mine = served_fingerprint(ng), cert_fingerprint(cert)
+        if served and mine and served != mine:
+            raise InstallFailed(f"Something else still answers :{ng} with another certificate"
+                                + (f" ({holder})" if (holder := self._port_holder(ng)) else "") + ".")
         job.say(f"Done: https://<this box>:{ng}/v1 serves the model API and requires the API key.")
 
     @staticmethod
