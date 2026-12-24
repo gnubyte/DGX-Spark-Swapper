@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026.12.24
+
+- **Hy4.1 Flash** (*experimental*, not yet run on a Spark): Tencent's 24 December release (`tencent/Hy4.1-flash`: 220B
+  parameters, ~12B active, images in, tool calls, thinking on or off). It runs from Xylolabs' Q4_K_M GGUF (pinned; KLD
+  0.0195 against the full weights): ~92 GiB in memory with the vision projector, and the 35.6 GB Engram table read from
+  the SSD as it's needed, so it starts once 104 GiB are free. A new `llamacpp-cuda-b13681` build makes its image from
+  llama.cpp's official release (sha256-checked); the other llama.cpp cards keep b12973. Windows of 128K (the default),
+  64K and an experimental 256K; Tencent's sampling (temperature 0.9, top_p 1.0); a **Thinking by default** switch. No
+  drafts: Tencent's DFly2.1 drafter isn't in the GGUF. Tencent Hy License: large businesses that serve the model to
+  others need a license from Tencent.
+
 ## 2026.12.18
 
 - **The model API's own certificate.** Another nginx site listening on :11443 (an OpenClaw setup's own front, with
