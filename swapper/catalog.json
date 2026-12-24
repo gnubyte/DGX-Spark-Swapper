@@ -3522,6 +3522,255 @@
           "loom-fun/NemoChonk-Nano-95B-A7B-Preview-GGUF"
         ]
       }
+    },
+
+    "hy41flash": {
+      "order": 21,
+      "platforms": [
+        "nvidia-gb10"
+      ],
+      "family": "hy4.1-flash",
+      "title": "Hy4.1 Flash",
+      "tagline": "Tencent's new 220B mixture of experts (12B active) at 4 bits on one Spark: text and images in, tool calls, thinking on or off. Its 36 GB Engram table is read from the SSD row by row. One chat at a time.",
+      "engine": "llama.cpp b13681 (CUDA) · Q4_K_M GGUF · Engram on demand",
+      "experimental": true,
+      "kind": "docker",
+      "container": "swapper-hy41-flash",
+      "served_id": "hy4.1-flash",
+      "context": 131072,
+      "contexts": [
+        {
+          "tokens": 65536,
+          "label": "64K",
+          "pictures": false,
+          "add_free_gib": -1,
+          "detail": "one chat up to 64K — the least memory",
+          "args": {
+            "ctx": [
+              "--ctx-size",
+              "65536",
+              "-b",
+              "2048",
+              "-ub",
+              "2048"
+            ]
+          }
+        },
+        {
+          "tokens": 131072,
+          "label": "128K",
+          "pictures": false,
+          "detail": "one chat up to 128K (~2.4 GiB of cache)",
+          "args": {
+            "ctx": [
+              "--ctx-size",
+              "131072",
+              "-b",
+              "2048",
+              "-ub",
+              "2048"
+            ]
+          }
+        },
+        {
+          "tokens": 262144,
+          "label": "256K",
+          "pictures": false,
+          "add_free_gib": 3,
+          "experimental": true,
+          "detail": "one chat up to 256K (~4.9 GiB of cache; prompts go in 512 tokens at a time to keep the sparse-attention buffers small, so long ones read slower). Not yet checked on a Spark with this build",
+          "args": {
+            "ctx": [
+              "--ctx-size",
+              "262144",
+              "-b",
+              "2048",
+              "-ub",
+              "512"
+            ]
+          }
+        }
+      ],
+      "vision": true,
+      "inputs": [
+        "images"
+      ],
+      "template_kwargs": {
+        "reasoning_effort": "no_think"
+      },
+      "own_key": true,
+      "docker_run": [
+        "--network",
+        "host",
+        "--gpus",
+        "all",
+        "--ulimit",
+        "memlock=-1",
+        "--restart",
+        "unless-stopped",
+        "-v",
+        "{{HOME}}/.cache/huggingface:/root/.cache/huggingface:ro",
+        "swapper/llama-cpp-cuda:b13681",
+        "--model",
+        "/root/.cache/huggingface/hub/models--Xylolabs--Hy4.1-flash-GGUF/snapshots/4c5855438e436c1d61fecad91c765da255725965/Hy4.1-flash-Q4_K_M-00001-of-00002.gguf",
+        "--mmproj",
+        "/root/.cache/huggingface/hub/models--Xylolabs--Hy4.1-flash-GGUF/snapshots/4c5855438e436c1d61fecad91c765da255725965/mmproj-Hy4.1-flash-BF16.gguf",
+        "--alias",
+        "hy4.1-flash",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "{{API_PORT}}",
+        "--api-key",
+        "{{API_KEY}}",
+        "{{ARGS:ctx}}",
+        "--parallel",
+        "1",
+        "--ctx-checkpoints",
+        "8",
+        "--cache-ram",
+        "2048",
+        "--n-gpu-layers",
+        "999",
+        "--fit",
+        "off",
+        "--flash-attn",
+        "on",
+        "--load-mode",
+        "dio",
+        "--lazy-mode",
+        "on",
+        "--jinja",
+        "{{ARGS:think}}",
+        "--temp",
+        "0.9",
+        "--top-p",
+        "1.0",
+        "--top-k",
+        "0",
+        "--min-p",
+        "0.0",
+        "--no-webui"
+      ],
+      "arg_slots": {
+        "ctx": [
+          "--ctx-size",
+          "131072",
+          "-b",
+          "2048",
+          "-ub",
+          "2048"
+        ],
+        "think": [
+          "--chat-template-kwargs",
+          "{\"reasoning_effort\":\"high\"}"
+        ]
+      },
+      "switches": [
+        {
+          "name": "thinking",
+          "label": "Thinking by default",
+          "off_label": "Quick answers by default",
+          "default": true,
+          "detail": "Hy4.1 Flash thinks before it answers (reasoning_effort high, Tencent's default). Off: no_think, direct answers. A request can still choose either with chat_template_kwargs; the model's template takes only high and no_think.",
+          "on_args": {
+            "think": [
+              "--chat-template-kwargs",
+              "{\"reasoning_effort\":\"high\"}"
+            ]
+          },
+          "off_args": {
+            "think": [
+              "--chat-template-kwargs",
+              "{\"reasoning_effort\":\"no_think\"}"
+            ]
+          }
+        }
+      ],
+      "min_free_gib": 104,
+      "start_timeout_s": 1800,
+      "eta": "a few minutes (it loads ~92 GiB)",
+      "openclaw_provider": "hy41flash",
+      "openclaw_model_name": "Hy4.1 Flash (llama.cpp, Q4_K_M, images, 128K ctx)",
+      "openclaw_context": 131072,
+      "perf": {
+        "source": "not published for Hy4.1 Flash on a Spark — Spark Swapper measures it after the first load. For scale, its predecessor Hy4 Flash decoded at ~26 tok/s without drafts on one Spark, on a patched llama.cpp and a smaller quantization (outsmartchad)",
+        "estimate": false
+      },
+      "memory": {
+        "weights_gib": 91.1,
+        "mmproj_gib": 0.97,
+        "kv_bytes_per_token": 19968,
+        "kv_dtype": "f16",
+        "state_mib": 84,
+        "streams": 1,
+        "source": "file sizes at 4c58554: part 1, everything but the Engram table, 97,812,945,920 B (91.10 GiB); the BF16 vision projector 0.97 GiB. Part 2, the 35.6 GB Engram table, stays on the SSD (--lazy-mode on) and isn't counted. The cache is 19,968 B a token at f16, from llama.cpp's source: 12 of the 42 layers keep the whole window (a 576-wide latent row and a 256-wide index row each); the 30 sliding-window layers keep 512 tokens plus a batch, ~84 MiB"
+      },
+      "speed_model": {
+        "read_gb_per_token": 7.8,
+        "efficiency": 0.5
+      },
+      "repo": "https://huggingface.co/tencent/Hy4.1-flash",
+      "notes": [
+        "Experimental, and not yet run on a Spark. Hy4.1 Flash (tencent/Hy4.1-flash, released 24 December 2026): 220B parameters, 63.5B of them an Engram lookup table, ~12B active a token (16 of 512 experts, plus a shared one), a vision encoder and a 1M-token window. Tencent trained it further than Hy4 Flash for office work, front-end code and computer use.",
+        "Weights: Xylolabs' Q4_K_M GGUF (Xylolabs/Hy4.1-flash-GGUF, pinned), made from Tencent's BF16 weights: experts mostly Q4_K, the rest Q8_0 or finer. Xylolabs measured KLD 0.0195 and the same top token 97.1% of the time on the model's own answers. Tencent's INT4 checkpoint and RadixArk's NVFP4 come with recipes for several GPUs, not one Spark.",
+        "Engine: llama.cpp b13681, an official release (the build Xylolabs names as the oldest for this file). It has its own image; the other llama.cpp cards keep b12973. The Engram table is read from the SSD as it's needed, so keep the Hugging Face cache on the internal NVMe drive.",
+        "It fills most of the Spark: it starts once 104 GiB are free (107 for the 256K window), so stop image, video and voice models first. The 1M window isn't offered: its cache alone would take ~20 GiB more.",
+        "No drafts: Tencent's DFly2.1 drafter isn't in the GGUF, and this llama.cpp doesn't run the model's draft heads.",
+        "Tencent's sampling: temperature 0.9, top_p 1.0, no top-k or min-p. Thinking is on by default; a request turns it off with chat_template_kwargs {\"reasoning_effort\": \"no_think\"}. enable_thinking has no effect on this model.",
+        "License: the Tencent Hy License 1.0, based on Apache 2.0. Free to run and modify, except that a business giving third parties access to the model needs Tencent's written license if it takes in over US$50 million a year, or for a product with over 100 million monthly users. Internal use is exempt.",
+        "The server checks the API key itself (llama-server --api-key) and binds to 127.0.0.1."
+      ],
+      "install": {
+        "requires": [
+          "docker"
+        ],
+        "size_gb": 145,
+        "time": "1–3 hours: downloads ~135 GB and the ~0.8 GB llama.cpp release it builds its image from",
+        "note": "Needs about 145 GB of free disk. Downloads the two Q4_K_M parts and the BF16 vision projector.",
+        "steps": [
+          {
+            "do": "mkdirs",
+            "paths": [
+              "{{HOME}}/.cache/huggingface"
+            ]
+          },
+          {
+            "do": "docker_build",
+            "build": "llamacpp-cuda-b13681"
+          },
+          {
+            "do": "hf_snapshot",
+            "repo": "Xylolabs/Hy4.1-flash-GGUF",
+            "revision": "4c5855438e436c1d61fecad91c765da255725965",
+            "include": [
+              "Hy4.1-flash-Q4_K_M-00001-of-00002.gguf",
+              "Hy4.1-flash-Q4_K_M-00002-of-00002.gguf",
+              "mmproj-Hy4.1-flash-BF16.gguf"
+            ]
+          }
+        ],
+        "ready": [
+          {
+            "docker_image_or_container": "swapper/llama-cpp-cuda:b13681",
+            "container": "swapper-hy41-flash"
+          },
+          {
+            "hf_snapshot": "Xylolabs/Hy4.1-flash-GGUF",
+            "revision": "4c5855438e436c1d61fecad91c765da255725965",
+            "include": [
+              "Hy4.1-flash-Q4_K_M-00001-of-00002.gguf",
+              "Hy4.1-flash-Q4_K_M-00002-of-00002.gguf",
+              "mmproj-Hy4.1-flash-BF16.gguf"
+            ]
+          }
+        ]
+      },
+      "footprint": {
+        "hf": [
+          "Xylolabs/Hy4.1-flash-GGUF"
+        ]
+      }
     }
   },
 
@@ -3749,6 +3998,33 @@
         "LLAMA_TAG": "b12973",
         "LLAMA_SHA256": "ceaf333fde37ab7c14a4a7a7f99f4a3b8505f2f1e5af9545443828b4fa19364e",
         "CUDART_SHA256": "1b452a16d6629ca63438e91bd00a5c72f24e81279f76fde81e2cd64f92fb8d7b"
+      },
+      "dockerfile": [
+        "FROM ubuntu:24.04",
+        "ARG LLAMA_TAG",
+        "ARG LLAMA_SHA256",
+        "ARG CUDART_SHA256",
+        "RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl libgomp1 libssl3t64 \\",
+        " && rm -rf /var/lib/apt/lists/*",
+        "RUN set -e; base=\"https://github.com/ggml-org/llama.cpp/releases/download/$LLAMA_TAG\"; cd /tmp; \\",
+        " curl -fsSL -o llama.tgz \"$base/llama-$LLAMA_TAG-bin-ubuntu-cuda-13.5-arm64.tar.gz\"; \\",
+        " curl -fsSL -o cudart.tgz \"$base/cudart-llama-$LLAMA_TAG-bin-ubuntu-cuda-13.5-arm64.tar.gz\"; \\",
+        " echo \"$LLAMA_SHA256  llama.tgz\" | sha256sum -c -; echo \"$CUDART_SHA256  cudart.tgz\" | sha256sum -c -; \\",
+        " mkdir -p /app; tar -xzf llama.tgz -C /app --strip-components=1; tar -xzf cudart.tgz -C /app --strip-components=1; \\",
+        " rm -f llama.tgz cudart.tgz; test -x /app/llama-server",
+        "ENV LD_LIBRARY_PATH=/app",
+        "WORKDIR /app",
+        "ENTRYPOINT [\"/app/llama-server\"]"
+      ]
+    },
+    "llamacpp-cuda-b13681": {
+      "_comment": "llama.cpp's official b13681 CUDA release for arm64, both archives checked by sha256: the same recipe as llamacpp-cuda (b12973), which predates Hy4 Flash's architecture. Its own image, so the cards tested on b12973 keep theirs.",
+      "image": "swapper/llama-cpp-cuda:b13681",
+      "free_gb": 8,
+      "args": {
+        "LLAMA_TAG": "b13681",
+        "LLAMA_SHA256": "06b6c56abf8393d5300ac4c3c7f87afb850d841d2958eeb245de99192fc542b5",
+        "CUDART_SHA256": "f381bcc851904daa587f2f140fb96e7ff569c6a20d017f66530a9f3ef71a72e0"
       },
       "dockerfile": [
         "FROM ubuntu:24.04",
