@@ -409,11 +409,13 @@ def hf_repo_bytes(root: Path, seen: set[tuple[int, int]] | None = None) -> int:
     folder that is itself a link (moved to another disk) takes nothing here. When `seen` is supplied,
     record each blob's (device, inode) so a hard-linked recipe directory won't be counted again."""
     total = 0
-    if Path(root).is_symlink():
-        return 0
     try:
+        if Path(root).is_symlink():
+            return 0
         blobs = list((Path(root) / "blobs").glob("*"))
     except OSError:
+        # Another user's cache may be unreadable: it contributes nothing to this scan,
+        # just as the old existence-filtered caller already assumed.
         return 0
     for p in blobs:
         try:

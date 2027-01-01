@@ -1,6 +1,6 @@
 # Changelog
 
-## 2027.1.1
+## 2027.1.1.1
 
 - **DeepSeek V4.1 Flash 1214 moves to MiaAI-Lab's one-Spark TensorFold v2.0.0 recipe.** The
   existing card keeps its model/provider IDs but replaces the older llama.cpp/Unsloth setup with

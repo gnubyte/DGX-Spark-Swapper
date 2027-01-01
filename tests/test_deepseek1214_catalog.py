@@ -25,6 +25,7 @@ sys.path.insert(0, str(ROOT / "swapper"))
 
 import config  # noqa: E402
 import engine as engine_mod  # noqa: E402
+import fetch  # noqa: E402
 import hardware  # noqa: E402
 import memplan  # noqa: E402
 from engine import Engine  # noqa: E402
@@ -254,6 +255,10 @@ class DeepSeek1214Tests(unittest.TestCase):
         self.assertEqual(by_id[f"dir:{linked_dir}"]["bytes"], 0)
         self.assertEqual(sum(p["bytes"] for p in parts), len(payload))
         self.assertFalse(by_id[f"hf:{MODEL_REPO}"]["exclusive"])
+
+    def test_an_unreadable_hf_repo_is_skipped_by_the_inode_prescan(self):
+        with mock.patch.object(fetch.Path, "is_symlink", side_effect=PermissionError("private cache")):
+            self.assertEqual(fetch.hf_repo_bytes(Path("/root/private-repo"), set()), 0)
 
     def test_the_notes_describe_the_host_disk_quality_and_api_boundaries(self):
         notes = " ".join(CARD["notes"])
