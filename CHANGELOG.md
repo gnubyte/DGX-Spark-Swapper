@@ -1,5 +1,12 @@
 # Changelog
 
+## 2027.1.1.4
+
+- **DeepSeek 1214 now provisions its required HTTPS front during model Install.** The TensorFold server deliberately
+  binds to loopback without an API key of its own, so remote access depends on Spark Swapper's keyed nginx front.
+  Including `ssl` in the card's requirements keeps a fresh setup one click: Install configures the front before the
+  first Switch instead of failing preflight and sending the user to Provisioning manually.
+
 ## 2027.1.1.3
 
 - **Demo model installs no longer perform real installation work.** Clicking Install in the demo previously ran the

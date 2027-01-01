@@ -273,6 +273,19 @@ class ProvisioningTests(Base):
         self.assertEqual(job.note, "reboot")
 
 
+class HttpsDependencyTests(Base):
+    def test_model_install_provisions_the_https_front_for_the_keyless_server(self):
+        job = Job("install:model:deepseek1214", None, ["requires", "fetch", "check"])
+        seen = []
+        self.ins.check = lambda action: {"present": action != "ssl", "detail": "missing"}
+        self.ins._do_ssl = lambda j: seen.append("ssl")
+        for name in ("git", "run", "hf_snapshot"):
+            setattr(self.ins, "_step_" + name, lambda j, m, s: None)
+        self.eng.install_state = lambda key, fresh=False: {"installed": True, "detail": ""}
+        self.ins._do_model(job, "deepseek1214")
+        self.assertIn("ssl", seen)
+
+
 class EngineGateTests(Base):
     def setUp(self):
         super().setUp()

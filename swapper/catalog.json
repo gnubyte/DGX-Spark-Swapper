@@ -2163,7 +2163,8 @@
         "requires": [
           "git",
           "docker",
-          "dsv41_host"
+          "dsv41_host",
+          "ssl"
         ],
         "size_gb": 650,
         "time": "3–6 hours: downloads ~300 GB, builds TensorFold (~1 hour), packs Engram and compiles the GB10 AOT assets; first start also writes the ~108 GiB fast-load cache",

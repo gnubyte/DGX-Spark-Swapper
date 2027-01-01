@@ -103,7 +103,7 @@ class DeepSeek1214Tests(unittest.TestCase):
 
     def test_the_pinned_downloads_and_all_preparation_happen_at_install(self):
         inst = CARD["install"]
-        self.assertEqual(inst["requires"], ["git", "docker", "dsv41_host"])
+        self.assertEqual(inst["requires"], ["git", "docker", "dsv41_host", "ssl"])
         self.assertGreaterEqual(inst["size_gb"], 600)
         self.assertIn("600 GiB", inst["note"])
         steps = inst["steps"]
