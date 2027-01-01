@@ -1410,6 +1410,13 @@ class Installer:
             m = {**m, "title": f"{m['title']} ({self.engine.variant_label(m, variant)})"}
         inst = m["install"]
         job.say(f"Installing {m['title']} — {inst.get('time', '')}".rstrip(" —"))
+        if DEMO:
+            # Demo mode must never turn a button into a real clone, download, build,
+            # readiness probe or host mutation. The sample card stays uninstalled.
+            for step in job.steps:
+                job.step(step["key"], "done")
+            job.say("Demo mode: no downloads, builds or host changes; nothing was installed.")
+            return
         job.step("requires", "running")
         for req in inst.get("requires", []):
             if req not in INFRA:

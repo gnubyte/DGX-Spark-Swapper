@@ -20,12 +20,14 @@ import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "swapper"))
 
 import fetch  # noqa: E402
 import hfmodels  # noqa: E402
+import installer as installer_mod  # noqa: E402
 import storage  # noqa: E402
 from engine import Engine, Job  # noqa: E402
 from installer import InstallFailed, Installer  # noqa: E402
@@ -855,6 +857,19 @@ class InstallStepTests(TempDir):
         self.assertEqual(fetched, [["UD-Q6_K/*", "mmproj-BF16.gguf"]])
         self.assertEqual(eng.models["qwen4"]["build"], "q5", "installing one doesn't change the card")
         self.assertIn("Qwen4 35B-A3B (UD-Q6_K) is installed. Choose it in Options… on the card.", said[-1])
+
+    def test_demo_model_install_never_clones_downloads_or_changes_the_host(self):
+        eng, ins = self.make()
+        job = Job("install:model:deepseek1214", None, ["requires", "fetch", "check"])
+        with mock.patch.object(installer_mod, "DEMO", True), \
+                mock.patch.object(ins, "_step_git", side_effect=AssertionError("real clone attempted")), \
+                mock.patch.object(ins, "_step_run", side_effect=AssertionError("real command attempted")), \
+                mock.patch.object(ins, "_step_hf_snapshot", side_effect=AssertionError("real download attempted")), \
+                mock.patch.object(ins, "_do_dsv41_host", side_effect=AssertionError("real host change attempted")), \
+                mock.patch.object(eng, "install_state", side_effect=AssertionError("real readiness check attempted")):
+            ins._do_model(job, "deepseek1214")
+        self.assertEqual([s["state"] for s in job.steps], ["done"] * 3)
+        self.assertIn("nothing was installed", "\n".join(line for _, line in job.log).lower())
 
     def test_the_llama_cpp_image_is_built_from_the_checked_release(self):
         eng, ins = self.make()

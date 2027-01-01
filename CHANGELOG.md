@@ -1,5 +1,12 @@
 # Changelog
 
+## 2027.1.1.3
+
+- **Demo model installs no longer perform real installation work.** Clicking Install in the demo previously ran the
+  catalog's real steps, including `git clone` into `/home/demo`, Hugging Face downloads, Docker builds and host setup.
+  Demo jobs now stop before requirements and report explicitly that no downloads, builds, readiness checks or host
+  changes ran and nothing was installed. The sample model card stays uninstalled, and no real command is attempted.
+
 ## 2027.1.1.2
 
 - **DeepSeek 1214 installation no longer aborts when a display survives the headless boot-target change.**
