@@ -184,10 +184,81 @@ class ProvisioningTests(Base):
                 mock.patch.object(self.ins, "_download_dsv41_attic", return_value=("installer", "tarball")), \
                 mock.patch.object(dsv41, "_systemctl", fake_systemctl), \
                 mock.patch.object(dsv41.Path, "is_socket", return_value=True), \
+                mock.patch.object(self.ins, "_check_dsv41_attic", return_value=(0, "all checks passed")), \
                 mock.patch.object(self.ins, "_install_dsv41_attic", side_effect=install) as direct:
             self.ins._do_dsv41_host(Job("install:dsv41_host", None, ["run"]))
             self.assertTrue(self.ins._state_dsv41_host()["present"])
         direct.assert_called_once()
+
+    def test_attics_display_probe_stages_reboot_even_when_systemd_looks_headless(self):
+        # The install log's exact state: kho=off + multi-user.target, graphical.target inactive,
+        # but spark-attic's more reliable probe still finds a live display.
+        (self.root / "proc/cmdline").parent.mkdir(parents=True)
+        (self.root / "proc/cmdline").write_text("quiet kho=off\n")
+        (self.root / dsv41.GRUB_FILE).parent.mkdir(parents=True)
+        (self.root / dsv41.GRUB_FILE).write_text('GRUB_CMDLINE_LINUX_DEFAULT="quiet kho=off"\n')
+
+        def fake_sh(cmd, **kwargs):
+            if cmd[0] == "sysctl":
+                write_sysctls(self.root)
+            return 0, ""
+
+        def fake_systemctl(*args):
+            if args[:1] == ("get-default",):
+                return 0, "multi-user.target"
+            if args[:3] == ("is-active", "--quiet", "graphical.target"):
+                return 1, "inactive"
+            return 0, ""
+
+        job = Job("install:dsv41_host", None, ["run"])
+        with mock.patch.object(installer_mod, "sh", fake_sh), \
+                mock.patch.object(self.ins, "_download_dsv41_attic", return_value=("installer", "tarball")), \
+                mock.patch.object(dsv41, "_systemctl", fake_systemctl), \
+                mock.patch.object(self.ins, "_check_dsv41_attic", create=True,
+                                  return_value=(1, "FAIL a display is in use: atticd lends nothing while one is")), \
+                mock.patch.object(self.ins, "_install_dsv41_attic",
+                                  side_effect=AssertionError("a display-busy direct install must not be attempted")):
+            self.ins._do_dsv41_host(job)
+        self.assertTrue((self.root / dsv41.BOOT_UNIT).is_file())
+        self.assertIn("Then press Switch", job.note)
+        self.assertTrue(dsv41.host_state(self.root, default_target="multi-user.target",
+                                        graphical_active=False)["pending_reboot"])
+
+    def test_attic_precheck_uses_the_installers_read_only_mode(self):
+        with mock.patch.object(installer_mod, "sh", return_value=(0, "display idle")) as sh_mock:
+            rc, out = self.ins._check_dsv41_attic(Job("install:dsv41_host", None, ["run"]),
+                                                 Path("/checked/install.sh"), Path("/checked/attic.tar.gz"))
+        self.assertEqual((rc, out), (0, "display idle"))
+        sh_mock.assert_called_once_with(["bash", "/checked/install.sh", "--check", "--from",
+                                         "/checked/attic.tar.gz", "--plain"], timeout=180)
+
+    def test_attic_non_display_preflight_failure_is_not_hidden_by_a_reboot(self):
+        (self.root / "proc/cmdline").parent.mkdir(parents=True)
+        (self.root / "proc/cmdline").write_text("quiet kho=off\n")
+        (self.root / dsv41.GRUB_FILE).parent.mkdir(parents=True)
+        (self.root / dsv41.GRUB_FILE).write_text('GRUB_CMDLINE_LINUX_DEFAULT="quiet kho=off"\n')
+
+        def fake_sh(cmd, **kwargs):
+            if cmd[0] == "sysctl":
+                write_sysctls(self.root)
+            return 0, ""
+
+        def fake_systemctl(*args):
+            if args[:1] == ("get-default",):
+                return 0, "multi-user.target"
+            if args[:3] == ("is-active", "--quiet", "graphical.target"):
+                return 1, "inactive"
+            return 0, ""
+
+        with mock.patch.object(installer_mod, "sh", fake_sh), \
+                mock.patch.object(self.ins, "_download_dsv41_attic", return_value=("installer", "tarball")), \
+                mock.patch.object(dsv41, "_systemctl", fake_systemctl), \
+                mock.patch.object(self.ins, "_check_dsv41_attic",
+                                  return_value=(1, "FAIL the artifact has no shim for this driver")), \
+                mock.patch.object(self.ins, "_stage_dsv41_attic_boot") as stage:
+            with self.assertRaisesRegex(installer_mod.InstallFailed, "preflight failed"):
+                self.ins._do_dsv41_host(Job("install:dsv41_host", None, ["run"]))
+        stage.assert_not_called()
 
     def test_model_install_continues_downloads_while_host_reboot_is_pending(self):
         job = Job("install:model:deepseek1214", None, ["requires", "fetch", "check"])

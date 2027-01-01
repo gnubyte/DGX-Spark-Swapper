@@ -1,5 +1,14 @@
 # Changelog
 
+## 2027.1.1.2
+
+- **DeepSeek 1214 installation no longer aborts when a display survives the headless boot-target change.**
+  Spark Swapper now runs spark-attic 0.1.9's own read-only hardware/display probe before installing it. If that
+  probe reports a display in use — even with `multi-user.target` selected, `graphical.target` inactive and
+  `kho=off` already active — the install stages attic for the automatic next-boot setup and continues the model
+  download instead of failing. Other driver or preflight errors still stop immediately, and reboot tracking now
+  checks that the staged unit is enabled rather than merely present.
+
 ## 2027.1.1.1
 
 - **DeepSeek V4.1 Flash 1214 moves to MiaAI-Lab's one-Spark TensorFold v2.0.0 recipe.** The

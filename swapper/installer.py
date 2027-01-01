@@ -915,6 +915,14 @@ class Installer:
                        say=job.say, label=f"spark-attic {ATTIC_VERSION} release")
         return installer, tarball
 
+    def _check_dsv41_attic(self, job: Job, installer: Path, tarball: Path) -> tuple[int, str]:
+        """Run spark-attic's own read-only hardware/display probe before installing it."""
+        job.say("Checking spark-attic's hardware, driver and display requirements before installing…")
+        rc, out = sh(["bash", str(installer), "--check", "--from", str(tarball), "--plain"], timeout=180)
+        if out.strip():
+            job.say(out)
+        return rc, out
+
     def _install_dsv41_attic(self, job: Job, installer: Path, tarball: Path):
         job.say(f"Installing and validating spark-attic {ATTIC_VERSION} (its own driver and display checks run first)…")
         rc = self._stream(job, ["bash", str(installer), "--from", str(tarball), "--plain"], timeout=1800)
@@ -993,7 +1001,16 @@ class Installer:
         installer, tarball = self._download_dsv41_attic(job)
         now = self._state_dsv41_host()
         if now["headless"] and now["kho_off"] and not now["attic"]:
-            self._install_dsv41_attic(job, installer, tarball)
+            # systemd's target state does not prove that Xorg/Wayland/a console display is
+            # gone. atticd's own probe is the authority here (the 2027.1.1 install failure).
+            rc, out = self._check_dsv41_attic(job, installer, tarball)
+            if rc != 0 and "a display is in use" in out.lower():
+                job.say("A display is still active despite the headless boot target — staging attic for the reboot.")
+                self._stage_dsv41_attic_boot(job, installer, tarball)
+            elif rc != 0:
+                raise InstallFailed(f"spark-attic's preflight failed (exit {rc}); its log above says why.")
+            else:
+                self._install_dsv41_attic(job, installer, tarball)
         elif not now["attic"]:
             self._stage_dsv41_attic_boot(job, installer, tarball)
 

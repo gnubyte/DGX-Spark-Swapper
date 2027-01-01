@@ -95,8 +95,8 @@ def apply_host_tuning(root: str | Path = "/") -> str:
 
 
 def host_state(root: str | Path = "/", *, default_target: str | None = None,
-               graphical_active: bool | None = None) -> dict:
-    """Read the live host prerequisites. `root` and the two systemd values are test seams.
+               graphical_active: bool | None = None, attic_boot_pending: bool | None = None) -> dict:
+    """Read the live host prerequisites. `root` and the systemd values are test seams.
 
     pending_reboot means Spark Swapper has staged the boot changes and attic installer, not
     that the model is ready. A default multi-user target alone is not enough: the current
@@ -120,10 +120,16 @@ def host_state(root: str | Path = "/", *, default_target: str | None = None,
     sysctl_ok = persistent_ok and live_ok
 
     grub = _read(root / GRUB_FILE)
-    attic_staged = attic or (root / BOOT_UNIT).is_file()
+    if attic_boot_pending is None:
+        unit_exists = (root / BOOT_UNIT).is_file()
+        # A real disabled unit remains on disk after a successful boot install. Only an
+        # enabled unit is pending; test roots have no system manager, so the file is the seam.
+        attic_boot_pending = unit_exists and (root != Path("/") or
+                            _systemctl("is-enabled", "--quiet", "spark-swapper-dsv41-attic.service")[0] == 0)
+    attic_staged = attic or attic_boot_pending
     staged = (attic_staged and "kho=off" in grub and
               default_target == "multi-user.target" and persistent_ok)
-    pending = bool(staged and not (headless and kho))
+    pending = bool(staged and (not (headless and kho) or (attic_boot_pending and not attic)))
     present = bool(headless and kho and attic and sysctl_ok)
     missing = []
     if not headless:
