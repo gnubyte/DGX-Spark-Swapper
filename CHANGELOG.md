@@ -1,5 +1,23 @@
 # Changelog
 
+## 2027.1.1
+
+- **DeepSeek V4.1 Flash 1214 moves to MiaAI-Lab's one-Spark TensorFold v2.0.0 recipe.** The
+  existing card keeps its model/provider IDs but replaces the older llama.cpp/Unsloth setup with
+  the pinned `6616215` recipe: TensorFold `83b5b7f1` + 168 GB10 patches, EXL3 1.55bpw weights,
+  adaptive DSpark, native CUDA Vision, four-chat 1M shared KV, and OpenAI + Anthropic APIs.
+  Install downloads both pinned Hugging Face snapshots, checks the full disk budget, hard-links
+  them into the recipe, builds the exact engine image, packs Engram and generates all AOT assets;
+  switches run offline with preparation disabled. Published recipe figures are 55.5 tok/s alone,
+  103.8 across four, and 2,653 tok/s cold prefill at 32K.
+- **One-button dedicated-host setup.** DeepSeek's required headless `multi-user.target`, `kho=off`
+  GRUB setting, three GB10 memory sysctls and checksum-pinned spark-attic 0.1.9 install are driven
+  by the model's Install button and a new Provisioning action. A desktop needs one explicit reboot;
+  attic then installs automatically and Switch remains one click. A shared preflight refuses to
+  stop the current model until the host is ready, and root-only cache dropping/compaction runs
+  after the old model stops. The card documents the ~600 GiB working-space requirement and the
+  global desktop impact. Old Unsloth 1214 files remain available for removal from Storage.
+
 ## 2026.12.24
 
 - **Hy4.1 Flash** (*experimental*, not yet run on a Spark): Tencent's 24 December release (`tencent/Hy4.1-flash`: 220B

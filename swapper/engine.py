@@ -36,6 +36,7 @@ from collections import deque
 from pathlib import Path
 
 import config as config_mod
+import dsv41
 import fetch
 import hardware
 import memplan
@@ -1145,7 +1146,7 @@ class Engine:
                 self._label_cache[key] = tag
         if not tag:
             return False, f"can't tell which {repo} image the recipe runs"
-        image = f"{repo}:{tag}"
+        image = f"{repo}:{check.get('tag_prefix', '')}{tag}"
         rc, out = sh(["docker", "image", "inspect", "-f",
                       "{{index .Config.Labels \"%s\"}}" % (check.get("label") or "tf.patches"), image], timeout=15)
         if rc != 0:
@@ -1158,7 +1159,8 @@ class Engine:
         m = self.models[key]
         if m["kind"] == "llamacpp":
             return m.get("unit") in units
-        return bool(m.get("container")) and m["container"] in containers
+        return bool(m.get("container")) and (m["container"] in containers or
+               any(name in containers for name in m.get("legacy_containers") or []))
 
     def served(self) -> dict | None:
         d = http_json(f"http://127.0.0.1:{self.api_port}/v1/models", self.key, timeout=3)
@@ -1926,12 +1928,31 @@ class Engine:
             job.say(f"systemctl stop {m['unit']}")
             rc, out = sh(["systemctl", "stop", m["unit"]], timeout=60)
             job.say(out)
+        if m.get("legacy_containers"):
+            # An older engine for this card is a running source too, not only a target-side
+            # migration concern: switching away or Stop must release its GPU and API port.
+            self.stop_legacy_containers(key, job)
         for _ in range(60):
             if not self.model_running(key, self.running_containers(), self.active_units()):
                 job.say(f"{m['title']} is stopped.")
                 return
             time.sleep(1)
         raise SwapFailed(f"{m['title']} would not stop.")
+
+    def stop_legacy_containers(self, key: str, job: Job):
+        """Stop containers left by an earlier recipe for this same card, before its replacement starts."""
+        m = self.models[key]
+        running = self.running_containers()
+        for name in m.get("legacy_containers") or []:
+            if name not in running:
+                continue
+            job.say(f"Stopping {name}, left by {m['title']}'s older recipe")
+            sh(["docker", "update", "--restart", "no", name], timeout=20)
+            rc, out = sh(["docker", "stop", "-t", "60", name], timeout=90)
+            job.say(out)
+            if rc != 0:
+                raise SwapFailed(f"Couldn't stop the older recipe's container {name}.")
+            sh(["docker", "rm", "-f", name], timeout=60)
 
     def gpu_tenants(self) -> list[str]:
         if self.platform != hardware.NVIDIA_GB10:
@@ -1991,6 +2012,20 @@ class Engine:
                 return home
         return None
 
+    def tune_host(self, key: str, job: Job):
+        """Apply launch-time host work that needs root after the previous model has released its memory."""
+        m = self.models[key]
+        if m.get("host_preflight") != "dsv41":
+            return
+        job.say("Applying DeepSeek's GB10 memory tuning, dropping caches and compacting free memory…")
+        try:
+            # Never execute the user-owned recipe checkout as root: the pinned HEAD does not
+            # protect against working-tree edits. These are the same small procfs operations
+            # as setup-host-gb10.sh, performed by Spark Swapper's trusted installed code.
+            job.say(dsv41.apply_host_tuning())
+        except (OSError, subprocess.SubprocessError) as e:
+            raise SwapFailed(f"DeepSeek's GB10 host tuning failed: {e}")
+
     def preflight(self, key: str, job: Job):
         m = self.models[key]
         kind = m["kind"]
@@ -2013,6 +2048,18 @@ class Engine:
                 if not st["installed"]:
                     raise SwapFailed(f"{m['title']} isn't ready to start: {st['detail']}. Press Install (or Update) on "
                                      "its card first — the engine is built there once, not during a switch.")
+            if m.get("host_preflight") == "dsv41":
+                host = dsv41.host_state()
+                if not host["present"]:
+                    if host["pending_reboot"]:
+                        raise SwapFailed(
+                            f"{m['title']} needs the one-time host reboot that its Install staged. Reboot the Spark "
+                            "to disable the desktop, apply kho=off and finish spark-attic automatically, then switch "
+                            "again. The current model has not been stopped.")
+                    raise SwapFailed(
+                        f"{m['title']}'s dedicated Spark host isn't ready: {host['detail']}. Press Install on its "
+                        "card (or Provisioning ▸ DeepSeek 1214 host setup) as an admin, then switch again. The "
+                        "current model has not been stopped.")
             if m.get("run_as") == "user":
                 self.ensure_docker_group(job)
         if not self.own_key(m) and self.key and not self.cfg.get("allow_open_front"):
@@ -2551,17 +2598,21 @@ class Engine:
         try:
             cur = "prepare"; job.step(cur, "running")
             self.preflight(target, job)
-            already = self.status(fresh=True)["active"] == target
+            containers, units = self.running_containers(), self.active_units()
+            legacy = set(self.models[target].get("legacy_containers") or []) & containers
+            # The old llama.cpp 1214 container served the same model ID as TensorFold. Its API
+            # response alone must not trick us into skipping the new engine's first load.
+            already = self.status(fresh=True)["active"] == target and not legacy
             job.step(cur, "done")
 
             cur = "stop"; job.step(cur, "running")
-            containers, units = self.running_containers(), self.active_units()
             others = [k for k in self.models if k != target and self.model_running(k, containers, units)]
-            if not others:
+            if not others and not legacy:
                 job.say("Nothing else is running.")
             for k in others:
                 self.stop_model(k, job)
-            job.step(cur, "done" if others else "skipped")
+            self.stop_legacy_containers(target, job)
+            job.step(cur, "done" if others or legacy else "skipped")
 
             if already:
                 job.say(f"{self.models[target]['title']} is already serving — skipping the load.")
@@ -2574,6 +2625,7 @@ class Engine:
                 self.check_cancel(job)
                 self._media("pause_for_switch", job)
                 self._voice("pause_for_switch", job)
+                self.tune_host(target, job)
                 self.wait_memory(target, job)
                 job.step(cur, "done")
                 cur = "start"; job.step(cur, "running")
@@ -2646,6 +2698,7 @@ class Engine:
         try:
             if self.model_running(job.target, self.running_containers(), self.active_units()):
                 self.stop_model(job.target, job)
+            self.tune_host(source, job)
             self.wait_memory(source, job)
             self.start_model(source, job)
             if self.openclaw_in_use() and self.openclaw_primary() != self.openclaw_ref(source):
@@ -2822,6 +2875,7 @@ class Engine:
             self.check_cancel(job)
             self._media("pause_for_switch", job)
             self._voice("pause_for_switch", job)
+            self.tune_host(key, job)
             self.wait_memory(key, job)
             job.step(cur, "done")
             cur = "start"; job.step(cur, "running")
@@ -2877,6 +2931,7 @@ class Engine:
             if self.models[key].get("container") != new_container and \
                     self.model_running(key, self.running_containers(), self.active_units()):
                 self.stop_model(key, job)
+            self.tune_host(key, job)
             self.wait_memory(key, job)
             self.start_model(key, job)
             job.step("rollback", "done")

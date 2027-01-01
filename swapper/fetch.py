@@ -404,9 +404,10 @@ def _hf_snapshot_status(hub: Path, repo: str, revision: str | None = None, inclu
     return out
 
 
-def hf_repo_bytes(root: Path) -> int:
+def hf_repo_bytes(root: Path, seen: set[tuple[int, int]] | None = None) -> int:
     """Bytes a repo takes in the cache: its blobs (the snapshot folders only hold links to them). A repo
-    folder that is itself a link (moved to another disk) takes nothing here."""
+    folder that is itself a link (moved to another disk) takes nothing here. When `seen` is supplied,
+    record each blob's (device, inode) so a hard-linked recipe directory won't be counted again."""
     total = 0
     if Path(root).is_symlink():
         return 0
@@ -417,7 +418,10 @@ def hf_repo_bytes(root: Path) -> int:
     for p in blobs:
         try:
             if p.is_file() and not p.is_symlink():
-                total += p.stat().st_size
+                st = p.stat()
+                total += st.st_size
+                if seen is not None:
+                    seen.add((st.st_dev, st.st_ino))
         except OSError:
             continue
     return total

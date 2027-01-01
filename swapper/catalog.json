@@ -2067,230 +2067,238 @@
       ],
       "family": "deepseek-v4.1-flash-1214",
       "title": "DeepSeek V4.1 Flash 1214",
-      "tagline": "DeepSeek's December release of V4.1 Flash in Unsloth's 1-bit dynamic GGUF on mainline llama.cpp: the routed experts memory-mapped so the page cache keeps the ones in use, the 111 GB Engram table read from the SSD row by row, images in, parallel tool calls, DSpark drafts optional — one chat at a time.",
-      "engine": "llama.cpp b12973 (CUDA) · UD-IQ1_S GGUF · experts on the CPU side (mmap) · Engram on demand",
+      "tagline": "Mia's AI Lab's one-Spark EXL3 1.55 bpw checkpoint on TensorFold: adaptive DSpark drafts, native CUDA vision, tool calls, and a full 1M window with four chats sharing one FP8 KV pool. Dedicated headless Spark required.",
+      "engine": "TensorFold dsv41-serve 83b5b7f1 + 168 GB10 patches · EXL3 1.55bpw · DSpark · native CUDA Vision",
       "experimental": true,
-      "kind": "docker",
-      "container": "swapper-deepseek-v41-flash-1214",
-      "served_id": "deepseek-v4.1-flash-1214",
-      "context": 131072,
-      "contexts": [
-        {
-          "tokens": 131072,
-          "label": "128K",
-          "pictures": false,
-          "detail": "one chat up to 128K — the lightest; the experts get the most page cache",
-          "args": {
-            "ctx": [
-              "--ctx-size",
-              "131072"
-            ]
-          }
-        },
-        {
-          "tokens": 262144,
-          "label": "256K",
-          "pictures": false,
-          "detail": "one chat up to 256K",
-          "args": {
-            "ctx": [
-              "--ctx-size",
-              "262144"
-            ]
-          }
-        },
-        {
-          "tokens": 1048576,
-          "label": "1M",
-          "pictures": false,
-          "detail": "the model's full 1M window (DeepSeek V4's compressed attention keeps its KV cache small)",
-          "args": {
-            "ctx": [
-              "--ctx-size",
-              "1048576"
-            ]
-          }
-        }
+      "kind": "recipe-script",
+      "dir": "{{HOME}}/DeepSeek-V4.1-Flash-1214-One-DGX-Spark",
+      "start": [
+        "bash",
+        "./start.sh",
+        "--allowed-host",
+        "{{PUBLIC_HOST}}"
       ],
+      "stop": [
+        "bash",
+        "./stop.sh"
+      ],
+      "run_as": "user",
+      "env": {
+        "HOST": "127.0.0.1",
+        "WAIT_TIMEOUT": "2400",
+        "SERVED_NAME": "deepseek-v4.1-flash-1214",
+        "MODEL_REPO": "Mia-AiLab/DeepSeek-V4.1-Flash-1214-One-DGX-Spark",
+        "MODEL_DIR": "{{HOME}}/models/hf/DeepSeek-V4.1-Flash-1214-One-DGX-Spark",
+        "ENGRAM_ID": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+        "ENGRAM_REVISION": "1589ebaad349c28fa53ee02584ff0b48c1728522",
+        "ENGRAM_SOURCE_DIR": "{{HOME}}/models/hf/DeepSeek-V4.1-Flash-1214",
+        "HF_HUB_OFFLINE": "1",
+        "AUTO_DOWNLOAD": "0",
+        "PREPARE": "0",
+        "CONTEXT": "1048576",
+        "POOL_TOKENS": "1048576",
+        "MAX_TOKENS": "131072",
+        "PARALLEL": "4",
+        "DRAFTS": "1",
+        "VISION": "1",
+        "VISION_NATIVE": "1",
+        "ATTIC": "1",
+        "DROP_CACHES": "auto",
+        "COMPACT_MEMORY": "auto"
+      },
+      "host_preflight": "dsv41",
+      "own_key": false,
+      "container": "dsv41-1017-exl3-tf",
+      "legacy_containers": ["swapper-deepseek-v41-flash-1214"],
+      "served_id": "deepseek-v4.1-flash-1214",
+      "context": 1048576,
       "vision": true,
       "inputs": [
         "images"
       ],
       "template_kwargs": true,
-      "own_key": true,
-      "min_free_gib": 106,
-      "start_timeout_s": 2400,
-      "eta": "a few minutes (it maps ~114 GiB of experts; the first answers are slower while the page cache fills)",
+      "anthropic_api": true,
+      "min_free_gib": 110,
+      "start_timeout_s": 2700,
+      "eta": "a few minutes (the first start writes the ~108 GiB fast-load cache; later starts are about a minute)",
       "openclaw_provider": "deepseek1214",
-      "openclaw_model_name": "DeepSeek V4.1 Flash 1214 UD-IQ1_S (llama.cpp, images, 128K ctx)",
-      "openclaw_context": 131072,
-      "switches": [
-        {
-          "name": "dspark",
-          "label": "DSpark drafts",
-          "off_label": "No drafts",
-          "default": false,
-          "experimental": true,
-          "name_suffix": " · DSpark",
-          "detail": "Unsloth's DSpark drafter for 1214 (Q8_0, 8 GB; never the 1017 one) proposes tokens and llama.cpp checks them against the model, so answers don't change. Unsloth reports 1.3–1.5× for 1017; with the experts on the CPU side it hasn't been measured. Takes about 8 GiB more memory. Off: plain decoding.",
-          "on_args": {
-            "spec": [
-              "-md",
-              "/root/.cache/huggingface/hub/models--unsloth--DeepSeek-V4.1-Flash-1214-GGUF/snapshots/d84dcdef7b153330554f89c54070152486b12b8f/dspark-DeepSeek-V4.1-Flash-1214-Q8_0.gguf",
-              "-ngld",
-              "999",
-              "--spec-type",
-              "draft-dspark"
-            ]
-          },
-          "off_args": {
-            "spec": []
-          },
-          "memory": {
-            "draft_gib": 7.43
-          },
-          "speed_model": {
-            "drafts": {
-              "label": "DSpark drafts",
-              "chat": 1.3,
-              "code": 1.5
-            }
-          }
-        }
-      ],
-      "arg_slots": {
-        "ctx": [
-          "--ctx-size",
-          "131072"
-        ],
-        "spec": []
-      },
+      "openclaw_model_name": "DeepSeek V4.1 Flash 1214 (TensorFold, EXL3 1.55bpw, DSpark, 1M ctx)",
+      "openclaw_context": 1048576,
       "perf": {
-        "source": "not published (Unsloth's guide gives no tokens per second for 1214, and none on a Spark) — Spark Swapper measures it after the first load",
+        "decode": 55.5,
+        "decode_concurrent": 103.8,
+        "concurrency": 4,
+        "prefill": 2653.1,
+        "streams": 4,
+        "source": "MiaAI-Lab's v2.0.0 recipe benchmarks on a dedicated single DGX Spark (patches 0001–0168, EXL3 1.55bpw, adaptive DSpark, native CUDA Vision, FP8 1M KV, temperature 1, thinking on, top_k 20): 55.5 tok/s alone and 71.1 / 88.8 / 103.8 aggregate across two / three / four prose streams; cold prefill 2,653.1 tok/s at 32K and 2,057.2 at 256K. Spark Swapper measures it after the first load",
         "estimate": false
       },
       "memory": {
-        "weights_gib": 95.0,
-        "mmproj_gib": 0.91,
-        "kv_bytes_per_token": 1800,
-        "kv_dtype": "f16",
+        "weights_gib": 107.6,
+        "kv_bytes_per_token": 1790,
+        "kv_pool_tokens": 1048576,
+        "kv_dtype": "fp8",
         "state_mib": 0,
-        "streams": 1,
-        "source": "file sizes at d84dcde: UD-IQ1_S's model shards 1–4 come to 122,384,321,333 B (113.98 GiB). llama.cpp loads the attention and shared weights onto the GPU and maps the routed experts on the CPU side (--cpu-moe), where the page cache keeps as many as fit and reads the rest from the SSD: this counts the ~95 GiB the start gate leaves them after the KV cache and the drafter, a modeled figure, not a measurement. Shard 5, the 110.6 GB IQ4_NL Engram table, is read a row at a time (--lazy-mode on) and is in the remainder. The KV cache is llama.cpp's one window (--parallel 1) at ~1.8 KB a token, an estimate: twice the 0.89 GB for 1M that DeepSeek V4's compressed attention takes in the ds4 engine, for llama.cpp's f16 cache"
+        "streams": 4,
+        "source": "MiaAI-Lab's v2.0.0 single-Spark figures: 107.6 GiB of EXL3 target and adaptive DSpark weights loaded by dsv41-serve (108.5 GiB on disk), plus one shared 1,048,576-token 5-bit MLA KV pool at 1,790 B/token. Four streams share that pool; native CUDA Vision uses no idle memory and about 175 MiB transiently per image. The recipe places 1,790 MiB of the pool and 253 MiB of static buffers in spark-attic's 2,044 MiB display carveout"
       },
       "speed_model": {
         "read_gb_per_token": 3.2,
-        "efficiency": 0.3
+        "efficiency": 0.8,
+        "drafts": {
+          "label": "Adaptive DSpark drafts",
+          "chat": 1.5,
+          "code": 1.5
+        }
       },
-      "repo": "https://unsloth.ai/docs/models/deepseek-v4.1-flash",
+      "repo": "https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-One-DGX-Spark",
       "notes": [
-        "Experimental. Unsloth's guide runs DeepSeek-V4.1-Flash-1214 (released 14 December) on mainline llama.cpp with the Engram table memory-mapped (--load-mode mmap --lazy-mode on, per_layer_token_embd on the CPU); b12973, the build this box already uses for Qwen4 and Ripple, has the deepseek41 architecture, --ple, the lazy Engram reads and DSpark drafts. Not the same release as the DeepSeek V4.1 Flash 1017 or YoungAi cards, and none of their files are shared.",
-        "UD-IQ1_S is the quantization that fits: its experts alone are ~114 GiB, so they stay memory-mapped on the CPU side (--cpu-moe) and the page cache keeps the ones in use — the attention and shared weights run on the GPU. Expect it slower than the 1017 and YoungAi builds (their engines keep the experts on the GPU); the larger quantizations (UD-IQ2_XXS and up, 300 GB and more) don't fit one Spark. Unsloth measured UD-IQ1_S picking the full model's top token 88.5% of the time.",
-        "About 233 GB of download (the 122 GB of model shards and the 111 GB Engram table) plus the 1 GB vision projector and the 8 GB DSpark drafter, into the Hugging Face cache at a pinned revision.",
-        "Thinking is on by default (reasoning effort 75). A request turns it off with chat_template_kwargs {\"enable_thinking\": false}, or sets {\"reasoning_effort\": 100} for the most. DeepSeek recommends temperature 1.0, top_p 1.0, no top-k or min-p (the card's defaults). Parallel tool calls are new in 1214.",
-        "The server checks the API key itself (llama-server --api-key) and binds to 127.0.0.1."
+        "Experimental. This replaces the older llama.cpp/Unsloth 1214 card with MiaAI-Lab's v2.0.0 TensorFold recipe, pinned at 6616215: upstream TensorFold 83b5b7f1 with 168 GB10 patches, the EXL3 1.7.1 mul1 1.55bpw checkpoint (93.43% top-1 agreement with the source weights in the recipe's held-out panel; 98.8% of the two-Spark 2.9bpw macro benchmark), adaptive 1.50bpw DSpark, and native streaming BF16 CUDA Vision. Images, parallel tool calls, OpenAI and Anthropic Messages APIs are served. The old Unsloth files are not used and can be removed from Storage.",
+        "Dedicated host, not an ordinary extra model: the full 1M KV + DSpark + Vision fit only on a headless GB10 with kho=off, spark-attic active, and the recipe's vm.watermark_boost_factor=0 / vm.swappiness=1 / vm.compaction_proactiveness=0 settings. Install stages those changes from one button and downloads a checksum-pinned spark-attic 0.1.9 installer. If a desktop is running, reboot once: the desktop stays disabled and attic installs automatically on that boot. Switch refuses to disrupt the current model until every host check passes. No other model, container, notebook, browser, IDE or large file transfer should share the Spark while this serves.",
+        "Install needs about 600 GiB of free NVMe (the card budgets 650 GB): ~109 GiB of EXL3 weights, ~189 GiB of original Engram shards, ~189 GiB of packed TP=1 Engram, ~108 GiB for the first start's prepared fast-load cache, plus the engine image and build caches. Spark Swapper downloads only Engram shards 47 and 48 at the pinned revision, hard-links both pinned Hugging Face snapshots into the recipe's model directories, then builds the image, packs Engram and generates all AOT assets during Install. PREPARE=0 and AUTO_DOWNLOAD=0 keep a later one-click Switch from doing installation work.",
+        "The recipe reports 55.5 tok/s alone and 103.8 aggregate across four, with cold 32K prefill at 2,653 tok/s. Four requests share the 1M-token FP8 KV pool (1,790 B/token). Each chat can use the full 1M window, subject to admission; MAX_TOKENS is 131,072. Native Vision accepts up to 50 images and 40,000 visual tokens per request, encoding serially with about 175 MiB transient scratch. If the upstream recipe ever runs out of memory, its documented manual fallback is VISION=0, then DRAFTS=0; those switches are deliberately not changed by this card because they require preparation for a different configuration.",
+        "Thinking is on by default; a request can use chat_template_kwargs {\"enable_thinking\": false} or reasoning_effort. DeepSeek recommends temperature 1.0, top_p 1.0. The server binds to 127.0.0.1 and has no key of its own: Spark Swapper's HTTPS front enforces the API key for other machines, and OpenClaw uses the loopback URL; the card passes the public hostname as --allowed-host so TensorFold's Host guard accepts those proxied requests. Spark Swapper performs the same procfs tuning as setup-host-gb10.sh in trusted root code after the previous model stops, so cache dropping and memory compaction actually happen on every cold switch without executing the user-owned checkout as root."
       ],
       "install": {
         "requires": [
-          "docker"
+          "git",
+          "docker",
+          "dsv41_host"
         ],
-        "size_gb": 250,
-        "time": "2–4 hours: downloads ~242 GB and the ~0.8 GB llama.cpp release it builds its image from",
-        "note": "Needs about 250 GB of free disk. Only UD-IQ1_S, the vision projector and the DSpark drafter are downloaded, not the repository's other quantizations.",
+        "size_gb": 650,
+        "time": "3–6 hours: downloads ~300 GB, builds TensorFold (~1 hour), packs Engram and compiles the GB10 AOT assets; first start also writes the ~108 GiB fast-load cache",
+        "note": "Needs about 600 GiB of free disk and a dedicated headless Spark. If the desktop is running, this stages kho=off + headless boot and finishes spark-attic automatically after you reboot once. Nothing else memory-heavy can run beside the model.",
         "steps": [
           {
-            "do": "mkdirs",
-            "paths": [
-              "{{HOME}}/.cache/huggingface"
-            ]
+            "do": "git",
+            "url": "https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-One-DGX-Spark.git",
+            "dir": "{{HOME}}/DeepSeek-V4.1-Flash-1214-One-DGX-Spark",
+            "ref": "6616215d1fa7adffe036d8bb5404448e3537d066"
           },
           {
-            "do": "docker_build",
-            "build": "llamacpp-cuda"
+            "do": "run",
+            "as": "user",
+            "timeout": 60,
+            "note": "checks the whole installation budget before downloading hundreds of gigabytes",
+            "cmd": [
+              "python3",
+              "-c",
+              "import json, os, shutil, stat, subprocess, sys\npath = sys.argv[1]\nos.makedirs(path, exist_ok=True)\nhome = os.path.expanduser('~')\nhub = os.path.join(home, '.cache/huggingface/hub')\nhf_roots = [os.path.join(hub, 'models--Mia-AiLab--DeepSeek-V4.1-Flash-1214-One-DGX-Spark'),\n            os.path.join(hub, 'models--deepseek-ai--DeepSeek-V4.1-Flash-1214')]\n# These two repo roots may be links to another disk (the layout the HF downloader supports).\n# Resolve only those known roots; every other cache walk stays inside its named directory.\nhf_roots = [os.path.realpath(p) if os.path.islink(p) else p for p in hf_roots]\nroots = [path, *hf_roots,\n         os.path.join(home, '.cache/dsv41-tensorfold'),\n         os.path.join(home, '.local/state/dsv41-tensorfold'),\n         os.path.join(home, 'DeepSeek-V4.1-Flash-1214-One-DGX-Spark')]\nseen, used = set(), 0\nfor root in roots:\n    for base, dirs, files in os.walk(root):\n        for name in files:\n            try:\n                st = os.lstat(os.path.join(base, name))\n                if not stat.S_ISREG(st.st_mode):\n                    continue\n                inode = (st.st_dev, st.st_ino)\n                if inode in seen:\n                    continue\n                seen.add(inode)\n                used += st.st_size\n            except OSError:\n                pass\n# Docker images do not live under HOME. Count each TensorFold image once when Docker answers;\n# an install that cannot use Docker yet still gets the per-download and prepare checks.\ntry:\n    for repository in ('tensorfold-dsv41', 'nvcr.io/nvidia/pytorch:26.07-py3'):\n        listed = subprocess.run(['docker', 'image', 'ls', '--format', '{{.ID}}', repository],\n                                capture_output=True, text=True, timeout=30)\n        for image in dict.fromkeys(listed.stdout.split()):\n            inspected = subprocess.run(['docker', 'image', 'inspect', '-f', '{{.Size}}', image],\n                                       capture_output=True, text=True, timeout=30)\n            if inspected.returncode == 0:\n                used += int(inspected.stdout.strip())\nexcept (OSError, ValueError, subprocess.SubprocessError):\n    pass\nneed = 600 * 2**30\nfree = shutil.disk_usage(path).free\nremaining = free + used\nprint(f'{used / 2**30:.1f} GiB already present (hard links counted once), {free / 2**30:.1f} GiB free; {need / 2**30:.0f} GiB total installation budget')\nif remaining < need:\n    raise SystemExit(f'Not enough free disk for the remaining DeepSeek 1214 work: {remaining / 2**30:.1f} GiB including existing files, {need / 2**30:.0f} GiB needed. Delete unused models from Storage, then Install again to resume.')",
+              "{{HOME}}/models/hf"
+            ]
           },
           {
             "do": "hf_snapshot",
-            "repo": "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
-            "revision": "d84dcdef7b153330554f89c54070152486b12b8f",
+            "repo": "Mia-AiLab/DeepSeek-V4.1-Flash-1214-One-DGX-Spark",
+            "revision": "79cfc0c795b7a4035e0ea4f74bc79d8fd47cb7a0"
+          },
+          {
+            "do": "hf_snapshot",
+            "repo": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+            "revision": "1589ebaad349c28fa53ee02584ff0b48c1728522",
             "include": [
-              "UD-IQ1_S/*",
-              "mmproj-BF16.gguf",
-              "dspark-DeepSeek-V4.1-Flash-1214-Q8_0.gguf"
+              "config.json",
+              "model.safetensors.index.json",
+              "model-00047-of-00048.safetensors",
+              "model-00048-of-00048.safetensors"
             ]
+          },
+          {
+            "do": "run",
+            "as": "user",
+            "timeout": 600,
+            "note": "links the pinned snapshots into the recipe as real files, so no host hf CLI or network access is needed later",
+            "cmd": [
+              "bash",
+              "-c",
+              "set -euo pipefail\nlink_repo() {\n  snap=\"$1\"; dest=\"$2\"; rev=\"$3\"\n  [ -d \"$snap\" ] || { echo \"DeepSeek 1214: no Hugging Face snapshot at $snap\" >&2; return 1; }\n  mkdir -p \"$dest\"\n  find \"$snap\" -maxdepth 1 -mindepth 1 \\( -type f -o -type l \\) -print0 |\n  while IFS= read -r -d '' f; do\n    ln -f \"$(readlink -f \"$f\")\" \"$dest/${f##*/}\"\n  done\n  printf '%s\\n' \"$rev\" > \"$dest/.revision\"\n}\nlink_repo \"$HOME/.cache/huggingface/hub/models--Mia-AiLab--DeepSeek-V4.1-Flash-1214-One-DGX-Spark/snapshots/79cfc0c795b7a4035e0ea4f74bc79d8fd47cb7a0\" \\\n          \"$HOME/models/hf/DeepSeek-V4.1-Flash-1214-One-DGX-Spark\" 79cfc0c795b7a4035e0ea4f74bc79d8fd47cb7a0\nlink_repo \"$HOME/.cache/huggingface/hub/models--deepseek-ai--DeepSeek-V4.1-Flash-1214/snapshots/1589ebaad349c28fa53ee02584ff0b48c1728522\" \\\n          \"$HOME/models/hf/DeepSeek-V4.1-Flash-1214\" 1589ebaad349c28fa53ee02584ff0b48c1728522\n"
+            ]
+          },
+          {
+            "do": "run",
+            "cmd": [
+              "bash",
+              "scripts/prepare-tp1.sh"
+            ],
+            "cwd": "{{HOME}}/DeepSeek-V4.1-Flash-1214-One-DGX-Spark",
+            "as": "user",
+            "timeout": 43200,
+            "model_env": true,
+            "note": "builds the pinned TensorFold image, packs the TP=1 Engram tables and generates every runtime/AOT asset — never during a model switch"
           }
         ],
         "ready": [
           {
-            "docker_image_or_container": "swapper/llama-cpp-cuda:b12973",
-            "container": "swapper-deepseek-v41-flash-1214"
+            "git_head": "{{HOME}}/DeepSeek-V4.1-Flash-1214-One-DGX-Spark",
+            "ref": "6616215d1fa7adffe036d8bb5404448e3537d066"
           },
           {
-            "hf_snapshot": "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
-            "revision": "d84dcdef7b153330554f89c54070152486b12b8f",
+            "hf_snapshot": "Mia-AiLab/DeepSeek-V4.1-Flash-1214-One-DGX-Spark",
+            "revision": "79cfc0c795b7a4035e0ea4f74bc79d8fd47cb7a0"
+          },
+          {
+            "hf_snapshot": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+            "revision": "1589ebaad349c28fa53ee02584ff0b48c1728522",
             "include": [
-              "UD-IQ1_S/*",
-              "mmproj-BF16.gguf",
-              "dspark-DeepSeek-V4.1-Flash-1214-Q8_0.gguf"
+              "config.json",
+              "model.safetensors.index.json",
+              "model-00047-of-00048.safetensors",
+              "model-00048-of-00048.safetensors"
             ]
+          },
+          {
+            "file": "{{HOME}}/models/hf/DeepSeek-V4.1-Flash-1214-One-DGX-Spark/config.json"
+          },
+          {
+            "file": "{{HOME}}/models/hf/DeepSeek-V4.1-Flash-1214-One-DGX-Spark/tokenizer.json"
+          },
+          {
+            "file": "{{HOME}}/.cache/dsv41-tensorfold/engram-1589ebaa-r0of1/engram-l1-r0of1.bin"
+          },
+          {
+            "file": "{{HOME}}/.cache/dsv41-tensorfold/engram-1589ebaa-r0of1/engram-l14-r0of1.bin"
+          },
+          {
+            "file": "{{HOME}}/.cache/dsv41-tensorfold/assets-DeepSeek-V4.1-Flash-1214-One-DGX-Spark-tp1-ctx1048576-pf2048/engram-token-map.bin"
+          },
+          {
+            "file": "{{HOME}}/.cache/dsv41-tensorfold/assets-DeepSeek-V4.1-Flash-1214-One-DGX-Spark-tp1-ctx1048576-pf2048/rope.bin"
+          },
+          {
+            "file": "{{HOME}}/.cache/dsv41-tensorfold/assets-DeepSeek-V4.1-Flash-1214-One-DGX-Spark-tp1-ctx1048576-pf2048/aot/aot.json"
+          },
+          {
+            "recipe_image": "tensorfold-dsv41",
+            "tag_prefix": "dsv41-mul1-tp1-",
+            "dir": "{{HOME}}/DeepSeek-V4.1-Flash-1214-One-DGX-Spark",
+            "label_cmd": [
+              "bash",
+              "-c",
+              "export TP=1; source ./scripts/config.sh; image_hash"
+            ],
+            "label": "tf.hash"
+          },
+          {
+            "file": "{{HOME}}/.local/state/dsv41-tensorfold/prepared-tp1"
           }
         ]
       },
       "footprint": {
-        "hf": [
-          "unsloth/DeepSeek-V4.1-Flash-1214-GGUF"
+        "dirs": [
+          "{{HOME}}/models/hf/DeepSeek-V4.1-Flash-1214-One-DGX-Spark",
+          "{{HOME}}/models/hf/DeepSeek-V4.1-Flash-1214",
+          "{{HOME}}/.cache/dsv41-tensorfold",
+          "{{HOME}}/.local/state/dsv41-tensorfold"
+        ],
+        "images": [
+          "tensorfold-dsv41"
+        ],
+        "shared_images": [
+          "nvcr.io/nvidia/pytorch:26.07-py3"
         ]
-      },
-      "docker_run": [
-        "--network",
-        "host",
-        "--gpus",
-        "all",
-        "--ulimit",
-        "memlock=-1",
-        "--restart",
-        "unless-stopped",
-        "-v",
-        "{{HOME}}/.cache/huggingface:/root/.cache/huggingface:ro",
-        "swapper/llama-cpp-cuda:b12973",
-        "--model",
-        "/root/.cache/huggingface/hub/models--unsloth--DeepSeek-V4.1-Flash-1214-GGUF/snapshots/d84dcdef7b153330554f89c54070152486b12b8f/UD-IQ1_S/DeepSeek-V4.1-Flash-1214-UD-IQ1_S-00001-of-00005.gguf",
-        "--mmproj",
-        "/root/.cache/huggingface/hub/models--unsloth--DeepSeek-V4.1-Flash-1214-GGUF/snapshots/d84dcdef7b153330554f89c54070152486b12b8f/mmproj-BF16.gguf",
-        "--alias",
-        "deepseek-v4.1-flash-1214",
-        "--host",
-        "127.0.0.1",
-        "--port",
-        "{{API_PORT}}",
-        "--api-key",
-        "{{API_KEY}}",
-        "{{ARGS:ctx}}",
-        "--parallel",
-        "1",
-        "--n-gpu-layers",
-        "999",
-        "--cpu-moe",
-        "--flash-attn",
-        "on",
-        "--jinja",
-        "--load-mode",
-        "mmap",
-        "--lazy-mode",
-        "on",
-        "--override-tensor",
-        "per_layer_token_embd.weight=CPU",
-        "{{ARGS:spec}}",
-        "--temp",
-        "1.0",
-        "--top-p",
-        "1.0",
-        "--top-k",
-        "0",
-        "--min-p",
-        "0.0",
-        "--no-webui"
-      ]
+      }
     },
+
     "youngai": {
       "order": 17,
       "platforms": [

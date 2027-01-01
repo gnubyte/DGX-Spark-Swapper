@@ -47,8 +47,9 @@ def parse_size(text) -> int:
         return 0
 
 
-def dir_bytes(path: Path) -> int:
-    """Bytes under `path`, without following links (a link itself takes no room: deleting it frees nothing)."""
+def dir_bytes(path: Path, seen: set[tuple[int, int]] | None = None) -> int:
+    """Bytes under `path`, without following links (a link itself takes no room: deleting it frees nothing).
+    With `seen`, count each regular file's (device, inode) only once: recipe directories can hard-link HF blobs."""
     total = 0
     if os.path.islink(path):
         return 0
@@ -64,7 +65,13 @@ def dir_bytes(path: Path) -> int:
                         if e.is_dir(follow_symlinks=False):
                             stack.append(e.path)
                         else:
-                            total += e.stat(follow_symlinks=False).st_size
+                            st = e.stat(follow_symlinks=False)
+                            inode = (st.st_dev, st.st_ino)
+                            if seen is not None and inode in seen:
+                                continue
+                            total += st.st_size
+                            if seen is not None:
+                                seen.add(inode)
                     except OSError:
                         continue
         except OSError:
@@ -279,6 +286,12 @@ class Storage:
         eng = self.engine
         fp = self.footprint(m)
         parts = []
+        # HF owns the bytes of a hard-linked checkpoint: count those inodes in the HF part,
+        # not again in the recipe's model directory (and don't overstate Delete's freed space).
+        seen: set[tuple[int, int]] = set()
+        for repo in fp["hf"]:
+            for h in eng.hf_hubs():
+                fetch.hf_repo_bytes(fetch.hf_repo_dir(h, repo), seen)
 
         def part(pid, kind, label, bytes_, where):
             others = sorted(k for k in holders.get(pid, ()) if k != key)
@@ -294,7 +307,7 @@ class Storage:
             if fetch.exists(p) or os.path.islink(p):
                 is_recipe = bool(m.get("dir") and d == m["dir"]) or fetch.exists(p / ".git")
                 part(f"dir:{d}", "recipe" if is_recipe else "cache", (p.name or d) + (link_note if os.path.islink(p) else ""),
-                     dir_bytes(p), [str(p)])
+                     dir_bytes(p, seen), [str(p)])
         for repo in fp["hf"]:
             roots = [fetch.hf_repo_dir(h, repo) for h in eng.hf_hubs()]
             roots = [r for r in roots if fetch.is_dir(r) or os.path.islink(r)]

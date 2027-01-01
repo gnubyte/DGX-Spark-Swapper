@@ -2008,6 +2008,7 @@ const CONFIRM = {
   vulkan: "Installs Mesa's Vulkan driver (RADV), the Vulkan loader and vulkaninfo from Ubuntu's packages.",
   llamacpp: "Downloads the latest llama.cpp Vulkan build from Unsloth's GitHub releases, checks its SHA-256 and installs it under /var/lib/spark-swapper. Running models switch to it the next time they start.",
   gpumem: "Adds ttm.pages_limit to the kernel's boot settings (GRUB) so the GPU may map up to ~108 GiB of the 128 GB. The original file is kept as /etc/default/grub.spark-swapper.bak. It takes effect after you reboot the box.",
+  dsv41_host: "Prepares this Spark for DeepSeek V4.1 Flash 1214: selects headless boot, adds kho=off to GRUB, applies its memory sysctls, and installs checksum-verified spark-attic 0.1.9. If the desktop is running, reboot once to finish; attic installs automatically on that boot. The desktop will no longer start by default. This model needs the whole Spark to itself.",
 };
 // the Windows edition's: nothing is installed system-wide, and the GPU's memory is set in AMD's own app
 const CONFIRM_WIN = {

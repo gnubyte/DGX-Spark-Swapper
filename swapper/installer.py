@@ -26,6 +26,7 @@ import threading
 import time
 from pathlib import Path
 
+import dsv41
 import fetch
 import hardware
 import winplat
@@ -43,6 +44,12 @@ SDCPP_ASSETS = {   # OS → (asset, bytes, sha256)
     "linux": ("sd-master-682da3a-bin-Linux-Ubuntu-26.04-x86_64-vulkan.zip", 50894652,
               "df4a88cf81f4c749ec50f67e4d5ba4ded4a66d25793d231236b3375e0fc44a07"),
 }
+# spark-attic's own installer verifies this exact release tarball again, including every file in it.
+ATTIC_VERSION = "0.1.9"
+ATTIC_URL = f"https://github.com/bertholomus/spark-attic/releases/download/v{ATTIC_VERSION}"
+ATTIC_INSTALL_SHA256 = "3bb866fbc7658526fd7f71533fbaf477767f2780453adb35f6a238a49d343019"
+ATTIC_TARBALL_SHA256 = "950ba0a9d3436890c697838e33b51b212f6078ac6b59ff48bc24b2d573e0aa7c"
+ATTIC_TARBALL = f"spark-attic-{ATTIC_VERSION}-aarch64.tar.gz"
 _PROGRESS = re.compile(r"\d+(\.\d+)?%|\d+(\.\d+)?\s*[KMGT]i?B/s|\bETA\b", re.I)
 
 INFRA = {
@@ -63,6 +70,14 @@ INFRA = {
                                     "for 20 s, as when ~110 GiB of GPU memory is torn down) still only logs a warning. "
                                     "The cost: about 1 GiB less memory for the models' KV caches and pools. Undo: "
                                     "delete /etc/sysctl.d/60-spark-swapper-crash.conf and the journald drop-in."),
+    "dsv41_host": ("DeepSeek 1214 host setup (headless + spark-attic)",
+                   "Required by DeepSeek V4.1 Flash 1214's one-Spark TensorFold recipe. Changes the Spark's default "
+                   "boot target to headless multi-user.target, adds kho=off to GRUB, applies the recipe's three GB10 "
+                   "memory sysctls, and installs spark-attic 0.1.9 to lend 2,044 MiB of display memory. A reboot is "
+                   "needed when the desktop is running; the pinned attic install finishes automatically on that boot. "
+                   "Nothing else memory-heavy may run beside this model. Undo the boot changes in /etc/default/grub "
+                   "and systemctl set-default graphical.target; remove /etc/sysctl.d/90-gb10-unified-memory.conf and "
+                   "run spark-attic uninstall to remove the lender."),
     "sglang_recipe": ("Qwen3.8 27B (SGLang) recipe", "MiaAI-Lab/Qwen3.8-27B-SGLang-DGX-Spark"),
     "flash_recipe": ("Qwen3.8 Flash Next (vLLM) recipe", "MiaAI-Lab/Qwen3.8-Flash-Next-Single-DGX-Spark"),
     "vulkan": ("AMD GPU drivers (Vulkan)", "Mesa's RADV driver, which llama.cpp uses to run models on the Radeon 8060S."),
@@ -73,7 +88,7 @@ INFRA = {
     "ssl": ("HTTPS front for the model API", "nginx on :11443 with this page's certificate. It requires the API key, so models without a key of their own aren't open to the network."),
 }
 
-ORDER = ["git", "docker", "amd64", "crashsafety", "vulkan", "llamacpp", "sdcpp", "gpumem", "sglang_recipe", "flash_recipe", "openclaw", "ssl"]
+ORDER = ["git", "docker", "amd64", "crashsafety", "dsv41_host", "vulkan", "llamacpp", "sdcpp", "gpumem", "sglang_recipe", "flash_recipe", "openclaw", "ssl"]
 
 # The Windows edition: what each of its actions is called on the Provisioning tab
 INFRA_WINDOWS = {
@@ -223,7 +238,7 @@ class Installer:
         if self.platform == hardware.AMD_STRIX_HALO:
             keep = {"git", "vulkan", "llamacpp", "sdcpp", "gpumem", "openclaw", "ssl"}
         else:
-            keep = {"git", "docker", "amd64", "crashsafety", "sglang_recipe", "flash_recipe", "openclaw", "ssl"}
+            keep = {"git", "docker", "amd64", "crashsafety", "dsv41_host", "sglang_recipe", "flash_recipe", "openclaw", "ssl"}
         return [a for a in ORDER if a in keep]
 
     @property
@@ -879,6 +894,120 @@ class Installer:
         if not st["present"]:
             raise InstallFailed(f"Crash safety is still {st['detail']}.")
         job.say("✓ Crash safety is set up. The memory settings apply now; nothing needs a reboot.")
+
+    # ── DeepSeek 1214's dedicated single-Spark host ──
+    DSV41_ROOT = Path("/")
+
+    def _state_dsv41_host(self) -> dict:
+        return dsv41.host_state(self.DSV41_ROOT)
+
+    def _download_dsv41_attic(self, job: Job) -> tuple[Path, Path]:
+        """Keep a root-only, checksum-verified copy for now or the staged next-boot install."""
+        dest = self.DSV41_ROOT / "var/lib/spark-swapper/dsv41-host" / ATTIC_VERSION
+        dest.mkdir(parents=True, exist_ok=True)
+        if self.DSV41_ROOT == Path("/"):
+            dest.chmod(0o700)
+        installer = dest / "install.sh"
+        tarball = dest / ATTIC_TARBALL
+        fetch.download(f"{ATTIC_URL}/install.sh", installer, sha256=ATTIC_INSTALL_SHA256,
+                       say=job.say, label=f"spark-attic {ATTIC_VERSION} installer")
+        fetch.download(f"{ATTIC_URL}/{ATTIC_TARBALL}", tarball, sha256=ATTIC_TARBALL_SHA256,
+                       say=job.say, label=f"spark-attic {ATTIC_VERSION} release")
+        return installer, tarball
+
+    def _install_dsv41_attic(self, job: Job, installer: Path, tarball: Path):
+        job.say(f"Installing and validating spark-attic {ATTIC_VERSION} (its own driver and display checks run first)…")
+        rc = self._stream(job, ["bash", str(installer), "--from", str(tarball), "--plain"], timeout=1800)
+        if rc != 0:
+            raise InstallFailed(f"spark-attic {ATTIC_VERSION} didn't install (exit {rc}); its log above says why.")
+
+    def _stage_dsv41_attic_boot(self, job: Job, installer: Path, tarball: Path):
+        """Finish attic only after the headless/kho=off reboot; a display makes its installer refuse safely."""
+        unit = self.DSV41_ROOT / dsv41.BOOT_UNIT
+        unit.parent.mkdir(parents=True, exist_ok=True)
+        bash = shutil.which("bash") or "/bin/bash"
+        systemctl = shutil.which("systemctl") or "/bin/systemctl"
+        unit.write_text(
+            "[Unit]\n"
+            "Description=Finish Spark Swapper's DeepSeek 1214 spark-attic setup\n"
+            "After=local-fs.target systemd-udevd.service nvidia-persistenced.service\n"
+            "Wants=nvidia-persistenced.service\n\n"
+            "[Service]\n"
+            "Type=oneshot\n"
+            f"ExecStart={bash} {installer} --from {tarball} --plain\n"
+            f"ExecStartPost={systemctl} disable spark-swapper-dsv41-attic.service\n\n"
+            "[Install]\n"
+            "WantedBy=multi-user.target\n")
+        unit.chmod(0o644)
+        if self.DSV41_ROOT == Path("/"):
+            for args in (["daemon-reload"], ["enable", "spark-swapper-dsv41-attic.service"]):
+                rc, out = sh(["systemctl", *args], timeout=30)
+                if rc != 0:
+                    raise InstallFailed(f"Couldn't stage spark-attic for the next boot: {out.strip()[-300:]}")
+        job.say("spark-attic will install and validate itself automatically on the headless next boot.")
+
+    def _do_dsv41_host(self, job: Job):
+        if self.DSV41_ROOT == Path("/") and not _is_root():
+            raise InstallFailed("DeepSeek's host setup needs root.")
+        initial = self._state_dsv41_host()
+        if initial["present"]:
+            job.say("DeepSeek's headless host, spark-attic and memory tuning are already ready.")
+            return
+
+        # The three runtime sysctls apply immediately; the same file restores them on every boot.
+        sysctl_file = self.DSV41_ROOT / dsv41.SYSCTL_FILE
+        sysctl_file.parent.mkdir(parents=True, exist_ok=True)
+        sysctl_file.write_text(dsv41.sysctl_text())
+        sysctl_file.chmod(0o644)
+        rc, out = sh(["sysctl", "-p", str(sysctl_file)], timeout=30)
+        job.say(out.strip()[-600:] or f"Wrote {sysctl_file}")
+        if rc != 0:
+            raise InstallFailed(f"Couldn't apply DeepSeek's GB10 memory tuning (exit {rc}).")
+
+        # A default target does not stop an already-running desktop. Never kill the user's session here:
+        # stage the change, and let the explicit reboot cross that boundary.
+        rc, out = sh(["systemctl", "set-default", "multi-user.target"], timeout=30)
+        if rc != 0:
+            raise InstallFailed(f"Couldn't select headless boot: {out.strip()[-300:]}")
+        job.say("Headless multi-user.target is the default for the next boot.")
+
+        grub = self.DSV41_ROOT / dsv41.GRUB_FILE
+        if not grub.exists():
+            raise InstallFailed(f"{grub} is missing. Add kho=off to the kernel command line, then reboot.")
+        before = grub.read_text()
+        after = dsv41.grub_with_kho_off(before)
+        if after != before:
+            backup = grub.with_name("grub.spark-swapper-dsv41.bak")
+            if not backup.exists():
+                backup.write_text(before)
+                job.say(f"Saved the original GRUB settings as {backup}.")
+            grub.write_text(after)
+            cmd = ["update-grub"] if shutil.which("update-grub") else ["grub-mkconfig", "-o", "/boot/grub/grub.cfg"]
+            if self.DSV41_ROOT == Path("/"):
+                rc = self._stream(job, cmd, timeout=300)
+                if rc != 0:
+                    grub.write_text(before)
+                    raise InstallFailed(f"{cmd[0]} failed (exit {rc}); the original GRUB settings were put back.")
+            job.say("Added kho=off to the kernel command line for the next boot.")
+
+        installer, tarball = self._download_dsv41_attic(job)
+        now = self._state_dsv41_host()
+        if now["headless"] and now["kho_off"] and not now["attic"]:
+            self._install_dsv41_attic(job, installer, tarball)
+        elif not now["attic"]:
+            self._stage_dsv41_attic_boot(job, installer, tarball)
+
+        final = self._state_dsv41_host()
+        if final["present"]:
+            job.say("✓ DeepSeek's host is ready; no reboot is needed.")
+            return
+        if final["pending_reboot"] or self._state_dsv41_host()["pending_reboot"]:
+            job.note = ("Reboot the Spark once to finish DeepSeek's host setup. The desktop will stay disabled, "
+                        "kho=off will apply, and spark-attic will install automatically. Then press Switch to this "
+                        "on the DeepSeek V4.1 Flash 1214 card — no host commands are needed.")
+            job.say(job.note)
+            return
+        raise InstallFailed(f"DeepSeek's host setup is incomplete: {final['detail']}.")
 
     # ── infrastructure ──
     def _do_git(self, job: Job):

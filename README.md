@@ -97,6 +97,7 @@ hardware:
 | llama.cpp — Unsloth's Vulkan build with MTP drafts, checksum-verified | | ✓ |
 | stable-diffusion.cpp — `sd-server`'s Vulkan build, for the Images and Video tabs, checksum-verified | | ✓ |
 | GPU memory limit (`ttm.pages_limit`, ~108 GiB; needs a reboot) | | ✓ |
+| DeepSeek 1214 host setup (headless boot, `kho=off`, GB10 sysctls, spark-attic; may need a reboot) | ✓ | |
 | OpenClaw (Node.js + the `openclaw` npm package) | ✓ | ✓ |
 | HTTPS front: nginx on `:11443`, **requires the API key** | ✓ | ✓ |
 
@@ -135,7 +136,7 @@ also shows what it holds in memory and the fastest the box's memory bandwidth le
 | **Qwen4 35B-A3B NVFP4** (SGLang Qwen4 branch, DFlash2 drafts) — takes images · *experimental* | [RadixArk/Qwen4-35B-A3B-NVFP4](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4) + [RadixArk/Qwen4-35B-A3B-Dflash2](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2) · [SGLang cookbook](https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen4-35B-A3B) | 262,144 (131,072 or 524,288) | 49.1 prose · 115.6 across 4 ([tonyd2wild's Spark runs](https://github.com/tonyd2wild/Qwen4-35B-A3B-DGX-Spark)); SGLang's 104.1 is at the drafter card's acceptance (4.35 a step, against 2.09 on prose) · 46.9 GB of weights |
 | **Ripple 65B Preview** AD-Q4_K_M, AD-Q6_K or Q8_0 (llama.cpp b12973 CUDA, DFlash2 drafts optional) — text only · *experimental* | [AtomicChat/Ripple-65B-Preview-GGUF](https://huggingface.co/AtomicChat/Ripple-65B-Preview-GGUF) + [Beinsezii/Ripple-65B-Preview-DFlash2-GGUF](https://huggingface.co/Beinsezii/Ripple-65B-Preview-DFlash2-GGUF) · [Ricursive's model card](https://huggingface.co/ricursiveAI/Ripple-65B-Preview) | 32,768 to 262,144 (131,072 by default) | ≈5.4 AD-Q4_K_M, ≈3.6 AD-Q6_K, ≈3.0 Q8_0, all estimates from Myric's Spark runs on another build; 16.9 with DFlash2 drafts in greedy runs, much less at the card's temperature 1.0; measured on your box · 40–69 GB of weights + a 4.3 GB drafter |
 | **DeepSeek V4.1 Flash 1017** (ds4-dfm-rs, VQ-GGUF ~1.6-bit experts, MTP) — images, tool calls · *experimental* | [dedene/DeepSeek-V4.1-Flash-1017-DGX-Spark](https://github.com/dedene/DeepSeek-V4.1-Flash-1017-DGX-Spark) · [Baekpica/DeepSeek-V4.1-Flash-1017-VQ-GGUF](https://huggingface.co/Baekpica/DeepSeek-V4.1-Flash-1017-VQ-GGUF) | 1,048,576 (the model's own; the engine refuses --ctx) | 39.4 decode · 1,145 prefill at ~32K (dedene's Spark agent benchmark, io_uring on); measured on your box · 105.8 GiB of weights in memory + 189 GiB of Engram tables read from the SSD |
-| **DeepSeek V4.1 Flash 1214** (llama.cpp b12973 CUDA, Unsloth UD-IQ1_S GGUF, experts memory-mapped on the CPU side, DSpark drafts optional) — images, parallel tool calls · *experimental* | [unsloth/DeepSeek-V4.1-Flash-1214-GGUF](https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1214-GGUF) · [Unsloth's guide](https://unsloth.ai/docs/models/deepseek-v4.1-flash) | 131,072, 262,144 or 1,048,576 | not published — measured on your box · 114 GiB of experts kept in the page cache as they fit + a 111 GB Engram table read from the SSD |
+| **DeepSeek V4.1 Flash 1214** (TensorFold dsv41-serve, EXL3 1.55bpw, adaptive DSpark, native CUDA Vision) — images, parallel tool calls, OpenAI + Anthropic APIs · *experimental; dedicated headless Spark* | [MiaAI-Lab/DeepSeek-V4.1-Flash-1214-One-DGX-Spark](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-One-DGX-Spark) v2.0.0 · [EXL3 checkpoint](https://huggingface.co/Mia-AiLab/DeepSeek-V4.1-Flash-1214-One-DGX-Spark) | 1,048,576, four chats sharing the KV pool | 55.5 decode · 103.8 across 4 · 2,653 prefill at 32K (recipe benchmarks); measured on your box · 107.6 GiB of weights + 1.75 GiB shared KV · ~600 GiB install working space |
 | **YoungAi DeepSeek V4.1 Flash** (YoungAi ds4-server, VQ-GGUF vq8sh14 + q4_K, MTP, coding sidecar) — images, tool calls · *experimental* | [wenzhouwu/YoungAi-DeepSeek-V4.1-Flash](https://huggingface.co/wenzhouwu/YoungAi-DeepSeek-V4.1-Flash) | 1,048,576 (the model's own) | 45.5 decode · 1,055 prefill (the author's Spark figures); measured on your box · 105.8 GiB of weights in memory + 203 GB of n-gram tables read from the SSD |
 | **MedGemma 2** 26B-A4B UD-Q8_K_XL (llama.cpp b12973 CUDA; UD-Q4_K_XL, BF16 or E4B in Options…) — *Medical*, images, tool calls · *experimental* | [unsloth/medgemma-2-26B-A4B-it-GGUF](https://huggingface.co/unsloth/medgemma-2-26B-A4B-it-GGUF) · [Unsloth's guide](https://unsloth.ai/docs/models/medgemma-2) | 131,072 or 65,536 | not published — measured on your box · 25.7 GiB of weights + a 1.1 GiB vision projector · not for clinical use |
 | **Mistral 5 Nano** Preview, 95B-A7B MXFP4_MOE (llama.cpp built from `80ca635e`, the commit that added the architecture; MTP drafts in Options…) — images, tool calls, reasoning effort low/high/max · *experimental* | [loom-fun/NemoChonk-Nano-95B-A7B-Preview-GGUF](https://huggingface.co/loom-fun/NemoChonk-Nano-95B-A7B-Preview-GGUF) of [mistralai/NemoChonk-Nano-95B-A7B-Preview](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview) · [Mistral's announcement](https://mistral.ai/news/mistral-5/) | 262,144, 131,072, or 1,048,576 (experimental) | not published for a GB10 — measured on your box · 49.7 GiB of weights + a 3.1 GiB vision projector (+3.3 GiB MTP head) · Mistral 5 Ecosystem Open-Weight License (a modified MIT: Model-as-a-Service and US$1B+ companies need Mistral's commercial license). Mistral 5 Flash (422B) has no card: its smallest quantization is 196 GiB |
@@ -281,6 +282,43 @@ and 12.1 agent-loop steps per minute; its prompt-injection resistance was the be
 models compared there. The Engram tables must be the 1017 shards this card downloads: the V4.1
 ones load without an error and quietly run a mismatched model.
 
+**DeepSeek V4.1 Flash 1214** now uses
+[MiaAI-Lab's one-DGX-Spark TensorFold recipe v2.0.0](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-One-DGX-Spark),
+pinned at `6616215`, instead of the older llama.cpp/Unsloth card. It serves Mia's EXL3 1.7.1
+`mul1` 1.55bpw checkpoint with adaptive DSpark, 168 GB10 engine patches and native streaming
+BF16 CUDA Vision. The recipe's held-out evaluation reports 93.43% top-1 agreement with the
+source weights and 98.8% of the two-Spark 2.9bpw macro benchmark. Its own single-Spark figures
+are 55.5 tok/s alone, 103.8 aggregate across four, and 2,653 tok/s cold prefill at 32K. Four
+chats share a full 1M-token FP8 KV pool; OpenAI and Anthropic Messages APIs, parallel tool
+calls, and up to 50 images / 40,000 visual tokens a request are supported.
+
+This model needs a **dedicated, headless Spark**. Its full 1M KV + DSpark + Vision configuration
+fits only with `kho=off`, `spark-attic` lending the 2,044 MiB display carveout, and
+`vm.watermark_boost_factor=0`, `vm.swappiness=1`, `vm.compaction_proactiveness=0`. The model's
+**Install** button applies and stages all of this, downloads the checksum-pinned spark-attic
+0.1.9 release, and then prepares the model. If the desktop is running, **reboot once** when the
+install says so: headless boot and `kho=off` take effect and attic installs automatically. The
+desktop remains disabled on later boots. **Switch** refuses to stop the current model until
+these checks pass; after the reboot it is again one click. No other model, container, notebook,
+browser, IDE or large file transfer should share the box while it serves. Provisioning ▸
+**DeepSeek 1214 host setup** reports the same state. To restore a desktop later, use
+`sudo systemctl set-default graphical.target` and remove `kho=off` from `/etc/default/grub`
+(the install keeps `grub.spark-swapper-dsv41.bak`), then rebuild GRUB and reboot.
+
+Allow about **600 GiB of free NVMe** (the card budgets 650 GB): ~109 GiB of checkpoint, ~189 GiB
+each of original and packed Engram shards, ~108 GiB for the first start's prepared fast-load
+cache, plus the engine and build caches. Install downloads the checkpoint and only Engram
+shards 47/48 at pinned Hugging Face revisions, hard-links them into the recipe, builds the
+engine, packs Engram and generates the AOT assets. `PREPARE=0`, `AUTO_DOWNLOAD=0` and
+`HF_HUB_OFFLINE=1` ensure a later switch does no installation work. The first switch writes the
+fast-load cache; later starts are much faster. After stopping the old model, Spark Swapper performs
+the same procfs operations as `setup-host-gb10.sh` in its trusted root code to drop caches and
+compact memory before loading, without executing the user-owned checkout as root.
+The server itself binds to loopback without a second API key; Spark Swapper's HTTPS front
+enforces the site key for remote clients, and `--allowed-host` trusts the public hostname those
+proxied requests carry. The old Unsloth 1214 files are not shared and can be
+removed from **Storage**.
+
 **GLM-5.3-Flash** (Z.AI's mixture of experts, MIT) runs from Mia's AI Lab's EXL3 quantization — routed
 experts at 2.5 bpw, the dense, attention and output weights at their native 5/6-bit EXL3 — on TensorFold's
 native Zig/CUDA server — TensorFold 1.3.0 (`81de26f6`) with the 96 engine patches of the recipe's 1210
@@ -391,7 +429,12 @@ go to `llama-server` as written, except the load flags llama.cpp replaced in b10
 (`--no-mmap`, `--mmap`, `--mlock`, `--direct-io`), which are passed as the `--load-mode` they
 stood for. An entry's
 `footprint` lists what it leaves on the disk beyond what its steps make, so **Storage** can
-measure it and **Delete** can remove it.
+measure it and **Delete** can remove it. Install `"ready"` checks can name `file`, `hf_snapshot`,
+`docker_image_or_container`, `git_head` or `recipe_image`. For `recipe_image`, `label_cmd`
+prints the recipe's content hash and `label` checks the matching Docker label; `tag_prefix`
+handles tags such as `dsv41-mul1-tp1-<hash>`. A card with `host_preflight: "dsv41"` also
+requires the shared DeepSeek host probe before a switch and runs its root-only memory setup
+after the previous model stops.
 
 A `docker` entry's `docker_run` can hold `{{ARGS:name}}` places, each with its default
 arguments in `"arg_slots"`; a window (`"args"`), a switch (`"on_args"`/`"off_args"`) or a
