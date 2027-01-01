@@ -2386,6 +2386,26 @@ class Engine:
         return {"decode": round((tokens - 1) / (last - first), 1), "ttft": round(first - t0, 2),
                 "tokens": tokens, "reply": "".join(text)[:80]}
 
+    def _verify_chat_json(self, m: dict, body: dict, job: Job, timeout: int = 120) -> dict | None:
+        """A test prompt, allowing DeepSeek's brief post-boot memory-pressure drain to clear.
+
+        TensorFold can answer /v1/models while its guard refuses chat requests with 503 for a
+        few hundred milliseconds. Retry only that model and only for a bounded period; other
+        failures and every other model keep the existing immediate behavior.
+        """
+        url = f"http://127.0.0.1:{self.api_port}/v1/chat/completions"
+        for attempt in range(46):
+            r = http_json(url, self.key, timeout=timeout, body=body)
+            if r and r.get("choices"):
+                return r
+            if m.get("host_preflight") != "dsv41" or attempt == 45:
+                return r
+            if attempt % 5 == 0:
+                job.say("DeepSeek isn't accepting test prompts yet (often a short memory-pressure "
+                        "drain after boot); retrying for up to 90 seconds…")
+            time.sleep(2)
+        return None  # the loop always returns at attempt 45
+
     def verify(self, key: str, job: Job):
         m = self.models[key]
         ng = self.cfg.get("nginx_port", 11443)
@@ -2407,9 +2427,9 @@ class Engine:
                     f"Provisioning ▸ HTTPS front once to make :{ng} require the API key.")
         # The first request after a load is slow (shader and graph compilation on
         # some engines); warm up so the speed shown is the one you'll get.
-        http_json(f"http://127.0.0.1:{self.api_port}/v1/chat/completions", self.key, timeout=120,
-                  body={"model": m["served_id"], "max_tokens": 16, "temperature": 0,
-                        "messages": [{"role": "user", "content": "Say hello."}], **self._chat_extras(m)})
+        self._verify_chat_json(m, {"model": m["served_id"], "max_tokens": 16, "temperature": 0,
+                                   "messages": [{"role": "user", "content": "Say hello."}],
+                                   **self._chat_extras(m)}, job)
         result = self.measure(key, job) or self.measure(key, job, usage=False)
         if not result or not result.get("tokens"):
             # Some servers don't stream the way the speed check expects; a plain
@@ -2417,10 +2437,9 @@ class Engine:
             # chat_template_kwargs gets it without).
             body = {"model": m["served_id"], "max_tokens": 24, "temperature": 0,
                     "messages": [{"role": "user", "content": "Reply with exactly: ready"}]}
-            url = f"http://127.0.0.1:{self.api_port}/v1/chat/completions"
-            r = http_json(url, self.key, timeout=180, body={**body, **self._chat_extras(m)})
+            r = self._verify_chat_json(m, {**body, **self._chat_extras(m)}, job, timeout=180)
             if not (r and r.get("choices")) and m.get("template_kwargs", True):
-                r = http_json(url, self.key, timeout=180, body=body)
+                r = self._verify_chat_json(m, body, job, timeout=180)
             if not (r and r.get("choices")):
                 raise SwapFailed("The model is up but did not answer a test prompt.")
             txt = (r["choices"][0].get("message") or {}).get("content") or ""

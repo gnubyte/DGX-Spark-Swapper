@@ -1,5 +1,13 @@
 # Changelog
 
+## 2027.1.1.5
+
+- **DeepSeek verification tolerates the engine's brief post-boot memory-pressure drain.** TensorFold can serve
+  `/v1/models` and pass its own smoke test, then return HTTP 503 for a fraction of a second while its memory guard
+  settles. Spark Swapper now retries DeepSeek's verification prompts for up to 90 seconds instead of rolling back a
+  healthy model immediately. Persistent failures still fail and roll back normally; other models' verification is
+  unchanged.
+
 ## 2027.1.1.4
 
 - **DeepSeek 1214 now provisions its required HTTPS front during model Install.** The TensorFold server deliberately

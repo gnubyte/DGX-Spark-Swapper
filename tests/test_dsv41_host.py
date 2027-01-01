@@ -310,6 +310,25 @@ class EngineGateTests(Base):
             with self.assertRaisesRegex(SwapFailed, "Install.*current model has not been stopped"):
                 self.eng.preflight("deepseek1214", self.job)
 
+    def test_verification_retries_a_transient_deepseek_503(self):
+        prompts = []
+
+        def fake_json(url, key=None, timeout=4, body=None):
+            if url.endswith("/v1/models"):
+                return {"data": [{"id": "deepseek-v4.1-flash-1214"}]}
+            prompts.append(body)
+            return {"choices": [{"message": {"content": "ready"}}]} if len(prompts) == 3 else None
+
+        measured = {"tokens": 48, "decode": 50.0, "ttft": 0.2, "reply": "ready"}
+        with mock.patch.object(engine_mod, "http_json", side_effect=fake_json), \
+                mock.patch.object(self.eng, "front_state", return_value={"up": True, "enforces_key": True}), \
+                mock.patch.object(self.eng, "measure", return_value=measured), \
+                mock.patch.object(self.eng, "_save_measured"), \
+                mock.patch.object(engine_mod.time, "sleep"):
+            self.eng.verify("deepseek1214", self.job)
+        self.assertEqual(len(prompts), 3, "two transient 503 responses, then the successful warmup")
+        self.assertIn("memory-pressure", "\n".join(line for _, line in self.job.log))
+
     def test_ready_host_passes_and_launch_time_tuning_uses_trusted_root_code(self):
         host = {"present": True, "pending_reboot": False, "detail": "ready"}
         with mock.patch.object(engine_mod.dsv41, "host_state", return_value=host), \
