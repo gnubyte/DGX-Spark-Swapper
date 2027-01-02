@@ -2067,8 +2067,8 @@
       ],
       "family": "deepseek-v4.1-flash-1214",
       "title": "DeepSeek V4.1 Flash 1214",
-      "tagline": "Mia's AI Lab's one-Spark EXL3 1.55 bpw checkpoint on TensorFold: adaptive DSpark drafts, native CUDA vision, tool calls, and a full 1M window with four chats sharing one FP8 KV pool. Dedicated headless Spark required.",
-      "engine": "TensorFold dsv41-serve 83b5b7f1 + 168 GB10 patches · EXL3 1.55bpw · DSpark · native CUDA Vision",
+      "tagline": "Mia's AI Lab's one-Spark EXL3 1.55 bpw checkpoint on TensorFold: native CUDA vision, tool calls, and a full 1M window with four chats sharing one FP8 KV pool. DSpark is off by default so repeated swaps keep enough memory. Dedicated headless Spark required.",
+      "engine": "TensorFold dsv41-serve 83b5b7f1 + 168 GB10 patches · EXL3 1.55bpw · native CUDA Vision · no DSpark by default",
       "experimental": true,
       "kind": "recipe-script",
       "dir": "{{HOME}}/DeepSeek-V4.1-Flash-1214-One-DGX-Spark",
@@ -2099,7 +2099,7 @@
         "POOL_TOKENS": "1048576",
         "MAX_TOKENS": "131072",
         "PARALLEL": "4",
-        "DRAFTS": "1",
+        "DRAFTS": "0",
         "VISION": "1",
         "VISION_NATIVE": "1",
         "ATTIC": "1",
@@ -2122,41 +2122,34 @@
       "start_timeout_s": 2700,
       "eta": "a few minutes (the first start writes the ~108 GiB fast-load cache; later starts are about a minute)",
       "openclaw_provider": "deepseek1214",
-      "openclaw_model_name": "DeepSeek V4.1 Flash 1214 (TensorFold, EXL3 1.55bpw, DSpark, 1M ctx)",
+      "openclaw_model_name": "DeepSeek V4.1 Flash 1214 (TensorFold, EXL3 1.55bpw, native Vision, 1M ctx)",
       "openclaw_context": 1048576,
       "perf": {
-        "decode": 55.5,
-        "decode_concurrent": 103.8,
-        "concurrency": 4,
+        "decode": 29.0,
         "prefill": 2653.1,
         "streams": 4,
-        "source": "MiaAI-Lab's v2.0.0 recipe benchmarks on a dedicated single DGX Spark (patches 0001–0168, EXL3 1.55bpw, adaptive DSpark, native CUDA Vision, FP8 1M KV, temperature 1, thinking on, top_k 20): 55.5 tok/s alone and 71.1 / 88.8 / 103.8 aggregate across two / three / four prose streams; cold prefill 2,653.1 tok/s at 32K and 2,057.2 at 256K. Spark Swapper measures it after the first load",
+        "source": "MiaAI-Lab's single-Spark fallback guidance gives about 29 tok/s with DSpark disabled (the safe default for repeated swaps), versus 55.5 alone and 103.8 aggregate across four with adaptive DSpark. Cold prefill is 2,653.1 tok/s at 32K and 2,057.2 at 256K. Spark Swapper's first no-DSpark run on this card measured 32.2 tok/s; it measures every model after loading",
         "estimate": false
       },
       "memory": {
-        "weights_gib": 107.6,
+        "weights_gib": 104.7,
         "kv_bytes_per_token": 1790,
         "kv_pool_tokens": 1048576,
         "kv_dtype": "fp8",
         "state_mib": 0,
         "streams": 4,
-        "source": "MiaAI-Lab's v2.0.0 single-Spark figures: 107.6 GiB of EXL3 target and adaptive DSpark weights loaded by dsv41-serve (108.5 GiB on disk), plus one shared 1,048,576-token 5-bit MLA KV pool at 1,790 B/token. Four streams share that pool; native CUDA Vision uses no idle memory and about 175 MiB transiently per image. The recipe places 1,790 MiB of the pool and 253 MiB of static buffers in spark-attic's 2,044 MiB display carveout"
+        "source": "MiaAI-Lab's v2.0.0 single-Spark figures with DSpark disabled for reliable repeated swaps: the 107.6 GiB of EXL3 target plus adaptive DSpark weights in the full recipe, less about 2.9 GiB for the drafter not loaded here (~104.7 GiB), plus one shared 1,048,576-token 5-bit MLA KV pool at 1,790 B/token. Four streams share that pool; native CUDA Vision uses no idle memory and about 175 MiB transiently per image. The recipe places 1,790 MiB of the pool and 253 MiB of static buffers in spark-attic's 2,044 MiB display carveout"
       },
       "speed_model": {
         "read_gb_per_token": 3.2,
-        "efficiency": 0.8,
-        "drafts": {
-          "label": "Adaptive DSpark drafts",
-          "chat": 1.5,
-          "code": 1.5
-        }
+        "efficiency": 0.8
       },
       "repo": "https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-One-DGX-Spark",
       "notes": [
-        "Experimental. This replaces the older llama.cpp/Unsloth 1214 card with MiaAI-Lab's v2.0.0 TensorFold recipe, pinned at 6616215: upstream TensorFold 83b5b7f1 with 168 GB10 patches, the EXL3 1.7.1 mul1 1.55bpw checkpoint (93.43% top-1 agreement with the source weights in the recipe's held-out panel; 98.8% of the two-Spark 2.9bpw macro benchmark), adaptive 1.50bpw DSpark, and native streaming BF16 CUDA Vision. Images, parallel tool calls, OpenAI and Anthropic Messages APIs are served. The old Unsloth files are not used and can be removed from Storage.",
+        "Experimental. This replaces the older llama.cpp/Unsloth 1214 card with MiaAI-Lab's v2.0.0 TensorFold recipe, pinned at 6616215: upstream TensorFold 83b5b7f1 with 168 GB10 patches, the EXL3 1.7.1 mul1 1.55bpw checkpoint (93.43% top-1 agreement with the source weights in the recipe's held-out panel; 98.8% of the two-Spark 2.9bpw macro benchmark), and native streaming BF16 CUDA Vision. DSpark is disabled by default after repeated live swaps showed its ~3 GiB allocation could cross the engine's hard memory floor; the 1M window and native Vision stay on. Images, parallel tool calls, OpenAI and Anthropic Messages APIs are served. The old Unsloth files are not used and can be removed from Storage.",
         "Dedicated host, not an ordinary extra model: the full 1M KV + DSpark + Vision fit only on a headless GB10 with kho=off, spark-attic active, and the recipe's vm.watermark_boost_factor=0 / vm.swappiness=1 / vm.compaction_proactiveness=0 settings. Install stages those changes from one button and downloads a checksum-pinned spark-attic 0.1.9 installer. If a desktop is running, reboot once: the desktop stays disabled and attic installs automatically on that boot. Switch refuses to disrupt the current model until every host check passes. No other model, container, notebook, browser, IDE or large file transfer should share the Spark while this serves.",
         "Install needs about 600 GiB of free NVMe (the card budgets 650 GB): ~109 GiB of EXL3 weights, ~189 GiB of original Engram shards, ~189 GiB of packed TP=1 Engram, ~108 GiB for the first start's prepared fast-load cache, plus the engine image and build caches. Spark Swapper downloads only Engram shards 47 and 48 at the pinned revision, hard-links both pinned Hugging Face snapshots into the recipe's model directories, then builds the image, packs Engram and generates all AOT assets during Install. PREPARE=0 and AUTO_DOWNLOAD=0 keep a later one-click Switch from doing installation work.",
-        "The recipe reports 55.5 tok/s alone and 103.8 aggregate across four, with cold 32K prefill at 2,653 tok/s. Four requests share the 1M-token FP8 KV pool (1,790 B/token). Each chat can use the full 1M window, subject to admission; MAX_TOKENS is 131,072. Native Vision accepts up to 50 images and 40,000 visual tokens per request, encoding serially with about 175 MiB transient scratch. If the upstream recipe ever runs out of memory, its documented manual fallback is VISION=0, then DRAFTS=0; those switches are deliberately not changed by this card because they require preparation for a different configuration.",
+        "DRAFTS=0 is the default for reliable repeated swaps: it leaves about 3 GiB more memory than the recipe's adaptive DSpark mode, which repeatedly failed on later starts with PoolDoesNotFit. Expect about 29 tok/s with DSpark off (32.2 measured in Spark Swapper's live test), rather than 55.5 alone and 103.8 across four with DSpark on. Four requests share the 1M-token FP8 KV pool (1,790 B/token), and each chat can use the full 1M window, subject to admission; MAX_TOKENS is 131,072. Native Vision accepts up to 50 images and 40,000 visual tokens per request, encoding serially with about 175 MiB transient scratch. VISION=0 remains the other documented manual escape hatch if memory runs short.",
         "Thinking is on by default; a request can use chat_template_kwargs {\"enable_thinking\": false} or reasoning_effort. DeepSeek recommends temperature 1.0, top_p 1.0. The server binds to 127.0.0.1 and has no key of its own: Spark Swapper's HTTPS front enforces the API key for other machines, and OpenClaw uses the loopback URL; the card passes the public hostname as --allowed-host so TensorFold's Host guard accepts those proxied requests. Spark Swapper performs the same procfs tuning as setup-host-gb10.sh in trusted root code after the previous model stops, so cache dropping and memory compaction actually happen on every cold switch without executing the user-owned checkout as root."
       ],
       "install": {

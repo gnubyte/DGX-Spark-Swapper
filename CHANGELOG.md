@@ -1,5 +1,13 @@
 # Changelog
 
+## 2027.1.1.6
+
+- **DeepSeek 1214 now defaults to DSpark off for reliable repeated swaps.** Live testing found the recipe's full-speed
+  first start worked, but later starts crossed its 1.5 GiB hard floor and failed with `PoolDoesNotFit`. Disabling only
+  the drafter reclaims about 3 GiB while preserving the full 1M context, native Vision, tool calls and OpenAI/Anthropic
+  APIs. The tested no-DSpark swap completed with 7.2 GiB free after load and measured 32.2 tok/s; the card now publishes
+  the recipe's ~29 tok/s no-DSpark guidance instead of DSpark-on performance figures.
+
 ## 2027.1.1.5
 
 - **DeepSeek verification tolerates the engine's brief post-boot memory-pressure drain.** TensorFold can serve

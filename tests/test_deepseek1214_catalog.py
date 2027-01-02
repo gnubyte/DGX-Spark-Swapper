@@ -93,7 +93,7 @@ class DeepSeek1214Tests(unittest.TestCase):
             "ENGRAM_SOURCE_DIR": "/home/pat/models/hf/DeepSeek-V4.1-Flash-1214",
             "AUTO_DOWNLOAD": "0", "HF_HUB_OFFLINE": "1", "PREPARE": "0",
             "CONTEXT": "1048576", "POOL_TOKENS": "1048576", "MAX_TOKENS": "131072",
-            "PARALLEL": "4", "DRAFTS": "1", "VISION": "1", "VISION_NATIVE": "1", "ATTIC": "1",
+            "PARALLEL": "4", "DRAFTS": "0", "VISION": "1", "VISION_NATIVE": "1", "ATTIC": "1",
             "DROP_CACHES": "auto", "COMPACT_MEMORY": "auto",
         }
         for key, value in expected.items():
@@ -210,7 +210,7 @@ class DeepSeek1214Tests(unittest.TestCase):
 
     def test_memory_speed_and_storage_describe_what_this_recipe_does(self):
         mem = CARD["memory"]
-        self.assertEqual(mem["weights_gib"], 107.6)
+        self.assertEqual(mem["weights_gib"], 104.7)
         self.assertEqual((mem["kv_pool_tokens"], mem["kv_bytes_per_token"], mem["streams"]),
                          (1048576, 1790, 4))
         self.assertNotIn("kv_basis", mem, "kv_pool_tokens marks the shared pool directly")
@@ -220,8 +220,8 @@ class DeepSeek1214Tests(unittest.TestCase):
         kv = next(p for p in plan["parts"] if p["part"] == "kv")
         self.assertAlmostEqual(kv["gib"], 1790 * 1048576 / 2**30, places=1)
         self.assertEqual(memplan.holds(CARD, plan), 110)
-        self.assertEqual((CARD["perf"]["decode"], CARD["perf"]["decode_concurrent"], CARD["perf"]["concurrency"]),
-                         (55.5, 103.8, 4))
+        self.assertEqual(CARD["perf"]["decode"], 29.0)
+        self.assertNotIn("decode_concurrent", CARD["perf"], "the recipe publishes no no-DSpark concurrency figure")
         self.assertIsNotNone(memplan.speed_plan(CARD, hardware.NVIDIA_GB10, CARD["context"]))
         fp = Storage(self.eng).footprint(self.m)
         self.assertEqual(set(fp["hf"]), {MODEL_REPO, ENGRAM_REPO})
